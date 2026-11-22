@@ -1,3 +1,4 @@
+#include "WinFrame.h"
 #include "DeviceIO.h"
 #include "Playlist.h"
 #include "ClipThat.h"
@@ -88,7 +89,7 @@ int runLoadTest (const String& pluginPath, const File& logFile)
 bool padWavesSelfCheck (const File&, String&);   // MainComponent.cpp
 bool runExtrasSelfTest (Engine&, const std::function<void (const String&)>&);   // ExtrasTest.cpp
 
-int runBridgeSelfTest (const File& logFile, bool withEditor);   // below
+int runBridgeSelfTest (const File& logFile, bool withEditor, bool withEditorHold = false);   // below
 
 // VoxDeck.exe --selftest playlist-stream <log>
 // Plays a steady 440 Hz tone through the playlist in real time (one 256-sample block every 5.3 ms, like the
@@ -594,6 +595,7 @@ int runSelfTest (const String& flpPath, const File& logFile)
     if (flpPath == "stems" || flpPath == "stems-runtime") return runStemsSelfTest (flpPath, logFile);
     // VoxDeck.exe --selftest bridge <log>   ("bridge-ui" also opens the plugin's own window for a moment)
     if (flpPath.equalsIgnoreCase ("bridge") || flpPath.equalsIgnoreCase ("bridge-ui")) return runBridgeSelfTest (logFile, flpPath.endsWithIgnoreCase ("-ui"));
+    if (flpPath.equalsIgnoreCase ("bridge-ui-hold")) return runBridgeSelfTest (logFile, true, true);
     if (flpPath == "vx") return runVxSelfTest (logFile);
     if (flpPath == "vxsnap") return runVxSnapshots (logFile);
     if (flpPath == "plugins") return runPluginScanTest (logFile);
@@ -1841,7 +1843,7 @@ int runStressTest (const String& deviceName, const File& logFile, const StressOp
 // mid-run (host keeps running, audio passes dry), reload it, and run a 64-bit plugin in the x64 sandbox.
 #include "Bridge.h"
 
-int runBridgeSelfTest (const File& logFile, bool withEditor)
+int runBridgeSelfTest (const File& logFile, bool withEditor, bool withEditorHold)
 {
     StringArray log;
     int failures = 0;
@@ -1942,11 +1944,46 @@ int runBridgeSelfTest (const File& logFile, bool withEditor)
     if (withEditor)
     {
         b->resetStats();
-        b->showEditorWindow (nullptr);
+        // hold mode: a VoxDeck-like owner window that redraws 60x a second (meters), like the real app
+        struct Busy : Component, Timer
+        {
+            Busy() { setSize (900, 420); startTimerHz (60); }
+            void timerCallback() override { ++n; repaint(); }
+            void paint (Graphics& g) override
+            {
+                g.fillAll (Colour (0xff1d2025));
+                for (int i = 0; i < 40; ++i)
+                {
+                    const int hgt = (n * 7 + i * 13) % 300;
+                    g.setColour (Colour (0xff35d0c0)); g.fillRect (10 + i * 22, 400 - hgt, 16, hgt);
+                }
+            }
+            int n = 0;
+        };
+        std::unique_ptr<DocumentWindow> ownerWin;
+        if (withEditorHold)
+        {
+            ownerWin = std::make_unique<DocumentWindow> ("VoxDeck test owner", Colours::black, 0);
+            ownerWin->setUsingNativeTitleBar (true);
+            ownerWin->setContentOwned (new Busy(), true);
+            ownerWin->setTopLeftPosition (40, 60);
+            ownerWin->setVisible (true);
+            WinFrame::pumpMessages (200);
+        }
+        b->showEditorWindow (ownerWin.get());
         bool shown = false;
-        for (int k = 0; k < 600 && ! shown; ++k) { fill(); chain.process (buf, bs); shown = b->isEditorShowing(); Thread::sleep (5); }
+        for (int k = 0; k < 600 && ! shown; ++k) { fill(); chain.process (buf, bs); shown = b->isEditorShowing(); if (withEditorHold) WinFrame::pumpMessages (5); else Thread::sleep (5); }
         check (shown, "the plugin's own window opened in the helper");
-        for (int k = 0; k < 100; ++k) { fill(); chain.process (buf, bs); Thread::sleep (5); }
+        // bridge-ui-hold: keep it up ~45 s (screenshot / click its close key from outside); stops early if it was closed
+        const int holdBlocks = withEditorHold ? 8500 : 100;   // hold: ~45 s
+        bool closedByUser = false;
+        for (int k = 0; k < holdBlocks; ++k)
+        {
+            fill(); chain.process (buf, bs);
+            if (withEditorHold) WinFrame::pumpMessages (5); else Thread::sleep (5);
+            if (withEditorHold && k > 50 && ! b->isEditorShowing()) { closedByUser = true; break; }
+        }
+        if (withEditorHold) out (String ("  window closed with its own close key: ") + (closedByUser ? "yes" : "no"));
         b->hideEditorWindow();
         check (! b->isEditorShowing() && ! b->hasCrashed(), "window closed again, helper still fine");
         check (b->getDropouts() == 0, "no dropouts while the window was open (" + String (b->getBlocks()) + " blocks)");

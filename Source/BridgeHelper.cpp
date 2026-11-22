@@ -52,17 +52,50 @@ struct ShmPlayHead : juce::AudioPlayHead
     }
 };
 
+// The native X did nothing: this window has a close and a minimise button but no maximise button, and Windows'
+// hit test reports the X's area as HTMAXBUTTON - which JUCE ignores because there is no maximise button. A press
+// on the X (HTCLOSE, or HTMAXBUTTON within the rightmost caption button) closes the window.
+static WNDPROC& editorOrigProc() { static WNDPROC p = nullptr; return p; }
+static LRESULT CALLBACK editorFrameProc (HWND h, UINT msg, WPARAM w, LPARAM l)
+{
+    if (msg == WM_NCLBUTTONDOWN && (w == HTCLOSE || w == HTMAXBUTTON))
+    {
+        RECT r {}; GetWindowRect (h, &r);
+        const int x = (short) LOWORD (l);
+        const int buttonW = GetSystemMetrics (SM_CXSIZE) + 2 * GetSystemMetrics (SM_CXFRAME) + 4;
+        if (w == HTCLOSE || x >= r.right - buttonW) { PostMessageW (h, WM_CLOSE, 0, 0); return 0; }
+    }
+    if (msg == WM_NCDESTROY) { auto orig = editorOrigProc(); SetWindowLongPtrW (h, GWLP_WNDPROC, (LONG_PTR) orig); editorOrigProc() = nullptr; return CallWindowProcW (orig, h, msg, w, l); }
+    return CallWindowProcW (editorOrigProc(), h, msg, w, l);
+}
+
 class EditorWindow : public juce::DocumentWindow
 {
 public:
+    // The native frame on purpose: a JUCE-drawn title bar (tried) repaints over the plugin's own child window and
+    // makes it flicker. Esc closes it too.
     EditorWindow (const juce::String& title, juce::AudioProcessorEditor* ed)
         : DocumentWindow (title, juce::Colour (0xff1e222a), DocumentWindow::closeButton | DocumentWindow::minimiseButton)
     {
         setUsingNativeTitleBar (true);
         setContentOwned (ed, true);
         setResizable (ed->isResizable(), false);
+        setWantsKeyboardFocus (true);
+        hookClose();
+    }
+    void hookClose()
+    {
+        auto h = (HWND) getWindowHandle();
+        if (h == nullptr || editorOrigProc() != nullptr) return;
+        editorOrigProc() = (WNDPROC) GetWindowLongPtrW (h, GWLP_WNDPROC);
+        SetWindowLongPtrW (h, GWLP_WNDPROC, (LONG_PTR) &editorFrameProc);
     }
     void closeButtonPressed() override { if (onClose) onClose(); }
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::escapeKey) { closeButtonPressed(); return true; }
+        return DocumentWindow::keyPressed (k);
+    }
     std::function<void()> onClose;
 };
 } // namespace

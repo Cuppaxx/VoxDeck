@@ -1,3 +1,4 @@
+#include "WinFrame.h"
 #include "FxChain.h"
 #include "EffectorLite.h"
 #include "VoiceFx.h"
@@ -715,11 +716,10 @@ std::vector<std::shared_ptr<FxSlot>> FxChain::getSlots() const
 PluginWindow::PluginWindow (std::shared_ptr<FxSlot> s, juce::Component* centreOver)
     : DocumentWindow (s->name, Theme::panel, DocumentWindow::closeButton), slot (std::move (s))
 {
-    // JUCE's own title bar + close button: the native one lost its X clicks (always-on-top window on a
-    // second monitor), and this one also matches VoxDeck's look.
-    setUsingNativeTitleBar (false);
-    setTitleBarHeight (30);
-    setTitleBarButtonsRequired (DocumentWindow::closeButton, false);
+    // The native frame: a JUCE-drawn title bar repaints over the plugin's own child window and flickers (measured
+    // on Auto-Tune Evo). Its X used to do nothing - Windows reports that area as the (absent) maximise button -
+    // which WinFrame::fixNativeCloseButton fixes.
+    setUsingNativeTitleBar (true);
     setColour (DocumentWindow::textColourId, Theme::text);
     setColour (ResizableWindow::backgroundColourId, Theme::panel);
 
@@ -738,6 +738,7 @@ PluginWindow::PluginWindow (std::shared_ptr<FxSlot> s, juce::Component* centreOv
     if (centreOver != nullptr && centreOver->isShowing()) centreAroundComponent (centreOver, w, h);
     else centreWithSize (w, h);
     setVisible (true);
+    WinFrame::fixNativeCloseButton (getWindowHandle());
     toFront (true);
 }
 

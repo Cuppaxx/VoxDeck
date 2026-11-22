@@ -45,6 +45,46 @@ void WinFrame::fixTitleBarDoubleClick (void* hwnd, std::function<void()> toggleM
     m[h] = std::move (hk);
     SetWindowLongPtrW (h, GWLP_WNDPROC, (LONG_PTR) &frameProc);
 }
+namespace
+{
+    std::map<HWND, WNDPROC>& closeHooks() { static std::map<HWND, WNDPROC> m; return m; }
+    LRESULT CALLBACK closeProc (HWND h, UINT msg, WPARAM w, LPARAM l)
+    {
+        auto it = closeHooks().find (h);
+        if (it == closeHooks().end()) return DefWindowProcW (h, msg, w, l);
+        const WNDPROC original = it->second;
+        if (msg == WM_NCLBUTTONDOWN && (w == HTCLOSE || w == HTMAXBUTTON))
+        {
+            RECT r {}; GetWindowRect (h, &r);
+            const int x = (short) LOWORD (l);
+            const int buttonW = GetSystemMetrics (SM_CXSIZE) + 2 * GetSystemMetrics (SM_CXFRAME) + 4;
+            if (w == HTCLOSE || x >= r.right - buttonW) { PostMessageW (h, WM_CLOSE, 0, 0); return 0; }
+        }
+        if (msg == WM_NCDESTROY) { SetWindowLongPtrW (h, GWLP_WNDPROC, (LONG_PTR) original); closeHooks().erase (it); }
+        return CallWindowProcW (original, h, msg, w, l);
+    }
+}
+
+void WinFrame::fixNativeCloseButton (void* hwnd)
+{
+    auto h = (HWND) hwnd;
+    if (h == nullptr || closeHooks().count (h) != 0) return;
+    closeHooks()[h] = (WNDPROC) GetWindowLongPtrW (h, GWLP_WNDPROC);
+    SetWindowLongPtrW (h, GWLP_WNDPROC, (LONG_PTR) &closeProc);
+}
+
+void WinFrame::pumpMessages (int ms)
+{
+    const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
+    do
+    {
+        MSG m;
+        while (PeekMessageW (&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage (&m); DispatchMessageW (&m); }
+        juce::Thread::sleep (1);
+    } while (juce::Time::getMillisecondCounter() < end);
+}
 #else
 void WinFrame::fixTitleBarDoubleClick (void*, std::function<void()>) {}
+void WinFrame::pumpMessages (int ms) { juce::Thread::sleep (ms); }
+void WinFrame::fixNativeCloseButton (void*) {}
 #endif
