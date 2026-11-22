@@ -160,8 +160,7 @@ public:
     float analysisRing[analysisSize] {};          // mono B1 for the spectrum view (benign races are fine here)
     std::atomic<int> analysisWrite { 0 };
     void copyAnalysis (float* dest, int n) const; // newest n samples
-    bool showIntro = true, reduceAnimations = false, minimiseToTray = false, introTick = false, funSounds = true;
-    bool startupSound = true;   // the turn-on chime (A1 only), after the outputs have faded in   // UI prefs, saved in the session's UI element
+    bool showIntro = true, reduceAnimations = false, minimiseToTray = false, introTick = false, funSounds = true;   // UI prefs, saved in the session's UI element
     Hotkeys hotkeys;
     Hotkey micMuteKey, stopAllKey;
     Hotkey pttKey, ptmKey, panicKey;        // push-to-talk / push-to-mute (held, global) and panic
@@ -252,6 +251,11 @@ public:
     std::atomic<juce::int64> sampleClock { 0 };
     // device start: every bus stays silent for a moment (plugins settle), then fades in - no pop on A1, B1 or B2
     int startHold = 0, startFade = 0, startFadeLen = 1;
+    // ...and before the device closes (quitting, switching devices): fade every bus out, then hold silence
+    std::atomic<int> stopFade { 0 };
+    std::atomic<bool> outMuted { false };
+    int stopFadeLen = 1;
+    void fadeOutOutputs();   // message thread: ~120 ms fade, waits for it (no-op when no device runs)
     std::atomic<bool> probeArmed { false };
     std::atomic<juce::int64> probeAt[NumStrips];
     float probeThreshold = 0.03f;

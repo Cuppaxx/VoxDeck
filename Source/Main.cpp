@@ -1078,7 +1078,6 @@ public:
             runFlag.replaceWithText ("starting");
         }
         const bool minimized = cmd.contains ("--minimized");
-        MainComponent::startMinimized = minimized;
         Guide::openWizardOnStart = cmd.contains ("--setup-wizard");   // the installer runs this; MainComponent's constructor opens it
         if (! minimized && introEnabled())
         {

@@ -455,8 +455,7 @@ public:
     std::unique_ptr<juce::DocumentWindow> toolWin;
     juce::Image renderSoundSettings();   // snapshots
     juce::Image renderAbout (double birdTime, int tab);
-    void playUiSound (int which);   // 0 intro tick, 1 bird chirp, 2 turn-on chime: synthesized, A1 preview bus only
-    static inline bool startMinimized = false;   // started with Windows (tray): no chime
+    void playUiSound (int which);   // 0 intro tick, 1 bird chirp: synthesized, A1 preview bus only
     std::unique_ptr<juce::DocumentWindow> soundWin;
 
     // FL-style workspace: centre view + side panels

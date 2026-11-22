@@ -67,8 +67,22 @@ Engine::Engine()
     startTimer (1000);
 }
 
+void Engine::fadeOutOutputs()
+{
+    auto* d = deviceManager.getCurrentAudioDevice();
+    if (d == nullptr || ! d->isPlaying() || outMuted.load()) return;
+    const auto before = callbacks.load();
+    stopFadeLen = juce::jmax (1, (int) (juce::jmax (8000.0, rate.load()) * 0.12));
+    stopFade = stopFadeLen;
+    // wait for the callback to finish the fade (bounded: a stalled device must not hang quitting)
+    for (int i = 0; i < 60 && ! outMuted.load(); ++i) juce::Thread::sleep (5);
+    if (callbacks.load() == before) outMuted = true;   // the device wasn't calling back anyway
+    juce::Thread::sleep (12);                            // one more block of silence reaches the outputs
+}
+
 Engine::~Engine()
 {
+    fadeOutOutputs();
     *alive = false;
     midi.shutdown();
     remote.stop();
@@ -150,6 +164,7 @@ juce::StringArray Engine::applyDevices()
 {
     DriftFifo::safeMargin = devices.safeMode ? 1024 : 0;   // every bridge keeps ~21 ms more in hand
     juce::StringArray problems;
+    fadeOutOutputs();   // no pop when switching devices / buffer sizes
     deviceManager.closeAudioDevice();
     stopAppStrips();
     outA1.close(); outA2.close(); outB1.close(); outB2.close(); auxIn.close();
@@ -559,6 +574,7 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     load_.reset (sr, bs);
     startHold = (int) (sr * 0.06);
     startFadeLen = startFade = (int) (sr * 0.40);
+    stopFade = 0; outMuted = false;
     mainStatus = d->getName() + " @ " + juce::String ((int) sr) + " Hz / " + juce::String (bs);
     if (! applying.load())
     {
@@ -941,6 +957,25 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
             else g = 1.0f;
             for (auto& bb : busBuf) { bb.getWritePointer (0)[i] *= g; bb.getWritePointer (1)[i] *= g; }
         }
+    }
+
+    // ---- about to close: fade out, then silence until the device stops
+    if (outMuted.load() || stopFade.load() > 0)
+    {
+        int left = stopFade.load();
+        for (int i = 0; i < n; ++i)
+        {
+            float g = 0.0f;
+            if (left > 0)
+            {
+                const float x = (float) left / (float) juce::jmax (1, stopFadeLen);
+                g = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * x);
+                --left;
+            }
+            for (auto& bb : busBuf) { bb.getWritePointer (0)[i] *= g; bb.getWritePointer (1)[i] *= g; }
+        }
+        stopFade = left;
+        if (left == 0) outMuted = true;
     }
 
     // ---- outputs (main device carries B1 with WASAPI, A1 with ASIO)
