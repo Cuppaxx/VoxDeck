@@ -361,8 +361,14 @@ public:
             args.trim(); args.removeEmptyStrings();
             for (auto& a : args) a = a.unquoted();
             const int i = args.indexOf ("--scan-plugin");
-            setApplicationReturnValue (PluginManager::runScanChild (args[i + 1], juce::File (args[i + 2])));
-            quit();
+            const juce::String path = args[i + 1];
+            const juce::File out (args[i + 2]);
+            // once the message loop runs (some plugins post messages while they load)
+            juce::MessageManager::callAsync ([this, path, out]
+            {
+                setApplicationReturnValue (PluginManager::runScanChild (path, out));
+                quit();
+            });
             return;
         }
         if (cmd.contains ("--make-icons"))

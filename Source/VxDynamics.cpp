@@ -472,7 +472,7 @@ public:
         curve.caption = "TRANSFER";
         gr.caption = "GR"; gr.range = 24.0f; gr.mode = ui::Meter::GainReduction;
         for (auto* k : { &thr, &ratio, &knee, &att, &rel, &makeup, &mix, &hpf }) addKnob (*k);
-        setSize (baseW, baseH);
+        finishSetup();
     }
     void layoutBody (Rectangle<int> r) override
     {
@@ -529,7 +529,7 @@ public:
         gr.caption = "GR"; gr.range = 60.0f; gr.mode = ui::Meter::GainReduction;
         addAndMakeVisible (hist); addAndMakeVisible (curve); addAndMakeVisible (gr);
         for (auto* k : { &thr, &range, &ratio, &hyst, &att, &hold, &rel, &hpf, &lpf }) addKnob (*k);
-        setSize (baseW, baseH);
+        finishSetup();
     }
     void layoutBody (Rectangle<int> r) override
     {
@@ -637,7 +637,7 @@ public:
         listen.setTooltip ("Listen: hear only the band that's being detected (find the harsh 'S' frequency)");
         addAndMakeVisible (band); addAndMakeVisible (hist); addAndMakeVisible (gr); addAndMakeVisible (mode); addAndMakeVisible (listen);
         for (auto* k : { &freq, &thr, &range, &rel }) addKnob (*k);
-        setSize (baseW, baseH);
+        finishSetup();
     }
     void layoutBody (Rectangle<int> r) override
     {
@@ -677,6 +677,7 @@ public:
         look (p.apvts, "lookahead", "Lookahead"), tp (p.apvts, "truepeak", "TRUE PEAK", Theme::accent2)
     {
         hist.threshold = p.apvts.getParameter ("ceiling");
+        hist.thresholdName = "CEILING";
         hist.dbLo = -36.0f; hist.dbHi = 3.0f; hist.grRange = 12.0f;
         hist.caption = "LEVEL / LIMITING";
         tp.setTooltip ("True peak: also catches peaks between samples (adds 2 samples of latency)");
@@ -684,7 +685,7 @@ public:
         out.caption = "OUT"; out.range = 36.0f;
         addAndMakeVisible (hist); addAndMakeVisible (gr); addAndMakeVisible (out); addAndMakeVisible (tp);
         for (auto* k : { &gain, &ceil, &rel, &look }) addKnob (*k);
-        setSize (baseW, baseH);
+        finishSetup();
     }
     void layoutBody (Rectangle<int> r) override
     {

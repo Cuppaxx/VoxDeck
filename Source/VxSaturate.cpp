@@ -327,7 +327,7 @@ public:
         addAndMakeVisible (shape); addAndMakeVisible (scope); addAndMakeVisible (mode); addAndMakeVisible (osKeys); addAndMakeVisible (autoG);
         addAndMakeVisible (inM); addAndMakeVisible (outM);
         for (auto* k : { &drive, &bias, &tone, &bits, &rate, &mix, &out }) addKnob (*k);
-        setSize (baseW, baseH);
+        finishSetup();
     }
     void layoutBody (Rectangle<int> r) override
     {

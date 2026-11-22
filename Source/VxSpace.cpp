@@ -402,7 +402,7 @@ public:
         out.caption = "WET"; out.range = 48.0f;
         addAndMakeVisible (view); addAndMakeVisible (type); addAndMakeVisible (out);
         for (auto* k : { &size, &decay, &pre, &damp, &low, &diff, &mod, &width, &mix }) addKnob (*k);
-        setSize (baseW, baseH);
+        finishSetup();
     }
     void layoutBody (Rectangle<int> r) override
     {
@@ -500,7 +500,7 @@ public:
         out.caption = "WET"; out.range = 48.0f;
         addAndMakeVisible (view); addAndMakeVisible (mode); addAndMakeVisible (sync); addAndMakeVisible (note); addAndMakeVisible (out);
         for (auto* k : { &time, &fb, &spread, &low, &high, &drive, &wow, &duck, &mix }) addKnob (*k);
-        setSize (baseW, baseH);
+        finishSetup();
     }
     void layoutBody (Rectangle<int> r) override
     {

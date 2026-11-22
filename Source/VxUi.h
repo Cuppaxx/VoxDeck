@@ -128,6 +128,7 @@ protected:
     // a titled sub-panel of the faceplate (engraved legend, thin frame)
     void section (juce::Graphics&, juce::Rectangle<int>, const juce::String& title) const;
     void addKnob (Knob&);
+    void finishSetup();   // last line of every subclass constructor: sizes the editor and lays it out
     Processor& vxp;
     const int baseW, baseH;
 
@@ -136,6 +137,7 @@ private:
     void showPresetMenu();
     void refreshHeader();
     float scaleFactor = 1.0f;
+    bool ready = false;   // no layout until the subclass exists (JUCE resizes from inside setResizeLimits)
     juce::Rectangle<int> header;
     juce::TextButton presetKey, aKey { "A" }, bKey { "B" }, copyKey { juce::CharPointer_UTF8 ("A\xe2\x86\x92" "B") };
     juce::Array<Knob*> knobList;
@@ -189,6 +191,7 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     float dbLo = -60.0f, dbHi = 6.0f, grRange = 24.0f;
     juce::RangedAudioParameter* threshold = nullptr;   // draggable threshold line (optional)
+    juce::String thresholdName { "THRESHOLD" };
     juce::RangedAudioParameter* threshold2 = nullptr;  // second line (gate hysteresis: close level), display only
     float threshold2Offset = 0.0f;
     bool showGr = true, showOut = true;

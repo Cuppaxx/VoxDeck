@@ -294,6 +294,13 @@ Editor::Editor (Processor& p, int w, int h) : AudioProcessorEditor (p), vxp (p),
 
 Editor::~Editor() { stopTimer(); }
 
+void Editor::finishSetup()
+{
+    ready = true;
+    setSize (baseW, baseH);
+    resized();
+}
+
 void Editor::addKnob (Knob& k) { knobList.add (&k); addAndMakeVisible (k); }
 
 void Editor::refreshHeader()
@@ -352,6 +359,7 @@ void Editor::timerCallback()
 
 void Editor::resized()
 {
+    if (! ready) return;
     scaleFactor = jlimit (0.6f, 2.2f, jmin ((float) getWidth() / (float) baseW, (float) getHeight() / (float) baseH));
     const float s = scaleFactor;
     auto r = getLocalBounds();
@@ -369,6 +377,7 @@ void Editor::resized()
 
 void Editor::paint (Graphics& g)
 {
+    if (! ready) return;
     const float s = scaleFactor;
     auto b = getLocalBounds().toFloat();
     g.fillAll (Theme::bg);
@@ -620,7 +629,7 @@ void HistoryView::paint (Graphics& g)
             const bool flagged = flagWhenZero ? p.flag < 0.5f : p.flag > 0.5f;
             if (flagName.isNotEmpty() && flagged)
             {
-                g.setColour (flagColour.withAlpha (0.10f));
+                g.setColour (flagColour.withAlpha (0.06f));
                 g.fillRect (xx - step, r.getY(), step, r.getHeight());
                 g.setColour (flagColour.withAlpha (0.65f));
                 g.fillRect (xx - step, r.getBottom() - 3.0f * scale, step, 3.0f * scale);
@@ -673,7 +682,7 @@ void HistoryView::paint (Graphics& g)
         drawLine (threshold->convertFrom0to1 (threshold->getValue()) - threshold2Offset, Theme::accent2.withAlpha (0.6f), {}, false);
     if (threshold != nullptr)
         drawLine (threshold->convertFrom0to1 (threshold->getValue()), hoverLine || dragging ? Theme::accent2.brighter (0.4f) : Theme::accent2,
-                  "THRESHOLD " + threshold->getCurrentValueAsText(), true);
+                  thresholdName + " " + threshold->getCurrentValueAsText(), true);
     if (showGr) gridLabel (g, "GR", { r.getRight() - 26.0f * scale, r.getY() + 2.0f, 22.0f * scale, lh }, Justification::centredRight, lh * 0.9f);
     if (caption.isNotEmpty()) gridLabel (g, caption, { r.getX() + 36.0f * scale, r.getY() + 3.0f, 300.0f, lh }, Justification::centredLeft, lh);
     if (flagName.isNotEmpty())

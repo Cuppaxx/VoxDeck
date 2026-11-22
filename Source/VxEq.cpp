@@ -548,7 +548,7 @@ public:
         for (int b = 0; b < numBands; ++b) if (p.bandOn (b)) { display.selected = b; break; }
         showBand (display.selected);
         refreshKeys();
-        setSize (baseW, baseH);
+        finishSetup();
     }
 
     void showBand (int b)

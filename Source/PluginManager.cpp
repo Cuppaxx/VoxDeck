@@ -640,7 +640,7 @@ public:
         search.onReturnKey = [this] { addSelected(); };
         addAndMakeVisible (search);
 
-        const StringArray cats { "ALL", String (CharPointer_UTF8 (star())) + " FAVOURITES", "RECENT", "EQ", "DYNAMICS", "REVERB", "DELAY", "PITCH", "SATURATION", "OTHER" };
+        const StringArray cats { "ALL", String (CharPointer_UTF8 (star())) + " FAVS", "RECENT", "EQ", "DYNAMICS", "REVERB", "DELAY", "PITCH", "SATURATION", "OTHER" };
         for (int i = 0; i < cats.size(); ++i)
         {
             auto* b = catKeys.add (new TextButton (cats[i]));
@@ -721,9 +721,9 @@ public:
         g.setColour (Theme::text); g.setFont (uiF (12.0f, true));
         auto barR = in.removeFromRight (jmin (220.0f, in.getWidth() * 0.4f)).withSizeKeepingCentre (jmin (220.0f, in.getWidth() * 0.4f), 8.0f);
         g.drawFittedText (text, in.toNearestInt(), Justification::centredLeft, 1, 0.8f);
-        g.setColour (Colours::black.withAlpha (0.7f)); g.fillRoundedRectangle (barR, 2.0f);
         if (busy && pr.total > 0)
         {
+            g.setColour (Colours::black.withAlpha (0.7f)); g.fillRoundedRectangle (barR, 2.0f);
             g.setColour (Theme::accent2);
             g.fillRoundedRectangle (barR.withWidth (barR.getWidth() * jlimit (0.0f, 1.0f, (float) pr.done / (float) pr.total)), 2.0f);
         }
@@ -745,7 +745,7 @@ public:
                 Style::led (g, row.removeFromLeft (16.0f).withSizeKeepingCentre (7.0f, 7.0f), exists ? Theme::good : Theme::dim, exists ? 1.0f : 0.15f);
                 g.setColour (exists ? Theme::text : Theme::dim);
                 g.setFont (uiF (11.5f));
-                g.drawFittedText (foldersCache[i].replace ("C:\\Program Files", "PF"), row.toNearestInt().withTrimmedRight (4), Justification::centredLeft, 1, 0.7f);
+                g.drawFittedText (foldersCache[i].replace ("C:\\", ""), row.toNearestInt().withTrimmedRight (4), Justification::centredLeft, 1, 0.6f);
             }
         }
         auto pa = problemList.toFloat();

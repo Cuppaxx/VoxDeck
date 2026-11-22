@@ -480,25 +480,31 @@ static void writePng (const Image& img, const File& f)
 int runVxSnapshots (const File& dir)
 {
     dir.createDirectory();
+    StringArray log;
+    const auto progressFile = dir.getChildFile ("snapshots.txt");
+    auto step = [&] (const String& t) { log.add (t); progressFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    step ("start");
     VoxLookAndFeel lnf;
     LookAndFeel::setDefaultLookAndFeel (&lnf);
-    StringArray log;
+    step ("look and feel");
     const std::map<String, int> showPreset { { "eq", 1 }, { "comp", 2 }, { "gate", 1 }, { "deess", 1 }, { "limit", 1 }, { "verb", 2 },
-                                             { "echo", 1 }, { "saturate", 2 }, { "voice", 1 }, { "tune", 1 } };
+                                             { "echo", 1 }, { "saturate", 2 }, { "voice", 1 }, { "tune", 0 } };
     for (auto& info : vx::catalogue())
     {
         auto p = make (info.id);
         if (auto it = showPreset.find (info.id); it != showPreset.end()) p->applyPreset (it->second);
         if (info.id == "eq") { p->setValue ("autogain", 1); }
-        VoiceSignal g;
         AudioBuffer<float> b (2, BS); MidiBuffer m;
+        step ("editor " + info.id);
         std::unique_ptr<AudioProcessorEditor> ed (p->createEditor());
         auto* ve = dynamic_cast<vx::ui::Editor*> (ed.get());
+        step ("  made " + String (ed->getWidth()) + "x" + String (ed->getHeight()));
         const int w0 = ed->getWidth(), h0 = ed->getHeight();
         for (float s : { 1.0f, 1.35f })
         {
             ed->setSize (roundToInt (w0 * s), roundToInt (h0 * s));
-            for (int k = 0; k < 400; ++k)   // 4 s of audio, a display update every 50 ms
+            VoiceSignal g;
+            for (int k = 0; k < 270; ++k)   // 2.7 s of audio (ends mid-syllable), a display update every 50 ms
             {
                 g.fill (b);
                 if (info.id == "limit") b.applyGain (5.0f);
@@ -507,19 +513,20 @@ int runVxSnapshots (const File& dir)
             }
             const auto f = dir.getChildFile ("vx-" + info.id + "-" + String (ed->getWidth()) + "x" + String (ed->getHeight()) + ".png");
             writePng (ed->createComponentSnapshot (ed->getLocalBounds()), f);
-            log.add (f.getFileName());
+            step ("  " + f.getFileName());
         }
         ed.reset();
     }
     // the plugin manager and the picker (with whatever the scanner test cached)
     PluginManager::cacheFileOverride = File::getSpecialLocation (File::tempDirectory).getChildFile ("voxdeck-plugins-test.xml");
     PluginManager::get().load();
+    step ("plugin manager");
     writePng (renderPluginManager (1000, 640), dir.getChildFile ("plugin-manager.png"));
+    step ("picker");
     writePng (renderPluginPicker ({}), dir.getChildFile ("plugin-picker.png"));
     writePng (renderPluginPicker ("comp"), dir.getChildFile ("plugin-picker-search.png"));
-    log.add ("plugin-manager.png, plugin-picker.png, plugin-picker-search.png");
     LookAndFeel::setDefaultLookAndFeel (nullptr);
-    dir.getChildFile ("snapshots.txt").replaceWithText (log.joinIntoString ("\r\n"));
+    step ("done");
     return 0;
 }
 

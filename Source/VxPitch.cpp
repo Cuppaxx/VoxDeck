@@ -430,18 +430,19 @@ public:
         ui::gridLabel (g, "FORMANT +12", { r.getRight() - 124.0f, r.getCentreY() + 3.0f, 120.0f, lh }, Justification::centredRight, lh);
         ui::gridLabel (g, "FORMANT -12", { r.getX() + 4.0f, r.getCentreY() + 3.0f, 120.0f, lh }, Justification::centredLeft, lh);
         // preset spots
+        const auto cur = posFor (voice.value ("pitch"), voice.value ("formant"));
         for (int i = 1; i < (int) voice.presets.size(); ++i)
         {
             float pv = 0, fv = 0;
             for (auto& [id, v] : voice.presets[(size_t) i].values) { if (id == "pitch") pv = v; if (id == "formant") fv = v; }
             const auto p = posFor (pv, fv);
+            if (p.getDistanceFrom (cur) < 14.0f * scale) continue;   // the puck sits on it
             g.setColour (Theme::text.withAlpha (0.35f));
             g.drawEllipse (Rectangle<float> (7.0f * scale, 7.0f * scale).withCentre (p), 1.0f);
             g.setFont (Style::font (9.5f * scale, true));
             g.setColour (Theme::dim.withAlpha (0.8f));
             g.drawText (voice.presets[(size_t) i].name, Rectangle<float> (p.x + 6.0f * scale, p.y - 6.0f * scale, 140.0f * scale, 12.0f * scale), Justification::centredLeft);
         }
-        const auto cur = posFor (voice.value ("pitch"), voice.value ("formant"));
         g.setColour (Theme::accent2.withAlpha (0.35f));
         g.drawVerticalLine (roundToInt (cur.x), r.getY(), r.getBottom());
         g.drawHorizontalLine (roundToInt (cur.y), r.getX(), r.getRight());
@@ -482,7 +483,7 @@ public:
         lowLat.setTooltip ("Low latency: 12 ms instead of 22 ms (very low voices get a little rougher)");
         addAndMakeVisible (pad); addAndMakeVisible (lowLat);
         for (auto* k : { &pitch, &formant, &mix, &out }) addKnob (*k);
-        setSize (baseW, baseH);
+        finishSetup();
     }
     void layoutBody (Rectangle<int> r) override
     {
@@ -611,7 +612,7 @@ public:
         retune.slider.setTooltip ("Retune speed: 0 ms = hard, robotic snaps; 50-100 ms = natural correction");
         addAndMakeVisible (view); addAndMakeVisible (key); addAndMakeVisible (scaleKey); addAndMakeVisible (lowLat);
         for (auto* k : { &retune, &human, &mix }) addKnob (*k);
-        setSize (baseW, baseH);
+        finishSetup();
     }
     void layoutBody (Rectangle<int> r) override
     {
