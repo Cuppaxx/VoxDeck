@@ -153,9 +153,10 @@ private:
     void showDriverMenu();
     void showBufferMenu();
     SourceButton a1, a2, driver, buffer;
-    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" };
+    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" }, duck { "DUCK" };
 public:
     std::function<void()> onSoundSettings;
+    std::function<void (juce::Component&)> onDuck;
 private:
     juce::Label status, latency, drops;
     void mouseDown (const juce::MouseEvent&) override;   // click the latency line: fixes
@@ -304,9 +305,36 @@ private:
     juce::TextEditor appLabel[NumApps];
     juce::ComboBox appDev[NumApps];
     juce::ToggleButton startup { "Start VoxDeck with Windows (goes straight to the tray)" };
-    juce::TextButton micKey, stopKey, applyBtn { "APPLY" };
-    Hotkey micMute, stopAll;
+    juce::TextButton micKey, stopKey, pttBtn, ptmBtn, panicBtn, applyBtn { "APPLY" };
+    Hotkey micMute, stopAll, ptt, ptm, panicK;
     juce::Label info;
+};
+
+// One consistent toast for things that just happened (bottom centre, fades).
+class ToastComp : public juce::Component
+{
+public:
+    ToastComp() { setInterceptsMouseClicks (false, false); }
+    void show (const juce::String& text, int kind, double seconds);   // kind: 0 info, 1 ok, 2 warning, 3 alarm
+    void tick();
+    void paint (juce::Graphics&) override;
+private:
+    juce::String text;
+    int kind = 0;
+    double shownAt = 0.0, hold = 2.6;
+};
+
+// Keyboard shortcuts overlay (? / F1).
+class ShortcutOverlay : public juce::Component
+{
+public:
+    explicit ShortcutOverlay (Engine& e) : engine (e) { setWantsKeyboardFocus (true); }
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { close(); }
+    bool keyPressed (const juce::KeyPress&) override { close(); return true; }
+    void close();
+private:
+    Engine& engine;
 };
 
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
@@ -326,6 +354,14 @@ public:
     static inline std::function<void (const juce::String&)> loadStep;   // the intro splash shows these while we load
     void showAbout();
     void setSkin (int skin);   // 0 Studio, 1 Classic: live, everything repaints
+    void toast (const juce::String& text, int kind = 0, double seconds = 2.6);
+    void showShortcuts();
+    void panic();   // stop the transport, every sound and preview; mute the mic
+    void openDuck (juce::Component& from);
+    void exportSettings();
+    void importSettings();
+    static inline juce::String startupNotice;   // shown as a toast once the window is up (safe mode, crash recovery)
+    static inline int startupNoticeKind = 0;
     BoardComp& getBoard() { return board; }
     void openSoundSettings();
     void openBufferTuner();
@@ -399,6 +435,8 @@ private:
     int fxStrip = StripMic;
     juce::String lastHint;
     std::unique_ptr<juce::FileChooser> chooser;
+    ToastComp toastComp;
+    ShortcutOverlay shortcuts { engine };
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
     juce::TooltipWindow tips { this, 600 };
 };

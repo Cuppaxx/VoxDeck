@@ -613,13 +613,17 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
     }
 
     // ---- strip gain / mute / meters
+    float duckLin = 1.0f;   // set once the mic (strip 0) is done
     for (int s = 0; s < NumStrips; ++s)
     {
         auto& st = strips[s];
-        const float g = st.mute.load() ? 0.0f : juce::Decibels::decibelsToGain (st.gainDb.load(), -60.0f);
+        const bool silent = st.mute.load() || (s == StripMic && micGated.load());
+        float g = silent ? 0.0f : juce::Decibels::decibelsToGain (st.gainDb.load(), -60.0f);
+        if (s != StripMic && duckLin < 0.9999f && duck.target[s].load()) g *= duckLin;
         if (s == StripMic && monitorMode.load() != 0) applyGainSmooth (micMon, n, monSmoothGain, g);   // same fader / mute for the monitor
         applyGainSmooth (stripBuf[s], n, st.smoothGain, g);
         st.meter.feed (stripBuf[s], n);
+        if (s == StripMic) duckLin = updateDuck (stripBuf[StripMic], n);
     }
 
     // ---- buses
@@ -731,6 +735,35 @@ void Engine::rebuildHotkeys()
         }
     hotkeys.add (micMuteKey, [this] { strips[StripMic].mute = ! strips[StripMic].mute.load(); if (onHotkeyAction) onHotkeyAction(); });
     hotkeys.add (stopAllKey, [this] { soundboard.stopAll(); if (onHotkeyAction) onHotkeyAction(); });
+    pttDown = ptmDown = false;
+    hotkeys.addHold (pttKey, [this] (bool d) { pttDown = d; updateMicGate(); if (onHotkeyAction) onHotkeyAction(); });
+    hotkeys.addHold (ptmKey, [this] (bool d) { ptmDown = d; updateMicGate(); if (onHotkeyAction) onHotkeyAction(); });
+    hotkeys.add (panicKey, [this] { if (onPanic) onPanic(); else panic(); });
+    updateMicGate();
+}
+
+void Engine::panic()
+{
+    soundboard.stopAll();
+    soundboard.stopPreview();
+    lab.stopAll();
+    strips[StripMic].mute = true;
+    markDirty();
+}
+
+float Engine::updateDuck (const juce::AudioBuffer<float>& mic, int n)
+{
+    if (! duck.on.load()) { duck.gainDb = 0.0f; duck.holdLeft = 0; duck.nowDb = 0.0f; return 1.0f; }
+    const double sr = juce::jmax (8000.0, currentRate());
+    const float pk = juce::jmax (mic.getMagnitude (0, 0, n), mic.getNumChannels() > 1 ? mic.getMagnitude (1, 0, n) : 0.0f);
+    const bool talking = juce::Decibels::gainToDecibels (pk, -100.0f) > duck.thresholdDb.load();
+    duck.holdLeft = talking ? (int) (sr * 0.25) : juce::jmax (0, duck.holdLeft - n);   // hold between words: no pumping
+    const float want = (talking || duck.holdLeft > 0) ? duck.depthDb.load() : 0.0f;
+    const float ms = want < duck.gainDb ? duck.attackMs.load() : duck.releaseMs.load();
+    const float k = 1.0f - std::exp (-(float) n / (float) (sr * juce::jmax (1.0f, ms) * 0.001));
+    duck.gainDb += (want - duck.gainDb) * k;
+    duck.nowDb = duck.gainDb;
+    return juce::Decibels::decibelsToGain (duck.gainDb);
 }
 
 //==============================================================================
@@ -956,7 +989,27 @@ void Engine::saveAll()
 
 void Engine::save (bool synchronous)
 {
-    juce::XmlElement x ("VoxDeck");
+    auto xp = buildSession();
+    auto f = sessionFile();
+    dirty = false;
+    auto write = [f, text = xp->toString()]
+    {
+        f.getParentDirectory().createDirectory();
+        // keep the previous good session as a backup (at most once a minute): crash recovery falls back to it
+        auto bak = f.getSiblingFile ("session.bak.xml");
+        if (f.existsAsFile() && (! bak.existsAsFile() || bak.getLastModificationTime() < juce::Time::getCurrentTime() - juce::RelativeTime::minutes (1)))
+            f.copyFileTo (bak);
+        auto tmp = f.getSiblingFile ("session.tmp");
+        if (tmp.replaceWithText (text)) tmp.moveFileTo (f);
+    };
+    if (synchronous) { sessionWriter.removeAllJobs (false, 2000); write(); }
+    else { sessionWriter.removeAllJobs (false, 0); sessionWriter.addJob (std::move (write)); }   // newest wins; disk I/O off the UI thread
+}
+
+std::unique_ptr<juce::XmlElement> Engine::buildSession()
+{
+    auto xp = std::make_unique<juce::XmlElement> ("VoxDeck");
+    auto& x = *xp;
     x.setAttribute ("layout", 2);   // 2 = MIC, SOUNDS, APP1-3, AUX strip ids
     auto* d = x.createNewChildElement ("Devices");
     d->setAttribute ("type", devices.type);
@@ -998,9 +1051,22 @@ void Engine::save (bool synchronous)
         e->setAttribute ("mute", buses[b].mute.load());
     }
     m->setAttribute ("monitor", monitorMode.load());
+    {
+        auto* dk = m->createNewChildElement ("Duck");
+        dk->setAttribute ("on", duck.on.load());
+        dk->setAttribute ("depth", (double) duck.depthDb.load());
+        dk->setAttribute ("threshold", (double) duck.thresholdDb.load());
+        dk->setAttribute ("attack", (double) duck.attackMs.load());
+        dk->setAttribute ("release", (double) duck.releaseMs.load());
+        juce::String t; for (int s = 0; s < NumStrips; ++s) t << (duck.target[s].load() ? "1" : "0");
+        dk->setAttribute ("targets", t);
+    }
     auto* k = x.createNewChildElement ("Keys");
     k->setAttribute ("micMute", micMuteKey.serialise());
     k->setAttribute ("stopAll", stopAllKey.serialise());
+    k->setAttribute ("ptt", pttKey.serialise());
+    k->setAttribute ("ptm", ptmKey.serialise());
+    k->setAttribute ("panic", panicKey.serialise());
 
     x.addChildElement (micChain.toXml ("MicChain").release());
     x.addChildElement (soundsChain.toXml ("SoundsChain").release());
@@ -1014,23 +1080,27 @@ void Engine::save (bool synchronous)
         for (int b = 0; b < NumBuses; ++b) snd->addChildElement (busSound[b].toXml (b).release());
     }
     if (uiState != nullptr) x.addChildElement (new juce::XmlElement (*uiState));
-
-    auto f = sessionFile();
-    dirty = false;
-    auto write = [f, text = x.toString()]
-    {
-        f.getParentDirectory().createDirectory();
-        auto tmp = f.getSiblingFile ("session.tmp");
-        if (tmp.replaceWithText (text)) tmp.moveFileTo (f);
-    };
-    if (synchronous) { sessionWriter.removeAllJobs (false, 2000); write(); }
-    else { sessionWriter.removeAllJobs (false, 0); sessionWriter.addJob (std::move (write)); }   // newest wins; disk I/O off the UI thread
+    return xp;
 }
 
 bool Engine::load()
 {
-    auto x = juce::XmlDocument::parse (sessionFile());
-    if (x == nullptr) return false;
+    auto xp = juce::XmlDocument::parse (sessionFile());
+    if (xp == nullptr || ! xp->hasTagName ("VoxDeck"))
+    {
+        // unreadable (crash mid-write, disk trouble): fall back to the last good backup
+        auto bak = sessionFile().getSiblingFile ("session.bak.xml");
+        if (! bak.existsAsFile()) return false;
+        xp = juce::XmlDocument::parse (bak);
+        if (xp == nullptr || ! xp->hasTagName ("VoxDeck")) return false;
+        recoveredFromBackup = true;
+    }
+    return loadFrom (*xp);
+}
+
+bool Engine::loadFrom (const juce::XmlElement& root)
+{
+    const auto* x = &root;
     if (auto* d = x->getChildByName ("Devices"))
     {
         devices.type = d->getStringAttribute ("type", devices.type);
@@ -1076,6 +1146,16 @@ bool Engine::load()
     if (auto* m = x->getChildByName ("Mixer"))
     {
         monitorMode = juce::jlimit (0, 2, m->getIntAttribute ("monitor", 0));   // existing sessions keep the full chain on A1
+        if (auto* dk = m->getChildByName ("Duck"))
+        {
+            duck.on = dk->getBoolAttribute ("on", false);
+            duck.depthDb = (float) juce::jlimit (-40.0, 0.0, dk->getDoubleAttribute ("depth", -12.0));
+            duck.thresholdDb = (float) juce::jlimit (-80.0, 0.0, dk->getDoubleAttribute ("threshold", -40.0));
+            duck.attackMs = (float) juce::jlimit (1.0, 500.0, dk->getDoubleAttribute ("attack", 20.0));
+            duck.releaseMs = (float) juce::jlimit (20.0, 5000.0, dk->getDoubleAttribute ("release", 500.0));
+            const auto t = dk->getStringAttribute ("targets");
+            for (int s = 0; s < NumStrips && s < t.length(); ++s) duck.target[s] = t[s] == '1';
+        }
         const bool newLayout = x->getIntAttribute ("layout", 1) >= 2;
         for (auto* e : m->getChildWithTagNameIterator ("Strip"))
         {
@@ -1104,6 +1184,9 @@ bool Engine::load()
     {
         micMuteKey = Hotkey::parse (k->getStringAttribute ("micMute"));
         stopAllKey = Hotkey::parse (k->getStringAttribute ("stopAll"));
+        pttKey = Hotkey::parse (k->getStringAttribute ("ptt"));
+        ptmKey = Hotkey::parse (k->getStringAttribute ("ptm"));
+        panicKey = Hotkey::parse (k->getStringAttribute ("panic"));
     }
     if (auto* c = x->getChildByName ("MicChain")) micChain.fromXml (*c);
     if (auto* c = x->getChildByName ("SoundsChain")) soundsChain.fromXml (*c);

@@ -23,6 +23,7 @@ public:
 
     void clear();
     void add (const Hotkey& k, std::function<void()> fn);
+    void addHold (const Hotkey& k, std::function<void (bool down)> fn);   // push-to-talk style: called on press and on release
 
     // Capture mode: the next key combo pressed anywhere is reported (Esc cancels).
     void capture (std::function<void (Hotkey)> cb);
@@ -38,7 +39,7 @@ private:
     void timerCallback() override;
     static bool down (int vk);
 
-    struct Binding { Hotkey key; std::function<void()> fn; bool wasDown = false; };
+    struct Binding { Hotkey key; std::function<void()> fn; bool wasDown = false; std::function<void (bool)> hold; };
     std::vector<Binding> bindings;
     std::function<void (Hotkey)> captureCb;
     bool captureArmed = false;

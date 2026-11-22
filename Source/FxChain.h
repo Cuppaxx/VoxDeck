@@ -46,6 +46,7 @@ struct FxSlot
     void watch();
     void unwatch();
     ~FxSlot();
+    bool heldBySafeStart = false;   // safe-mode start kept this (switched-on) plugin unloaded; it's still saved as on
     bool sleeping = false;   // a switched-off plugin, unloaded to save memory (state kept in savedState)
     std::map<int, float> llSaved;   // parameters LOW LAT changed (index -> original value), restored when it's switched off
 
@@ -58,6 +59,7 @@ private:
 class FxChain
 {
 public:
+    static inline bool safeStart = false;   // safe-mode start: plugins that were on stay unloaded (and stay saved as on)
     FxChain() = default;
 
     void prepare (double sr, int bs);

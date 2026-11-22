@@ -125,6 +125,25 @@ public:
     bool showIntro = true, reduceAnimations = false, minimiseToTray = false, introTick = false, funSounds = true;   // UI prefs, saved in the session's UI element
     Hotkeys hotkeys;
     Hotkey micMuteKey, stopAllKey;
+    Hotkey pttKey, ptmKey, panicKey;        // push-to-talk / push-to-mute (held, global) and panic
+    std::atomic<bool> micGated { false };   // PTT let go or PTM held: the mic is silent (separate from MUTE)
+    bool pttDown = false, ptmDown = false;  // message thread
+    void updateMicGate() { micGated = (pttKey.isSet() && ! pttDown) || (ptmKey.isSet() && ptmDown); }
+    std::function<void()> onPanic;          // the UI runs the full panic (it owns the transport)
+    void panic();                           // stop every sound and preview, mute the mic
+
+    // AUTO-DUCK: while you talk (mic over the threshold), the chosen strips drop by depth dB
+    struct Duck
+    {
+        std::atomic<bool> on { false };
+        std::atomic<float> depthDb { -12.0f }, thresholdDb { -40.0f }, attackMs { 20.0f }, releaseMs { 500.0f };
+        std::atomic<bool> target[NumStrips] { false, false, true, true, true, false };   // MIC, SOUNDS, APP 1-3, AUX
+        std::atomic<float> nowDb { 0.0f };   // current reduction, for the UI
+        float gainDb = 0.0f; int holdLeft = 0;   // audio thread
+    } duck;
+    bool recoveredFromBackup = false;       // load(): session.xml was unreadable, the backup was used
+    std::unique_ptr<juce::XmlElement> buildSession();   // everything save() writes (also: export)
+    bool loadFrom (const juce::XmlElement&);            // load() / import
     std::atomic<bool> micFxBypass { false };
     // What you hear on A1 from your mic: 0 full FX chain, 1 zero-latency FX (skips slots with lookahead), 2 dry.
     // B1 / B2 always get the full chain.
@@ -139,6 +158,7 @@ public:
     BusSound busSound[NumBuses];        // Sound settings: tone / mono / crossfeed / limiter per bus
 
     void rebuildHotkeys();
+    float updateDuck (const juce::AudioBuffer<float>& mic, int n);   // audio thread: returns the duck gain for this block
 
     // FL import
     juce::StringArray importFlp (const FlpImport::Project&, bool chains, bool sounds);

@@ -621,6 +621,70 @@ int runSelfTest (const String& flpPath, const File& logFile)
         out ("Sound settings: " + res.joinIntoString (", ") + (sndOk ? "  ok" : "  FAIL"));
         if (! sndOk) bad = true;
     }
+    {
+        // premium extras: auto-duck, push-to-talk / push-to-mute gate, export -> import round trip, safe start
+        StringArray res; bool ok = true;
+        auto& d = engine.duck;
+        d.on = true; d.depthDb = -12.0f; d.thresholdDb = -40.0f; d.attackMs = 20.0f; d.releaseMs = 300.0f;
+        AudioBuffer<float> mic (2, 480);
+        float g = 1.0f;
+        for (int i = 0; i < 100; ++i)   // talking (-20 dBFS) for 1 s
+        {
+            for (int s = 0; s < 480; ++s) { const float v = 0.1f * std::sin (s * 0.13f); mic.setSample (0, s, v); mic.setSample (1, s, v); }
+            g = engine.updateDuck (mic, 480);
+        }
+        const float duckedDb = Decibels::gainToDecibels (g);
+        mic.clear();
+        for (int i = 0; i < 400; ++i) g = engine.updateDuck (mic, 480);   // 4 s of silence
+        const float backDb = Decibels::gainToDecibels (g);
+        const bool duckOk = duckedDb < -11.0f && duckedDb > -12.5f && backDb > -0.5f;
+        res.add ("duck " + String (duckedDb, 1) + " dB then " + String (backDb, 1) + " dB " + (duckOk ? "ok" : "FAIL")); ok &= duckOk;
+        d.on = false;
+
+        engine.pttKey = Hotkey::parse ("123:0:0:0");   // F12
+        engine.pttDown = false; engine.updateMicGate();
+        const bool closedWhenUp = engine.micGated.load();
+        engine.pttDown = true; engine.updateMicGate();
+        const bool openWhenHeld = ! engine.micGated.load();
+        engine.pttKey = {}; engine.ptmKey = Hotkey::parse ("19:0:0:0");
+        engine.ptmDown = true; engine.updateMicGate();
+        const bool ptmCloses = engine.micGated.load();
+        engine.ptmDown = false; engine.updateMicGate();
+        const bool pttOk = closedWhenUp && openWhenHeld && ptmCloses && ! engine.micGated.load();
+        res.add (String ("ptt/ptm ") + (pttOk ? "ok" : "FAIL")); ok &= pttOk;
+
+        // export -> import: keys and duck settings survive (chains left out: they'd reload every plugin)
+        engine.duck.depthDb = -17.0f; engine.duck.target[StripSounds] = true;
+        engine.panicKey = Hotkey::parse ("19:1:0:0");
+        auto x = engine.buildSession();
+        x->removeChildElement (x->getChildByName ("MicChain"), true);
+        x->removeChildElement (x->getChildByName ("SoundsChain"), true);
+        engine.duck.depthDb = -3.0f; engine.duck.target[StripSounds] = false; engine.panicKey = {}; engine.ptmKey = {};
+        engine.loadFrom (*x);
+        const bool rtOk = std::abs (engine.duck.depthDb.load() + 17.0f) < 0.01f && engine.duck.target[StripSounds].load()
+                          && engine.panicKey.serialise() == "19:1:0:0" && engine.ptmKey.serialise() == "19:0:0:0";
+        res.add (String ("export/import ") + (rtOk ? "ok" : "FAIL")); ok &= rtOk;
+        engine.pttKey = engine.ptmKey = engine.panicKey = {}; engine.duck.depthDb = -12.0f; engine.duck.target[StripSounds] = false;
+        engine.rebuildHotkeys();
+
+        // safe start: a switched-on plugin stays unloaded but is still saved as on
+        FxChain::safeStart = true;
+        FxChain sc;
+        sc.prepare (48000.0, 480);
+        XmlElement cx ("MicChain");
+        auto* slotX = cx.createNewChildElement ("Slot");
+        slotX->setAttribute ("kind", "plugin"); slotX->setAttribute ("name", "Held plugin"); slotX->setAttribute ("enabled", true);
+        slotX->createNewChildElement ("PLUGIN")->setAttribute ("name", "Held plugin");
+        sc.fromXml (cx);
+        FxChain::safeStart = false;
+        auto back = sc.toXml ("MicChain");
+        const auto* bs = back->getChildByName ("Slot");
+        const bool safeOk = sc.size() == 1 && sc.get (0)->proc == nullptr && ! sc.get (0)->enabled.load() && bs != nullptr && bs->getBoolAttribute ("enabled");
+        res.add (String ("safe start ") + (safeOk ? "ok" : "FAIL")); ok &= safeOk;
+
+        out ("Extras: " + res.joinIntoString (", ") + (ok ? "  ok" : "  FAIL"));
+        if (! ok) bad = true;
+    }
     out ("ASIO drivers: " + Engine::asioDriverNames().joinIntoString (" | "));
     out ("Formats: " + [&] { String s; for (auto* f : PluginHost::get().formats.getFormats()) s << f->getName() << " "; return s; }());
     engine.micChain.clear();

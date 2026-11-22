@@ -294,6 +294,7 @@ int FxChain::setLowLatency (bool on)
 void FxChain::setPowered (const std::shared_ptr<FxSlot>& s, bool on)
 {
     if (s == nullptr) return;
+    s->heldBySafeStart = false;   // the user decided
     if (! on)
     {
         s->enabled = false;
@@ -450,7 +451,7 @@ std::unique_ptr<juce::XmlElement> FxChain::toXml (const juce::String& tag) const
         auto* e = xml->createNewChildElement ("Slot");
         e->setAttribute ("kind", s->kind);
         e->setAttribute ("name", s->name);
-        e->setAttribute ("enabled", s->enabled.load());
+        e->setAttribute ("enabled", s->enabled.load() || s->heldBySafeStart);
         e->setAttribute ("mix", (double) s->mix.load());
         if (! s->llSaved.empty()) { juce::String t; for (auto& [i, v] : s->llSaved) t << i << "=" << v << ";"; e->setAttribute ("llSaved", t); }
         if (s->kind == "plugin")
@@ -493,7 +494,7 @@ void FxChain::fromXml (const juce::XmlElement& xml)
         {
             juce::PluginDescription d;
             if (auto* pd = e->getChildByName ("PLUGIN")) d.loadFromXml (*pd);
-            if (! e->getBoolAttribute ("enabled", true))
+            if (! e->getBoolAttribute ("enabled", true) || safeStart)
             {
                 // off: keep the description + state, load it only when it's switched on (saves memory and startup time)
                 s = std::make_shared<FxSlot>();
@@ -507,6 +508,7 @@ void FxChain::fromXml (const juce::XmlElement& xml)
         }
         s->name = e->getStringAttribute ("name", s->name);
         s->enabled = e->getBoolAttribute ("enabled", true);
+        if (safeStart && s->kind == "plugin" && s->enabled.load()) { s->enabled = false; s->heldBySafeStart = true; }
         s->mix = (float) e->getDoubleAttribute ("mix", 1.0);
         for (auto& kv : juce::StringArray::fromTokens (e->getStringAttribute ("llSaved"), ";", {}))
             if (kv.contains ("=")) s->llSaved[kv.upToFirstOccurrenceOf ("=", false, false).getIntValue()] = kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue();

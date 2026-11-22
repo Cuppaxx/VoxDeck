@@ -507,7 +507,8 @@ public:
                 const bool noFx = args.contains ("--fx") && args[args.indexOf ("--fx") + 1] == "off";
                 const bool demo = args.contains ("--demo");
                 SpectrumComp::demo = demo;
-                juce::Timer::callAfterDelay (6500, [this, view, mixer, noBrowser, noFx, demo]
+                const bool showKeys = args.contains ("--shortcuts"), showToast = args.contains ("--toast");
+                juce::Timer::callAfterDelay (6500, [this, view, mixer, noBrowser, noFx, demo, showKeys, showToast]
                 {
                     auto& mc = *offscreen;
                     if (demo)
@@ -543,6 +544,8 @@ public:
                     else if (view == "pads") { mc.getBoard().setRackView (false); mc.getBoard().demoPlaying(); }
                     if (view == "playarea" || view == "all") mc.openPane (ToolbarComp::ViewPlayArea);
                     mc.settleLayout();
+                    if (showKeys) mc.showShortcuts();
+                    if (showToast) mc.toast ("Settings exported to VoxDeck 2026-11-22.voxdeck", 1, 60.0);
                 });
             }
             if (cmd.contains ("--play-area"))
@@ -627,6 +630,23 @@ public:
             return;
         }
         Theme::setSkin (savedSkin());   // before any component exists, so everything is built in the right colours
+        {
+            // crash recovery: a flag file lives while we run. Still there at startup = the last run didn't close cleanly.
+            runFlag = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("VoxDeck").getChildFile ("running.flag");
+            const auto last = runFlag.existsAsFile() ? runFlag.loadFileAsString().trim() : juce::String();
+            const bool crashedStarting = last == "starting", crashedRunning = last == "running";
+            const bool asked = cmd.contains ("--safe") || juce::ModifierKeys::getCurrentModifiersRealtime().isShiftDown();
+            FxChain::safeStart = asked || crashedStarting;   // safe mode: switched-on plugins stay unloaded (and stay saved as on)
+            if (crashedStarting)
+                MainComponent::startupNotice = "VoxDeck stopped while loading last time, so plugins are held back (safe mode). Switch them on one at a time.";
+            else if (asked)
+                MainComponent::startupNotice = "Safe mode: plugins weren't loaded. Switch one on to load it - they're still saved as on.";
+            else if (crashedRunning)
+                MainComponent::startupNotice = "VoxDeck didn't close properly last time - your setup was restored from the last save.";
+            MainComponent::startupNoticeKind = 2;
+            runFlag.getParentDirectory().createDirectory();
+            runFlag.replaceWithText ("starting");
+        }
         const bool minimized = cmd.contains ("--minimized");
         if (! minimized && introEnabled())
         {
@@ -640,6 +660,7 @@ public:
             {
                 window = std::make_unique<Window> (false);
                 tray = std::make_unique<Tray> (*this);
+                markRunning();
                 MainComponent::loadStep = nullptr;
                 if (splash != nullptr) splash->setReady(); else showWindow();
             });
@@ -647,6 +668,18 @@ public:
         }
         window = std::make_unique<Window> (! minimized);
         tray = std::make_unique<Tray> (*this);
+        markRunning();
+    }
+    juce::File runFlag;
+    void markRunning()
+    {
+        if (runFlag != juce::File()) runFlag.replaceWithText ("running");
+        if (auto* mc = main())
+            if (mc->engine.recoveredFromBackup)
+            {
+                MainComponent::startupNotice = "Your session file was damaged - VoxDeck restored the last good backup.";
+                MainComponent::startupNoticeKind = 2;
+            }
     }
     std::unique_ptr<Splash> splash;
     std::unique_ptr<juce::Component> animProbe;
@@ -654,7 +687,11 @@ public:
     std::unique_ptr<AnimTicker> animTicker;
     juce::File snapshotFile;
     std::unique_ptr<MainComponent> offscreen;
-    void shutdown() override { splash.reset(); tray.reset(); offscreen.reset(); window.reset(); Animator::get().shutdown(); }
+    void shutdown() override
+    {
+        splash.reset(); tray.reset(); offscreen.reset(); window.reset(); Animator::get().shutdown();
+        if (runFlag != juce::File()) runFlag.deleteFile();   // a clean exit
+    }
     void systemRequestedQuit() override { quit(); }
     void anotherInstanceStarted (const juce::String&) override { showWindow(); }
 
