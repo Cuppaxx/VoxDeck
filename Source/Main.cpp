@@ -355,7 +355,7 @@ public:
         // forward). We're the foreground process here, so let the running copy take the focus (ASFW_ANY).
         AllowSetForegroundWindow ((unsigned long) -1);
         return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest")
-            || cmd.contains ("--tone") || cmd.contains ("--apptest") || cmd.contains ("--extrastest");
+            || cmd.contains ("--tone") || cmd.contains ("--apptest") || cmd.contains ("--extrastest") || cmd.contains ("--controltest");
     }
 
     void initialise (const juce::String& cmd) override
@@ -592,6 +592,19 @@ public:
             quit();
             return;
         }
+        if (cmd.contains ("--controltest"))
+        {
+            // --controltest "<log>" [--serve <seconds>]: action registry, MIDI learn / dispatch, the local WebSocket API on loopback.
+            // With --serve the API stays up for that long (and prints its token to the log) so integrations/streamdeck/test-client.js can drive it.
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            args.trim(); args.removeEmptyStrings();
+            for (auto& a : args) a = a.unquoted();
+            const int i = args.indexOf ("--controltest");
+            const int serve = args.contains ("--serve") ? args[args.indexOf ("--serve") + 1].getIntValue() : 0;
+            setApplicationReturnValue (runControlTest (juce::File (args[i + 1]), serve));
+            quit();
+            return;
+        }
         if (cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest"))
         {
             auto args = juce::StringArray::fromTokens (cmd, true);
@@ -748,6 +761,36 @@ public:
                     auto ti = offscreen->renderTipsSettings (Tips::MicCoaching);
                     juce::FileOutputStream tos2 (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-tipspage.png"));
                     if (tos2.openedOk()) { tos2.setPosition (0); tos2.truncate(); juce::PNGImageFormat().writeImageToStream (ti, tos2); }
+                }
+                if (args.contains ("--midi-page"))
+                {
+                    // Settings > MIDI & remote control, with a few pretend devices and bindings (and the toolbar LED lit)
+                    ControlUi::ControlSettingsComp::demo = true;
+                    auto& mid = offscreen->engine.midi;
+                    mid.setEnabledDevices ({ "Launchpad Mini MK3", "loopMIDI Port" });
+                    mid.fbPlaying = 21; mid.fbOn = 5; mid.fbOff = 0; mid.feedback = true;
+                    auto bind = [&mid] (const char* id, MidiControl::Binding::Kind k, int ch, int num, MidiControl::Binding::Mode mode = MidiControl::Binding::Absolute, const char* dev = "")
+                    {
+                        MidiControl::Binding b; b.actionId = id; b.kind = k; b.channel = ch; b.number = num; b.mode = mode; b.device = dev; b.fromDevice = dev;
+                        mid.setBinding (b);
+                    };
+                    bind ("strip.mic.gain", MidiControl::Binding::CC, 1, 7);
+                    bind ("strip.sounds.gain", MidiControl::Binding::CC, 1, 8);
+                    bind ("bus.b1.gain", MidiControl::Binding::PitchBend, 1, 0);
+                    bind ("duck.depth", MidiControl::Binding::CC, 1, 16, MidiControl::Binding::RelOffset);
+                    bind ("mic.mute", MidiControl::Binding::Note, 1, 36, MidiControl::Binding::Absolute, "Launchpad Mini MK3");
+                    bind ("mic.ptt", MidiControl::Binding::Note, 1, 37, MidiControl::Binding::Absolute, "Launchpad Mini MK3");
+                    bind ("panic", MidiControl::Binding::Note, 1, 99, MidiControl::Binding::Absolute, "Launchpad Mini MK3");
+                    bind ("pads.stopall", MidiControl::Binding::CC, 10, 64);
+                    for (auto& p : offscreen->engine.soundboard.pads) { bind (("pad." + p.key + ".play").toRawUTF8(), MidiControl::Binding::Note, 1, 40 + p.uid, MidiControl::Binding::Absolute, "Launchpad Mini MK3"); if (p.uid >= 3) break; }
+                    mid.handleMessage (juce::MidiMessage::controllerEvent (1, 7, 64));
+                    offscreen->engine.remote.token = "9f3a6c1e5b7d42a8c0e1f4b6a2d93c71";
+                    offscreen->engine.remote.port = 47899;   // not the real port: a running VoxDeck may own 47800
+                    offscreen->engine.remote.setEnabled (true);
+                    auto pi = offscreen->renderControlSettings();
+                    juce::FileOutputStream pos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-midi.png"));
+                    if (pos.openedOk()) { pos.setPosition (0); pos.truncate(); juce::PNGImageFormat().writeImageToStream (pi, pos); }
+                    offscreen->engine.remote.setEnabled (false);
                 }
                 if (args.contains ("--about"))
                 {

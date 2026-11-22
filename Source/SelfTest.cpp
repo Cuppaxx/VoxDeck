@@ -780,6 +780,8 @@ int runSelfTest (const String& flpPath, const File& logFile)
         if (! ok) bad = true;
     }
     if (! runExtrasSelfTest (engine, out)) bad = true;   // pad normalize, clip that, scenes, mic safety
+    out ("Control (registry, MIDI, local API):");
+    if (! runControlChecks (out)) bad = true;
     out ("ASIO drivers: " + Engine::asioDriverNames().joinIntoString (" | "));
     out ("Formats: " + [&] { String s; for (auto* f : PluginHost::get().formats.getFormats()) s << f->getName() << " "; return s; }());
     engine.micChain.clear();

@@ -1,0 +1,89 @@
+{
+  "SDKVersion": 2,
+  "Name": "VoxDeck",
+  "Version": "1.0.0.0",
+  "Author": "Cuppax",
+  "Description": "Control VoxDeck from your Stream Deck: play sound pads, mute your mic, push-to-talk, route strips to buses, recall scenes, and panic.",
+  "Category": "VoxDeck",
+  "CategoryIcon": "images/category",
+  "Icon": "images/plugin",
+  "CodePath": "plugin/index.html",
+  "PropertyInspectorPath": "pi/inspector.html",
+  "OS": [ { "Platform": "windows", "MinimumVersion": "10" } ],
+  "Software": { "MinimumVersion": "6.4" },
+  "Actions": [
+    {
+      "Name": "Play pad",
+      "UUID": "com.cuppax.voxdeck.pad",
+      "Icon": "images/actions/pad",
+      "Tooltip": "Plays one of your VoxDeck sound pads. Lights up while it plays.",
+      "Controllers": [ "Keypad" ],
+      "DisableAutomaticStates": true,
+      "States": [
+        { "Image": "images/keys/pad", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" },
+        { "Image": "images/keys/pad-playing", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" }
+      ]
+    },
+    {
+      "Name": "Stop all sounds",
+      "UUID": "com.cuppax.voxdeck.stopall",
+      "Icon": "images/actions/stopall",
+      "Tooltip": "Stops every pad that is playing.",
+      "Controllers": [ "Keypad" ],
+      "States": [ { "Image": "images/keys/stopall", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" } ]
+    },
+    {
+      "Name": "Mic mute",
+      "UUID": "com.cuppax.voxdeck.micmute",
+      "Icon": "images/actions/micmute",
+      "Tooltip": "Mutes / unmutes your mic. Green = live, red = muted, and it follows VoxDeck.",
+      "Controllers": [ "Keypad" ],
+      "DisableAutomaticStates": true,
+      "States": [
+        { "Image": "images/keys/mic-live", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" },
+        { "Image": "images/keys/mic-muted", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" }
+      ]
+    },
+    {
+      "Name": "Push-to-talk",
+      "UUID": "com.cuppax.voxdeck.ptt",
+      "Icon": "images/actions/ptt",
+      "Tooltip": "Hold to talk (the mic is closed until you hold the key), or hold to mute.",
+      "Controllers": [ "Keypad" ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "States": [
+        { "Image": "images/keys/ptt", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" },
+        { "Image": "images/keys/ptt-live", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" }
+      ]
+    },
+    {
+      "Name": "Toggle bus route",
+      "UUID": "com.cuppax.voxdeck.route",
+      "Icon": "images/actions/route",
+      "Tooltip": "Sends a strip to a bus (for example the game to B1 = Discord) or takes it off.",
+      "Controllers": [ "Keypad" ],
+      "DisableAutomaticStates": true,
+      "States": [
+        { "Image": "images/keys/route-off", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" },
+        { "Image": "images/keys/route-on", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" }
+      ]
+    },
+    {
+      "Name": "Scene recall",
+      "UUID": "com.cuppax.voxdeck.scene",
+      "Icon": "images/actions/scene",
+      "Tooltip": "Recalls a VoxDeck scene (needs a VoxDeck version with scenes).",
+      "Controllers": [ "Keypad" ],
+      "States": [ { "Image": "images/keys/scene", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" } ]
+    },
+    {
+      "Name": "Panic",
+      "UUID": "com.cuppax.voxdeck.panic",
+      "Icon": "images/actions/panic",
+      "Tooltip": "Stops every sound and mutes the mic. Can require a 1 second hold so it can't be hit by accident.",
+      "Controllers": [ "Keypad" ],
+      "States": [ { "Image": "images/keys/panic", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" } ]
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 #include "Anim.h"
 #include "VoiceFx.h"
 #include "AppPicker.h"
+#include "ControlUi.h"
 
 using namespace juce;
 
@@ -933,6 +934,12 @@ StripComp::StripComp (Engine& e, int i, std::function<void (int)> onSelectFx, De
             engine.markDirty();
         };
     }
+    {   // right-click > Learn MIDI
+        const String key = Actions::stripKey (idx);
+        ControlUi::tag (fader, "strip." + key + ".gain");
+        ControlUi::tag (mute, idx == StripMic ? String ("mic.mute") : "strip." + key + ".mute");
+        for (int b = 0; b < NumBuses; ++b) ControlUi::tag (route[b], "strip." + key + ".route." + Actions::busKey (b));
+    }
     refresh();
 }
 
@@ -1190,6 +1197,8 @@ BusComp::BusComp (Engine& e, int i, DevicesChanged changed) : engine (e), idx (i
     mute.setColour (TextButton::buttonOnColourId, Theme::danger);
     mute.onClick = [this] { engine.buses[idx].mute = mute.getToggleState(); engine.markDirty(); };
     addAndMakeVisible (mute);
+    ControlUi::tag (fader, String ("bus.") + Actions::busKey (idx) + ".gain");
+    ControlUi::tag (mute, String ("bus.") + Actions::busKey (idx) + ".mute");
     refresh();
 }
 
@@ -1367,6 +1376,9 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     scenesBtn.setTooltip ("# SCENES\nSave the mixer as a scene (faders, bus keys, mutes, monitor, duck, voice preset...) and recall it with one click or a hotkey.");
     scenesBtn.onClick = [this] { if (onScenes) onScenes (scenesBtn); };
     addAndMakeVisible (clipBtn); addAndMakeVisible (scenesBtn);
+    ControlUi::tag (micMute, "mic.mute");
+    ControlUi::tag (stopAll, "pads.stopall");
+    ControlUi::tag (duck, "duck.on");
     latency.addMouseListener (this, false);
     refresh();
 }
@@ -1898,11 +1910,19 @@ void ChainComp::setChain (FxChain* c, const String& t)
     chain = c; title = t;
     power.setToggleState (! bypassFlag().load(), dontSendNotification);
     lowLat.setToggleState (c != nullptr && c->isLowLatency(), dontSendNotification);
+    if (c == &engine.micChain) ControlUi::tag (lowLat, "mic.lowlat"); else ControlUi::untag (lowLat);
     inLvl = outLvl = 0.0f;
     micSel.setToggleState (c == &engine.micChain, dontSendNotification);
     soundsSel.setToggleState (c == &engine.soundsChain, dontSendNotification);
     presetsBtn.setVisible (c == &engine.micChain);   // mic presets only
     rebuild();
+}
+
+void ChainComp::syncToggles()   // INSERT ON / LOW LAT changed from outside (MIDI, remote API): no rebuild
+{
+    if (chain == nullptr) return;
+    power.setToggleState (! bypassFlag().load(), dontSendNotification);
+    lowLat.setToggleState (chain->isLowLatency(), dontSendNotification);
 }
 
 void ChainComp::rebuild()
@@ -2133,6 +2153,7 @@ void PadComp::makeRack()
     knob (pan, -1.0, 1.0, p->pan, 0.0, "Pan (double-click to centre)");
     knob (vol, -40.0, 12.0, Decibels::gainToDecibels (p->gain, -60.0f), 0.0, "Volume (double-click for 0 dB)");
     vol->setTextValueSuffix (" dB");
+    ControlUi::tag (*vol, "pad." + p->key + ".volume");
     pan->onValueChange = [this]
     {
         if (auto* pp = board.engine.soundboard.find (uid)) { pp->pan = (float) pan->getValue(); board.engine.soundboard.setLiveGain (uid); board.engine.markDirty(); }
@@ -2920,6 +2941,17 @@ void BoardComp::resized()
     relayout();
 }
 
+void PadComp::syncFromEngine()
+{
+    auto* p = board.engine.soundboard.find (uid);
+    if (p == nullptr) return;
+    if (vol != nullptr && ! vol->isMouseButtonDown()) vol->setValue (Decibels::gainToDecibels (p->gain, -60.0f), dontSendNotification);
+    if (pan != nullptr && ! pan->isMouseButtonDown()) pan->setValue (p->pan, dontSendNotification);
+    repaint();
+}
+
+void BoardComp::syncPads() { for (auto* p : pads) p->syncFromEngine(); }
+
 void BoardComp::padMenu (int uid)
 {
     auto* p = engine.soundboard.find (uid);
@@ -2953,6 +2985,14 @@ void BoardComp::padMenu (int uid)
     m.addSeparator();
     m.addItem (70, "Locate file...");
     m.addItem (71, "Show in Explorer", p->file.existsAsFile());
+    {
+        const String pid = "pad." + p->key;
+        m.addSeparator();
+        m.addItem (90, "Learn MIDI: play this pad");
+        if (auto* mb = engine.midi.bindingFor (pid + ".play")) m.addItem (91, "Forget MIDI  (" + engine.midi.describe (*mb) + ")");
+        m.addItem (92, "Learn MIDI: this pad's volume");
+        if (auto* mb = engine.midi.bindingFor (pid + ".volume")) m.addItem (93, "Forget MIDI  (" + engine.midi.describe (*mb) + ")");
+    }
     m.addItem (80, "Remove pad");
 
     m.showMenuAsync ({}, [this, uid, dbs, palette] (int r)
@@ -3016,6 +3056,14 @@ void BoardComp::padMenu (int uid)
         else if (r == 71) p->file.revealToUser();
         else if (r == 75) { if (onOpenInPlayArea) onOpenInPlayArea (uid); }
         else if (r == 76) { if (onAddToPlaylist) onAddToPlaylist (uid); }
+        else if (r >= 90 && r <= 93)
+        {
+            const String pid = "pad." + p->key;
+            if (r == 90) ControlUi::startLearn (engine, pid + ".play");
+            else if (r == 91) ControlUi::forget (engine, pid + ".play");
+            else if (r == 92) ControlUi::startLearn (engine, pid + ".volume");
+            else ControlUi::forget (engine, pid + ".volume");
+        }
         else if (r == 80) { engine.soundboard.removePad (uid); rebuild(); }
     });
 }
@@ -3360,6 +3408,22 @@ MainComponent::MainComponent()
     engine.scenes.onRecalled = [this] (const Scene& sc) { refreshAll(); toast ("Scene: " + sc.name, 1); };
     coachChip.onFix = [this] (const CoachHint& h) { applyCoachFix (h); };
     engine.onPanic = [this] { panic(); };
+    {   // external control: the transport lives here, so its actions are registered here; and the right-click "Learn MIDI" menu
+        using namespace Actions;
+        Action pl; pl.id = "transport.play"; pl.name = "Transport: play / pause"; pl.group = "Transport"; pl.kind = Kind::Trigger;
+        pl.get = [this] { return engine.playlist.isPlaying() ? 1.0 : 0.0; };
+        pl.set = [this] (double v) { if (v >= 0.5) togglePlay(); };
+        Action st; st.id = "transport.stop"; st.name = "Transport: stop"; st.group = "Transport"; st.kind = Kind::Trigger;
+        st.set = [this] (double v) { if (v >= 0.5) stopTransport(); };
+        Action rc; rc.id = "transport.rec"; rc.name = "Transport: record arm"; rc.group = "Transport"; rc.kind = Kind::Toggle;
+        rc.get = [this] { return toolbar.rec.getToggleState() ? 1.0 : 0.0; };
+        rc.set = [this] (double v) { if (toolbar.rec.getToggleState() != (v >= 0.5)) toolbar.rec.triggerClick(); };
+        engine.actions.add (pl); engine.actions.add (st); engine.actions.add (rc);
+        ControlUi::tag (toolbar.play, "transport.play");
+        ControlUi::tag (toolbar.stop, "transport.stop");
+        ControlUi::toast = [this] (const String& t, int k) { toast (t, k); };
+        learnListener = std::make_unique<ControlUi::LearnListener> (engine);
+    }
     addChildComponent (toastComp);
     toastComp.onOpenTips = [this] (int cat) { openTipsSettings (cat); };
     tips.setMillisecondsBeforeTipAppears (Tips::get().tooltipDelayMs);
@@ -3443,6 +3507,8 @@ MainComponent::~MainComponent()
     Tips::get().onChange = nullptr;
     toolWin.reset();
     soundWin.reset();
+    learnListener.reset();
+    ControlUi::toast = nullptr;
     stopTimer();
     if (engine.recorder.isRecording()) finishRecording();
     saveUiState();
@@ -3550,14 +3616,19 @@ void MainComponent::importFlp (bool askForFile)
     });
 }
 
-void MainComponent::openSettings()
+void MainComponent::openSettings (int tab)
 {
-    if (settingsWindow != nullptr) { settingsWindow->toFront (true); return; }
-    auto* sc = new SettingsComp (engine);
+    if (settingsWindow != nullptr)
+    {
+        if (auto* t = dynamic_cast<ControlUi::SettingsTabs*> (settingsWindow->getContentComponent())) t->showTab (tab);
+        settingsWindow->toFront (true);
+        return;
+    }
+    auto sc = std::make_unique<SettingsComp> (engine);
     sc->onApplied = [this] { refreshAll(); };
     DialogWindow::LaunchOptions o;
-    o.content.setOwned (sc);
-    o.dialogTitle = "VoxDeck - Audio devices & hotkeys";
+    o.content.setOwned (new ControlUi::SettingsTabs (std::move (sc), std::make_unique<ControlUi::ControlSettingsComp> (engine), tab));
+    o.dialogTitle = "VoxDeck - Settings";
     o.dialogBackgroundColour = Theme::panel;
     o.useNativeTitleBar = false;
     o.resizable = false;
@@ -3771,6 +3842,7 @@ void MainComponent::setBpm (double b)
 
 bool MainComponent::keyPressed (const KeyPress& k)
 {
+    if (engine.midi.isLearning() && k == KeyPress::escapeKey) { engine.midi.cancelLearn(); toast ("MIDI learn cancelled", 0); return true; }
     if (dynamic_cast<TextEditor*> (Component::getCurrentlyFocusedComponent()) != nullptr) return false;
     if (k == KeyPress::spaceKey) { if (engine.playlist.isPlaying()) stopTransport(); else togglePlay(); return true; }
     if (k.getKeyCode() == KeyPress::F8Key && k.getModifiers().isAltDown()) { setPanel (ToolbarComp::PanelBrowser, ! browserOn); return true; }
@@ -3796,6 +3868,7 @@ void MainComponent::showMenu()
     m.addItem (9, "Sound settings...");
     m.addItem (30, "Clip That (replay buffer) settings...");
     m.addItem (31, "Scenes...");
+    m.addItem (17, "MIDI & remote control (Stream Deck)...");
     m.addSeparator();
     m.addItem (3, "Close all plugin windows");
     m.addItem (4, "Save now  (Ctrl+S)");
@@ -3815,7 +3888,7 @@ void MainComponent::showMenu()
     m.addItem (6, "Show intro on startup", true, engine.showIntro);
     m.addItem (12, "Intro tick sound (quiet, A1 only)", engine.showIntro, engine.introTick);
     m.addItem (13, "Playful sounds", true, engine.funSounds);
-    m.addItem (17, "Tips & hints...");
+    m.addItem (18, "Tips & hints...");
     m.addItem (7, "Reduce animations", true, engine.reduceAnimations);
     m.addItem (11, "Minimise to tray", true, engine.minimiseToTray);
     m.addSeparator();
@@ -3831,12 +3904,13 @@ void MainComponent::showMenu()
         else if (r == 8) showAbout();
         else if (r == 21 || r == 22) setSkin (r - 21);
         else if (r == 14) panic();
-        else if (r == 17) openTipsSettings();
+        else if (r == 18) openTipsSettings();
         else if (r == 15) exportSettings();
         else if (r == 16) importSettings();
         else if (r == 9) openSoundSettings();
         else if (r == 30) openClipPanel (toolbar.menuBtn);
         else if (r == 31) openScenes (toolbar.menuBtn);
+        else if (r == 17) openSettings (1);
         else if (r == 12) { engine.introTick = ! engine.introTick; saveUiState(); engine.markDirty(); }
         else if (r == 13) { engine.funSounds = ! engine.funSounds; saveUiState(); engine.markDirty(); }
         else if (r == 11) { engine.minimiseToTray = ! engine.minimiseToTray; saveUiState(); engine.markDirty(); }
@@ -4712,6 +4786,16 @@ Image MainComponent::renderAbout (double birdTime, int tab)
     return img;
 }
 
+Image MainComponent::renderControlSettings()
+{
+    ControlUi::ControlSettingsComp comp (engine);
+    comp.setLookAndFeel (&lnf);
+    comp.resized();
+    auto img = comp.createComponentSnapshot (comp.getLocalBounds());
+    comp.setLookAndFeel (nullptr);
+    return img;
+}
+
 Image MainComponent::renderSoundSettings()
 {
     SoundSettingsComp comp (engine, nullptr);
@@ -4883,6 +4967,11 @@ void MainComponent::timerCallback()
         return;
     }
     // something else (a game) is in front: ~10 fps, and skip the eye candy so the game and the audio get the CPU
+    if (const int dirty = engine.actions.takeUiDirty())   // MIDI / the remote API changed something: show it
+    {
+        if ((dirty & Actions::Registry::DirtyMixer) != 0) { refreshAll(); chain.syncToggles(); chain2.syncToggles(); }
+        if ((dirty & Actions::Registry::DirtyPads) != 0) board.syncPads();
+    }
     const bool background = ! headless && ! Process::isForegroundProcess();
     if (background != wasBackground) { wasBackground = background; RtThread::setMessageThreadBackground (background); }
     if (background)
@@ -5540,6 +5629,7 @@ void MainComponent::exportSettings()
         auto x = sp->engine.buildSession();
         x->setAttribute ("exported", Time::getCurrentTime().toISO8601 (true));
         x->setAttribute ("version", JUCEApplication::getInstance()->getApplicationVersion());
+        if (auto* rem = x->getChildByName ("Remote")) { rem->removeAttribute ("token"); rem->setAttribute ("enabled", false); }   // the token is a password: never in a file you might share
         if (f.replaceWithText (x->toString())) sp->toast ("Settings exported to " + f.getFileName(), 1);
         else sp->toast ("Couldn't write " + f.getFullPathName(), 3, 5.0, true);
     });

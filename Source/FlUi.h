@@ -74,7 +74,8 @@ private:
     juce::String cpuTip;
     juce::String getTooltip() override;
     bool showBars = true;
-    juce::Rectangle<int> cpuArea;
+    juce::Rectangle<int> cpuArea, midiArea;   // midiArea: the MIDI activity LED
+    int midiKey = -1;
     juce::Array<double> taps;   // tap-tempo timestamps (ms)
 };
 

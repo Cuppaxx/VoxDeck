@@ -17,3 +17,7 @@ int runPresetTest (const juce::File& logFile, const juce::File& flDir);
 int runAppCaptureTest (std::function<void (const juce::String&)> out, const juce::File& logFile);
 // VoxDeck.exe --extrastest "<log.txt>": pad loudness normalize, CLIP THAT, scenes, mic safety (headless, temp files only)
 int runExtrasTest (const juce::File& logFile);
+
+// VoxDeck.exe --controltest "<log>" [--serve <seconds>]: action registry, MIDI learn / dispatch, the local WebSocket API
+int runControlTest (const juce::File& logFile, int serveSeconds = 0);
+bool runControlChecks (const std::function<void (const juce::String&)>& out, int serveSeconds = 0);   // also run at the end of --selftest

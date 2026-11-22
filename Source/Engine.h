@@ -14,6 +14,9 @@
 #include "ClipThat.h"
 #include "Scenes.h"
 #include "MicSafety.h"
+#include "Actions.h"
+#include "MidiControl.h"
+#include "RemoteApi.h"
 #include <atomic>
 
 // APP strips capture what an app plays into its own (otherwise unused) playback device, Voicemeeter-style.
@@ -163,7 +166,8 @@ public:
     Hotkey pttKey, ptmKey, panicKey;        // push-to-talk / push-to-mute (held, global) and panic
     std::atomic<bool> micGated { false };   // PTT let go or PTM held: the mic is silent (separate from MUTE)
     bool pttDown = false, ptmDown = false;  // message thread
-    void updateMicGate() { micGated = (pttKey.isSet() && ! pttDown) || (ptmKey.isSet() && ptmDown); }
+    bool pttRemote = false, ptmRemote = false;   // push-to-talk / -mute driven by MIDI or the remote API instead of a keyboard hotkey
+    void updateMicGate() { micGated = ((pttKey.isSet() || pttRemote) && ! pttDown) || ((ptmKey.isSet() || ptmRemote) && ptmDown); }
     std::function<void()> onPanic;          // the UI runs the full panic (it owns the transport)
     void panic();                           // stop every sound and preview, mute the mic
 
@@ -183,6 +187,14 @@ public:
     std::function<void()> onClipRequest;    // the UI runs the clip (toast, Recordings refresh); without one the hotkey saves silently
     void clipNow();                         // save the last N seconds now (hotkey / CLIP key)
     void stealHotkey (const Hotkey&);       // a key was just assigned somewhere: take it away from every other binding
+    // external control (see Actions.h, MidiControl.h, RemoteApi.h). Other modules add actions with actions.add / actions.addProvider.
+    Actions::Registry actions { *this };
+    MidiControl midi { *this };
+    RemoteApi remote { *this };
+    // session extension points: whatever a module wants saved goes in an element of its own, written at the end of
+    // buildSession() and read back (before the hotkeys are rebuilt) by loadFrom()
+    std::vector<std::function<void (juce::XmlElement&)>> sessionWriters;
+    std::vector<std::function<void (const juce::XmlElement&)>> sessionReaders;
     bool recoveredFromBackup = false;       // load(): session.xml was unreadable, the backup was used
     std::unique_ptr<juce::XmlElement> buildSession();   // everything save() writes (also: export)
     bool loadFrom (const juce::XmlElement&);            // load() / import

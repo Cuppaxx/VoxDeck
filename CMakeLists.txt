@@ -103,7 +103,12 @@ target_sources(VoxDeck PRIVATE
     Source/Scenes.cpp
     Source/MicSafety.cpp
     Source/ExtrasUi.cpp
-    Source/ExtrasTest.cpp)
+    Source/ExtrasTest.cpp
+    Source/Actions.cpp
+    Source/MidiControl.cpp
+    Source/RemoteApi.cpp
+    Source/ControlUi.cpp
+    Source/ControlTest.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 

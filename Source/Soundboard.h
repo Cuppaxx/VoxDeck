@@ -22,6 +22,7 @@ struct Pad
     juce::Colour colour { 0xff3a4252 };
     juce::String group;
     int uid = 0;
+    juce::String key;      // stable id for MIDI bindings / the control API: saved with the session (uid is renumbered on every load)
 };
 
 class Soundboard : private juce::Timer
@@ -67,6 +68,7 @@ public:
     std::vector<Pad> pads;
     int nextUid = 1;
     Pad* find (int uid);
+    Pad* findByKey (const juce::String& key);
     void addPad (Pad p);
     void removePad (int uid);
 

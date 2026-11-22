@@ -52,6 +52,10 @@ Engine::Engine()
     clip.key = Hotkey::parse ("67:1:1:0");                      // Ctrl+Shift+C: CLIP THAT
     for (int s = 0; s < NumStrips; ++s) for (int b = 0; b < NumBuses; ++b) routeSmooth[s][b] = strips[s].route[b].load() ? 1.0f : 0.0f;
 
+    // external control: MIDI bindings + the local API settings live in their own session elements
+    sessionWriters.push_back ([this] (juce::XmlElement& x) { x.addChildElement (midi.toXml().release()); x.addChildElement (remote.toXml().release()); });
+    sessionReaders.push_back ([this] (const juce::XmlElement& x) { if (auto* m = x.getChildByName ("Midi")) midi.fromXml (m); remote.fromXml (x.getChildByName ("Remote")); });
+
     deviceManager.initialise (0, 0, nullptr, false);
     deviceManager.addAudioCallback (this);
     startTimer (1000);
@@ -59,6 +63,8 @@ Engine::Engine()
 
 Engine::~Engine()
 {
+    midi.shutdown();
+    remote.stop();
     stopTimer();
     sessionWriter.removeAllJobs (false, 4000);
     deviceManager.removeAudioCallback (this);
@@ -1290,6 +1296,7 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
     x.addChildElement (safety.toXml().release());
     if (uiState != nullptr) x.addChildElement (new juce::XmlElement (*uiState));
     x.addChildElement (Tips::get().toXml().release());
+    for (auto& w : sessionWriters) w (x);
     return xp;
 }
 
@@ -1412,6 +1419,7 @@ bool Engine::loadFrom (const juce::XmlElement& root)
     scenes.fromXml (x->getChildByName ("Scenes"));
     if (auto* ui = x->getChildByName ("UI")) uiState = std::make_unique<juce::XmlElement> (*ui);
     Tips::get().fromXml (x->getChildByName ("Tips"));
+    for (auto& r : sessionReaders) r (*x);
     rebuildHotkeys();
     dirty = false;
     return true;
