@@ -1,4 +1,5 @@
 #include "MidiControl.h"
+#include "VxCarriers.h"
 #include "Engine.h"
 
 using namespace juce;
@@ -180,6 +181,9 @@ void MidiControl::handleMessage (const MidiMessage& m, const String& device)
 {
     const bool cc = m.isController(), noteOn = m.isNoteOn (false), noteOff = m.isNoteOff (true), pb = m.isPitchWheel();
     if (! (cc || noteOn || noteOff || pb)) return;
+    // notes also play VX Vocode's synth carrier (a MIDI keyboard = the vocoder's keys); bound notes still run their actions
+    if (noteOn) vx::carriers::noteOn (m.getNoteNumber());
+    else if (noteOff) vx::carriers::noteOff (m.getNoteNumber());
     lastMessageText = messageText (m);
     if (Time::getMillisecondCounter() - lastActivityMs.load() > 50) lastActivityMs = Time::getMillisecondCounter();   // synthetic messages light the LED too
 
