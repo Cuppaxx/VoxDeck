@@ -46,6 +46,7 @@ struct FxSlot
     void watch();
     void unwatch();
     ~FxSlot();
+    bool sandbox = false;    // 64-bit plugin running in its own VoxDeckBridge64 process (Bridge.h); 32-bit ones always do
     bool sleeping = false;   // a switched-off plugin, unloaded to save memory (state kept in savedState)
     std::map<int, float> llSaved;   // parameters LOW LAT changed (index -> original value), restored when it's switched off
 
@@ -75,7 +76,9 @@ public:
     int size() const { return (int) slots.size(); }
     std::shared_ptr<FxSlot> get (int i) const { return i >= 0 && i < (int) slots.size() ? slots[(size_t) i] : nullptr; }
 
-    std::shared_ptr<FxSlot> makePluginSlot (const juce::PluginDescription&, juce::String& err);
+    std::shared_ptr<FxSlot> makePluginSlot (const juce::PluginDescription&, juce::String& err, bool sandbox = false);
+    // move a loaded plugin into / out of its own process (state kept)
+    bool setSandboxed (const std::shared_ptr<FxSlot>&, bool on, juce::String& err);
     std::shared_ptr<FxSlot> makeEffectorSlot();
     std::shared_ptr<FxSlot> makeGainSlot (float db);   // simple volume stage (e.g. an FL insert fader)
     std::shared_ptr<FxSlot> makeVoiceFxSlot (int preset);   // built-in voice preset (Studio / Radio / Phone ...)

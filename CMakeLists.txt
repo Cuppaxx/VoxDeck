@@ -7,6 +7,42 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_subdirectory(libs/JUCE)
 
+# ---- plugin bridge helper: hosts ONE plugin in its own process (Source/BridgeHelper.cpp, Source/Bridge.h).
+# A 32-bit configure (build32\, x86 MSVC env - see build.bat) builds only VoxDeckBridge32.exe for 32-bit plugins;
+# the normal 64-bit build adds VoxDeckBridge64.exe for "Run in sandbox".
+function(voxdeck_add_bridge target)
+    juce_add_gui_app(${target}
+        PRODUCT_NAME "${target}"
+        COMPANY_NAME "VoxDeck"
+        ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-256.png"
+        ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-32.png"
+        VERSION 1.1.0)
+    juce_generate_juce_header(${target})
+    target_sources(${target} PRIVATE Source/BridgeHelper.cpp)
+    target_include_directories(${target} PRIVATE Source libs/vst2compat libs/FST)
+    target_compile_definitions(${target} PRIVATE
+        JUCE_PLUGINHOST_VST3=1
+        JUCE_PLUGINHOST_VST=1
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:${target},JUCE_PRODUCT_NAME>"
+        JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:${target},JUCE_VERSION>"
+        JUCE_DISPLAY_SPLASH_SCREEN=0)
+    target_link_libraries(${target} PRIVATE
+        juce::juce_audio_processors
+        juce::juce_audio_utils
+        juce::juce_gui_extra
+        avrt
+        PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+endfunction()
+
+if(CMAKE_SIZEOF_VOID_P EQUAL 4 OR VOXDECK_BRIDGE_ONLY)
+    voxdeck_add_bridge(VoxDeckBridge32)
+    return()
+endif()
+
 juce_add_gui_app(VoxDeck
     PRODUCT_NAME "VoxDeck"
     COMPANY_NAME "VoxDeck"
@@ -36,7 +72,8 @@ target_sources(VoxDeck PRIVATE
     Source/ProcStats.cpp
     Source/Metronome.cpp
     Source/MainComponent.cpp
-    Source/SelfTest.cpp)
+    Source/SelfTest.cpp
+    Source/Bridge.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 
@@ -70,7 +107,14 @@ target_link_libraries(VoxDeck PRIVATE
     juce::juce_audio_devices
     juce::juce_dsp
     juce::juce_gui_extra
-    ole32 avrt
+    ole32 avrt winmm
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
+
+# x64 build of the bridge helper ("Run in sandbox"); copied next to VoxDeck.exe so --selftest finds it
+voxdeck_add_bridge(VoxDeckBridge64)
+add_dependencies(VoxDeck VoxDeckBridge64)
+add_custom_command(TARGET VoxDeckBridge64 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:VoxDeck>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:VoxDeckBridge64>" "$<TARGET_FILE_DIR:VoxDeck>/VoxDeckBridge64.exe")
