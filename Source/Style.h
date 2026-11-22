@@ -51,6 +51,7 @@ namespace Style
     void logoWordmark (juce::Graphics&, juce::Rectangle<float>, float alpha = 1.0f);
     juce::Image renderEmblem (int size);
     float wordmarkWidth (float height);   // to centre the wordmark
+juce::Array<juce::Range<float>> wordmarkLetters (juce::Rectangle<float>);   // each letter's x span (for the intro's reveal)
 
     // Title-bar keys win over the resize border anywhere inside their (full-height) rectangle. Use it from findControlAtPoint.
     std::optional<juce::Component::WindowControlKind> frameKeyAt (const juce::DocumentWindow&, juce::Point<float>);

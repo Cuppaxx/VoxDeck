@@ -5,8 +5,10 @@
 #include "Anim.h"
 
 //==============================================================================
-// Intro splash: animated logo, what's loading, "Developed by Cuppax". Click or any key skips it.
-// Audio starts while it's up - it only hides the window for a moment, never the sound.
+// Intro: a power-on sequence on a brushed plate. The emblem's LED bars sweep up and the tile powers on with a glow,
+// the wordmark arrives letter by letter and gets a chrome shine, a glass reflection crosses the plate, and a VU bar
+// shows the real loading steps. ~2.2 s; click or any key skips it. Audio starts while it's up.
+// Static art (plate, grain, vignette, watermark, wordmark) is rendered once at the screen's scale; frames only composite.
 class Splash : public juce::Component, private juce::Timer
 {
 public:
@@ -35,10 +37,12 @@ public:
         repaint();
         if (auto* p = getPeer()) p->performAnyPendingRepaintsNow();   // loading blocks the message loop; draw now
     }
-    void setReady() { ready = true; readyAt = elapsed(); step = "Ready"; steps = 5; }
+    void setReady() { ready = true; readyAt = elapsed(); step = "Ready"; steps = totalSteps; }
 
     std::function<void()> onDone;
-    double forcedTime = -1.0;   // snapshots
+    std::function<void()> onPowerOn;   // optional quiet tick (off by default; the app decides)
+    double forcedTime = -1.0;          // snapshots
+    static constexpr int totalSteps = 5;
 
     void paint (juce::Graphics& g) override
     {
@@ -46,70 +50,69 @@ public:
         const float t = (float) (forcedTime >= 0.0 ? forcedTime : elapsed());
         auto r = getLocalBounds().toFloat();
         auto ease = [] (float x) { x = jlimit (0.0f, 1.0f, x); return 1.0f - std::pow (1.0f - x, 3.0f); };
-        auto back = [] (float x) { x = jlimit (0.0f, 1.0f, x); const float c1 = 1.4f, c3 = c1 + 1.0f; return 1.0f + c3 * std::pow (x - 1.0f, 3.0f) + c1 * std::pow (x - 1.0f, 2.0f); };
+        auto back = [] (float x) { x = jlimit (0.0f, 1.0f, x); const float c1 = 1.5f, c3 = c1 + 1.0f; return 1.0f + c3 * std::pow (x - 1.0f, 3.0f) + c1 * std::pow (x - 1.0f, 2.0f); };
+        const float scale = (float) g.getInternalContext().getPhysicalPixelScaleFactor();
+        buildLayers (scale);
 
-        // --- the plate: deep graphite, brushed, lit from the upper left, with a soft teal beam
-        Style::brushed (g, r, Colour (0xff262a30));
-        g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.06f), r.getX(), r.getY(), Colours::black.withAlpha (0.55f), r.getRight(), r.getBottom(), false));
-        g.fillRect (r);
-        {
-            Path beam;
-            beam.addQuadrilateral (r.getX() + 120.0f, r.getY(), r.getX() + 300.0f, r.getY(), r.getX() + 160.0f, r.getBottom(), r.getX() - 20.0f, r.getBottom());
-            g.setGradientFill (ColourGradient (Theme::accent.withAlpha (0.07f * ease (t / 0.8f)), r.getX() + 150.0f, r.getY(), Colours::transparentBlack, r.getX() + 150.0f, r.getBottom(), false));
-            g.fillPath (beam);
-        }
-        // big faint emblem watermark on the right edge
-        {
-            Graphics::ScopedSaveState ss (g);
-            g.reduceClipRegion (r.toNearestInt());
-            g.beginTransparencyLayer (0.035f);
-            Style::logoEmblem (g, Rectangle<float> (300.0f, 300.0f).withCentre ({ r.getRight() - 40.0f, r.getCentreY() - 10.0f }), 0.0f, 1.0f);
-            g.endTransparencyLayer();
-        }
-        // bevelled frame
-        g.setColour (Colours::black);
-        g.drawRect (r, 1.0f);
-        g.setColour (Colours::white.withAlpha (0.12f));
-        g.drawLine (r.getX() + 1.0f, r.getY() + 1.5f, r.getRight() - 1.0f, r.getY() + 1.5f, 1.0f);
-        Style::screws (g, r, 10.0f);
+        // --- plate fades up from black
+        g.fillAll (Colours::black);
+        g.setOpacity (ease (t / 0.30f));
+        g.drawImage (backdrop, r);
+        g.setOpacity (1.0f);
 
-        // --- emblem: pops in, then its meter bars light from the bridge down
-        const float pop = back (t / 0.5f);
-        const float es = 168.0f * (0.78f + 0.22f * pop);
+        // a slow teal beam behind the emblem
+        {
+            const float ba = ease ((t - 0.2f) / 0.8f);
+            g.setGradientFill (ColourGradient (Theme::accent.withAlpha (0.10f * ba), 140.0f, 150.0f, Colours::transparentBlack, 140.0f + 240.0f, 150.0f, true));
+            g.fillRect (r.withTrimmedBottom (58.0f));
+        }
+
+        // --- emblem: pops in, bars sweep up from the bridge, then the tile powers on
+        const float pop = back ((t - 0.08f) / 0.42f);
+        const float es = 168.0f * (0.7f + 0.3f * pop);
         auto em = Rectangle<float> (es, es).withCentre ({ 140.0f, 150.0f });
-        const float glow = jlimit (0.0f, 1.0f, (t - 0.5f) / 0.5f) * (0.6f + 0.25f * std::sin (t * 3.0f));
+        const float lit = ease ((t - 0.30f) / 0.60f);
+        const float flash = t > 0.9f ? std::exp (-(t - 0.9f) / 0.18f) : 0.0f;   // power-on surge
+        const float glow = jlimit (0.0f, 1.0f, (t - 0.85f) / 0.25f) * (0.55f + 0.12f * std::sin ((t - 1.0f) * 2.6f)) + 0.8f * flash;
         {
             Graphics::ScopedSaveState ss (g);
-            g.beginTransparencyLayer (jlimit (0.0f, 1.0f, t / 0.25f));
-            Style::logoEmblem (g, em, glow, ease ((t - 0.2f) / 0.7f));
+            g.beginTransparencyLayer (jlimit (0.0f, 1.0f, (t - 0.08f) / 0.18f));
+            Style::logoEmblem (g, em, jlimit (0.0f, 1.0f, glow), lit);
             g.endTransparencyLayer();
         }
-
-        // --- lockup on the right: wordmark, rule, descriptor, tagline
-        const float x0 = 252.0f;
-        const float wa = ease ((t - 0.35f) / 0.45f);
-        const float wh = 62.0f;
-        auto wm = Rectangle<float> (std::ceil (Style::wordmarkWidth (wh)) + 6.0f, wh).withPosition (x0 + (1.0f - wa) * 24.0f, 92.0f);
-        Style::logoWordmark (g, wm, wa);
-        const float sweep = (t - 0.95f) / 0.65f;
-        if (sweep > 0.0f && sweep < 1.0f && wa > 0.99f)
+        if (flash > 0.01f)
         {
-            if (wordMask.isNull())   // the shine only lights the letters: clip to the wordmark's own pixels
-            {
-                wordMask = Image (Image::ARGB, (int) wm.getWidth(), (int) wm.getHeight(), true);
-                Graphics mg (wordMask);
-                Style::logoWordmark (mg, wordMask.getBounds().toFloat(), 1.0f);
-            }
+            g.setGradientFill (ColourGradient (Theme::accent.brighter (0.6f).withAlpha (0.35f * flash), em.getCentreX(), em.getCentreY(),
+                                               Colours::transparentBlack, em.getCentreX() + es * 0.9f, em.getCentreY(), true));
+            g.fillEllipse (em.expanded (es * 0.4f));
+        }
+
+        // --- wordmark: letters arrive one by one (rise + fade), then a chrome shine runs across
+        const float x0 = 252.0f, wh = 62.0f;
+        auto wm = Rectangle<float> ((float) wordImg.getWidth() / scale, wh).withPosition (x0, 92.0f);
+        for (int i = 0; i < letters.size(); ++i)
+        {
+            const float la = ease ((t - (0.55f + 0.065f * (float) i)) / 0.26f);
+            if (la <= 0.0f) continue;
+            auto col = letters[i];
             Graphics::ScopedSaveState ss (g);
-            g.reduceClipRegion (wordMask, AffineTransform::translation (wm.getX(), wm.getY()));
-            const float x = wm.getX() - 60.0f + sweep * (wm.getWidth() + 120.0f);
-            ColourGradient cg (Colours::transparentWhite, x - 34.0f, wm.getY(), Colours::transparentWhite, x + 34.0f, wm.getBottom(), false);
-            cg.addColour (0.5, Colours::white.withAlpha (0.55f));
+            g.reduceClipRegion (Rectangle<float> (wm.getX() + col.getStart(), wm.getY() - 12.0f, col.getLength(), wm.getHeight() + 24.0f).toNearestInt());
+            g.setOpacity (la);
+            g.drawImage (wordImg, wm.translated (0.0f, (1.0f - la) * 10.0f));
+        }
+        const float shine = (t - 1.15f) / 0.55f;
+        if (shine > 0.0f && shine < 1.0f)
+        {
+            Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (wordMask, AffineTransform::scale (1.0f / scale).translated (wm.getX(), wm.getY()));
+            const float x = wm.getX() - 60.0f + shine * (wm.getWidth() + 120.0f);
+            ColourGradient cg (Colours::transparentWhite, x - 30.0f, wm.getY(), Colours::transparentWhite, x + 30.0f, wm.getBottom(), false);
+            cg.addColour (0.5, Colours::white.withAlpha (0.7f));
             g.setGradientFill (cg);
             g.fillRect (wm);
         }
         // glowing rule that draws itself under the wordmark
-        const float ruleW = (r.getWidth() - x0 - 40.0f) * ease ((t - 0.6f) / 0.5f);
+        const float ruleW = (r.getWidth() - x0 - 40.0f) * ease ((t - 0.95f) / 0.45f);
         if (ruleW > 1.0f)
         {
             auto rule = Rectangle<float> (x0 + 2.0f, 164.0f, ruleW, 2.0f);
@@ -118,44 +121,122 @@ public:
             g.setGradientFill (ColourGradient (Theme::accent.withAlpha (0.25f), rule.getX(), 0.0f, Theme::accent.withAlpha (0.0f), rule.getRight(), 0.0f, false));
             g.fillRect (rule.expanded (0.0f, 3.0f));
         }
-        const float ta = ease ((t - 0.75f) / 0.45f);
         {
+            const float da = ease ((t - 1.05f) / 0.4f), ta = ease ((t - 1.2f) / 0.45f);
             Font caps (FontOptions ("Tahoma", 11.0f, Font::bold));
             caps.setExtraKerningFactor (0.22f);
             g.setFont (caps);
-            g.setColour (Theme::dim.brighter (0.25f).withAlpha (ta));
+            g.setColour (Theme::dim.brighter (0.25f).withAlpha (da));
             g.drawText ("VOICE MIXER  /  SOUNDBOARD  /  STUDIO", Rectangle<float> (x0 + 2.0f, 174.0f, r.getWidth() - x0, 16.0f), Justification::centredLeft);
             g.setColour (Theme::text.withAlpha (0.92f * ta));
             g.setFont (Style::font (13.5f, true));
-            g.drawText ("A mixer + DAW for your voice on Discord", Rectangle<float> (x0 + 2.0f, 200.0f, r.getWidth() - x0, 18.0f), Justification::centredLeft);
+            g.drawText ("A mixer + DAW for your voice on Discord", Rectangle<float> (x0 + 2.0f, 200.0f + (1.0f - ta) * 4.0f, r.getWidth() - x0, 18.0f), Justification::centredLeft);
             g.setColour (Theme::dim.withAlpha (ta));
             g.setFont (Style::font (11.5f));
-            g.drawText ("Voicemeeter-style routing, FL-style workspace, one light app.", Rectangle<float> (x0 + 2.0f, 220.0f, r.getWidth() - x0, 16.0f), Justification::centredLeft);
+            g.drawText ("Voicemeeter-style routing, FL-style workspace, one light app.", Rectangle<float> (x0 + 2.0f, 220.0f + (1.0f - ta) * 4.0f, r.getWidth() - x0, 16.0f), Justification::centredLeft);
         }
 
-        // --- status bar: recessed well with the real loading step + LED progress
+        // --- glass reflection: a soft diagonal band crossing the whole plate once
+        {
+            const float gs = (t - 1.35f) / 0.7f;
+            if (gs > 0.0f && gs < 1.0f)
+            {
+                const float cx = -200.0f + gs * (r.getWidth() + 400.0f);
+                ColourGradient cg (Colours::transparentWhite, cx - 90.0f, 0.0f, Colours::transparentWhite, cx + 30.0f, r.getHeight() * 0.6f, false);
+                cg.addColour (0.5, Colours::white.withAlpha (0.07f * std::sin (gs * MathConstants<float>::pi)));
+                g.setGradientFill (cg);
+                g.fillRect (r.withTrimmedBottom (58.0f));
+            }
+        }
+
+        // --- status bar: the real loading step + a VU meter that fills with it
         auto bar = Rectangle<float> (0.0f, r.getBottom() - 58.0f, r.getWidth(), 58.0f);
-        g.setGradientFill (ColourGradient (Colour (0xff1a1c20), 0.0f, bar.getY(), Colour (0xff111215), 0.0f, bar.getBottom(), false));
-        g.fillRect (bar.reduced (1.0f, 0.0f).withTrimmedBottom (1.0f));
-        g.setColour (Colours::black.withAlpha (0.8f)); g.drawHorizontalLine ((int) bar.getY(), 1.0f, r.getRight() - 1.0f);
-        g.setColour (Colours::white.withAlpha (0.06f)); g.drawHorizontalLine ((int) bar.getY() + 1, 1.0f, r.getRight() - 1.0f);
         auto well = Rectangle<float> (26.0f, bar.getY() + 10.0f, r.getWidth() - 52.0f, 20.0f);
-        Style::well (g, well, 3.0f);
         auto ws = well.reduced (8.0f, 0.0f);
-        const int lit = jlimit (0, 5, steps);
-        auto leds = ws.removeFromRight (5 * 12.0f);
-        for (int i = 0; i < 5; ++i)
-            Style::led (g, Rectangle<float> (leds.getX() + i * 12.0f + 2.0f, leds.getCentreY() - 3.5f, 7.0f, 7.0f), Theme::accent, i < lit ? 1.0f : 0.0f);
-        g.setColour (Theme::accent.withAlpha (0.9f));
+        const float target = (float) jlimit (0, totalSteps, steps) / (float) totalSteps;
+        const float fill = forcedTime >= 0.0 ? target : (vu += (target - vu) * 0.18f);
+        auto meter = ws.removeFromRight (ws.getWidth() * 0.42f).reduced (0.0f, 6.0f);
+        const int segs = 28;
+        const float sw = meter.getWidth() / segs;
+        const float sa = ease ((t - 0.1f) / 0.3f);
+        for (int i = 0; i < segs; ++i)
+        {
+            const float pos = (float) (i + 1) / segs;
+            const auto col = pos > 0.93f ? Theme::accent2 : Theme::accent;
+            auto cell = Rectangle<float> (meter.getX() + i * sw + 0.6f, meter.getY(), sw - 1.2f, meter.getHeight());
+            const float on = jlimit (0.0f, 1.0f, (fill - (float) i / segs) * segs);
+            g.setColour (col.withAlpha (0.10f * sa));
+            g.fillRect (cell);
+            if (on > 0.0f)
+            {
+                g.setColour (col.withAlpha (0.25f * on * sa));
+                g.fillRect (cell.expanded (0.8f));
+                g.setGradientFill (ColourGradient (col.brighter (0.5f).withAlpha (on * sa), 0.0f, cell.getY(), col.withAlpha (on * sa), 0.0f, cell.getBottom(), false));
+                g.fillRect (cell);
+            }
+        }
+        g.setColour (Theme::accent.withAlpha (0.9f * sa));
         g.setFont (Style::font (11.0f, true));
-        g.drawText (step, ws, Justification::centredLeft);
-        Style::engraved (g, "v" + JUCEApplication::getInstance()->getApplicationVersion(), Rectangle<int> (28, (int) r.getBottom() - 22, 120, 14), Justification::centredLeft, 10.0f, Theme::dim.withAlpha (0.8f));
-        Style::engraved (g, "Developed by Cuppax", Rectangle<int> (0, (int) r.getBottom() - 22, (int) r.getWidth() - 28, 14), Justification::centredRight, 11.0f, Theme::text.withAlpha (0.75f));
+        g.drawText (step, ws.withTrimmedRight (10.0f), Justification::centredLeft, true);
     }
     void mouseDown (const juce::MouseEvent&) override { skip(); }
     bool keyPressed (const juce::KeyPress&) override { skip(); return true; }
 
 private:
+    void buildLayers (float scale)
+    {
+        using namespace juce;
+        if (backdrop.isValid() && std::abs (scale - builtScale) < 0.01f) return;
+        builtScale = scale;
+        auto r = getLocalBounds().toFloat();
+        backdrop = Image (Image::RGB, roundToInt (r.getWidth() * scale), roundToInt (r.getHeight() * scale), true);
+        {
+            Graphics g (backdrop);
+            g.addTransform (AffineTransform::scale (scale));
+            Style::brushed (g, r, Colour (0xff262a30));
+            g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.06f), r.getX(), r.getY(), Colours::black.withAlpha (0.5f), r.getRight(), r.getBottom(), false));
+            g.fillRect (r);
+            g.setTiledImageFill (Style::noiseTile(), 0, 0, 0.35f);   // grain
+            g.fillRect (r);
+            {   // big faint emblem watermark on the right edge
+                Graphics::ScopedSaveState ss (g);
+                g.reduceClipRegion (r.toNearestInt());
+                g.beginTransparencyLayer (0.035f);
+                Style::logoEmblem (g, Rectangle<float> (300.0f, 300.0f).withCentre ({ r.getRight() - 40.0f, r.getCentreY() - 10.0f }), 0.0f, 1.0f);
+                g.endTransparencyLayer();
+            }
+            // vignette
+            g.setGradientFill (ColourGradient (Colours::transparentBlack, r.getCentreX(), r.getCentreY() - 20.0f,
+                                               Colours::black.withAlpha (0.55f), r.getX() - 20.0f, r.getY() - 40.0f, true));
+            g.fillRect (r);
+            // bevelled frame
+            g.setColour (Colours::black);
+            g.drawRect (r, 1.0f);
+            g.setColour (Colours::white.withAlpha (0.12f));
+            g.drawLine (r.getX() + 1.0f, r.getY() + 1.5f, r.getRight() - 1.0f, r.getY() + 1.5f, 1.0f);
+            Style::screws (g, r, 10.0f);
+            // the status bar recess and its well
+            auto bar = Rectangle<float> (0.0f, r.getBottom() - 58.0f, r.getWidth(), 58.0f);
+            g.setGradientFill (ColourGradient (Colour (0xff1a1c20), 0.0f, bar.getY(), Colour (0xff111215), 0.0f, bar.getBottom(), false));
+            g.fillRect (bar.reduced (1.0f, 0.0f).withTrimmedBottom (1.0f));
+            g.setColour (Colours::black.withAlpha (0.8f)); g.drawHorizontalLine ((int) bar.getY(), 1.0f, r.getRight() - 1.0f);
+            g.setColour (Colours::white.withAlpha (0.06f)); g.drawHorizontalLine ((int) bar.getY() + 1, 1.0f, r.getRight() - 1.0f);
+            Style::well (g, Rectangle<float> (26.0f, bar.getY() + 10.0f, r.getWidth() - 52.0f, 20.0f), 3.0f);
+            Style::engraved (g, "v" + JUCEApplication::getInstance()->getApplicationVersion(), Rectangle<int> (28, (int) r.getBottom() - 22, 120, 14), Justification::centredLeft, 10.0f, Theme::dim.withAlpha (0.8f));
+            Style::engraved (g, "Developed by Cuppax", Rectangle<int> (0, (int) r.getBottom() - 22, (int) r.getWidth() - 28, 14), Justification::centredRight, 11.0f, Theme::text.withAlpha (0.75f));
+        }
+        // the wordmark, once, plus a mask for the shine and the letters' columns for the reveal
+        const float wh = 62.0f, ww = std::ceil (Style::wordmarkWidth (wh)) + 6.0f;
+        wordImg = Image (Image::ARGB, roundToInt (ww * scale), roundToInt (wh * scale), true);
+        {
+            Graphics g (wordImg);
+            g.addTransform (AffineTransform::scale (scale));
+            Style::logoWordmark (g, { 0.0f, 0.0f, ww, wh }, 1.0f);
+        }
+        wordMask = wordImg;
+        letters = Style::wordmarkLetters ({ 0.0f, 0.0f, ww, wh });
+    }
+
     double elapsed() const { return (juce::Time::getMillisecondCounterHiRes() - start) / 1000.0; }
     void skip() { if (ready) finish(); else skipRequested = true; }
     void finish()
@@ -169,23 +250,26 @@ private:
     void timerCallback() override
     {
         repaint();
-        if (! ready) return;
         const double e = elapsed();
+        if (! tickDone && e > 0.9) { tickDone = true; if (onPowerOn) onPowerOn(); }
+        if (! ready) return;
         if (skipRequested) { finish(); return; }
-        // at least ~1.9 s in total, and a beat after loading finished
-        if (fadeStart <= 0.0 && e > juce::jmax (1.9, readyAt + 0.25)) fadeStart = e;
+        // ~2.2 s in total, and a beat after loading finished
+        if (fadeStart <= 0.0 && e > juce::jmax (2.2, readyAt + 0.3)) fadeStart = e;
         if (fadeStart > 0.0)
         {
-            setAlpha (juce::jlimit (0.0f, 1.0f, 1.0f - (float) ((e - fadeStart) / 0.22)));
-            if (e - fadeStart > 0.22) finish();
+            setAlpha (juce::jlimit (0.0f, 1.0f, 1.0f - (float) ((e - fadeStart) / 0.25)));
+            if (e - fadeStart > 0.25) finish();
         }
     }
 
-    juce::Image wordMask;
+    juce::Image backdrop, wordImg, wordMask;
+    juce::Array<juce::Range<float>> letters;
+    float builtScale = 0.0f, vu = 0.0f;
     double start = 0.0, readyAt = 0.0, fadeStart = 0.0;
     juce::String step { "Starting..." };
     int steps = 0;
-    bool ready = false, done = false, skipRequested = false;
+    bool ready = false, done = false, skipRequested = false, tickDone = false;
 };
 
 // Writes Resources/icon-*.png and installer/VoxDeck.ico from the vector logo.

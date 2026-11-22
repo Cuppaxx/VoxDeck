@@ -506,6 +506,35 @@ void logoWordmark (Graphics& g, Rectangle<float> r, float alpha)
         g.fillPath (deck);
     }
 }
+Array<Range<float>> wordmarkLetters (Rectangle<float> r)
+{
+    const float h = r.getHeight();
+    const auto f = wordFont (h);
+    const float wv = GlyphArrangement::getStringWidth (f, "VOX");
+    Array<Range<float>> out;
+    auto add = [&] (const String& t, float x)
+    {
+        GlyphArrangement ga;
+        ga.addLineOfText (f, t, x, r.getCentreY());
+        for (int i = 0; i < ga.getNumGlyphs(); ++i)
+        {
+            auto b = ga.getBoundingBox (i, 1, true);
+            out.add ({ b.getX() - h * 0.06f, b.getRight() + h * 0.06f });
+        }
+    };
+    add ("VOX", r.getX());
+    add ("DECK", r.getX() + wv + h * 0.10f);
+    // touching letters share the seam between them so the reveal never doubles or drops a sliver
+    for (int i = 1; i < out.size(); ++i)
+        if (out[i].getStart() < out[i - 1].getEnd())
+        {
+            const float mid = (out[i].getStart() + out[i - 1].getEnd()) * 0.5f;
+            out.getReference (i - 1).setEnd (mid);
+            out.getReference (i).setStart (mid);
+        }
+    return out;
+}
+
 Image renderEmblem (int size)
 {
     Image img (Image::ARGB, size, size, true);
