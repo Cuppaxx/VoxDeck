@@ -5,21 +5,30 @@
 // brushed-metal bars, machined knobs, glossy LEDs and VFD displays. Textures are rendered once and cached.
 namespace Theme
 {
-    const juce::Colour bg       { 0xff17181b };
-    const juce::Colour bg2      { 0xff1e2024 };
-    const juce::Colour panel    { 0xff2a2d32 };   // anodised graphite
-    const juce::Colour panel2   { 0xff353940 };   // raised controls
-    const juce::Colour well     { 0xff0c0d0f };   // recessed
-    const juce::Colour line     { 0xff3c4048 };
-    const juce::Colour text     { 0xffe4e7ec };
-    const juce::Colour dim      { 0xff8e95a3 };
-    const juce::Colour accent   { 0xff27d3c3 };   // teal LED (A buses, main accent)
-    const juce::Colour accent2  { 0xffffae2a };   // amber LED / VFD (B buses)
-    const juce::Colour danger   { 0xffff4b55 };
-    const juce::Colour good     { 0xff6ee06a };
-    const juce::Colour warn     { 0xfff2d34b };
-    const juce::Colour ink      { 0xff0b0c0e };   // text on lit buttons
-    const juce::Colour vfd      { 0xff071210 };   // display glass
+    inline juce::Colour bg       { 0xff17181b };
+    inline juce::Colour bg2      { 0xff1e2024 };
+    inline juce::Colour panel    { 0xff2a2d32 };   // anodised graphite
+    inline juce::Colour panel2   { 0xff353940 };   // raised controls
+    inline juce::Colour well     { 0xff0c0d0f };   // recessed
+    inline juce::Colour line     { 0xff3c4048 };
+    inline juce::Colour text     { 0xffe4e7ec };
+    inline juce::Colour dim      { 0xff8e95a3 };
+    inline juce::Colour accent   { 0xff27d3c3 };   // teal LED (A buses, main accent)
+    inline juce::Colour accent2  { 0xffffae2a };   // amber LED / VFD (B buses)
+    inline juce::Colour danger   { 0xffff4b55 };
+    inline juce::Colour good     { 0xff6ee06a };
+    inline juce::Colour warn     { 0xfff2d34b };
+    inline juce::Colour ink      { 0xff0b0c0e };   // text on lit buttons
+    inline juce::Colour vfd      { 0xff071210 };   // display glass
+
+    // Skins: 0 Studio (graphite hardware), 1 Classic (Voicemeeter-style blue-grey mixer, FL-style grey-blue workspace).
+    // Only the neutrals change; the LED colours (teal / amber / red / green) are the same in both.
+    inline int skin = 0;
+    inline bool classic() { return skin == 1; }
+    using ColourMap = std::vector<std::pair<juce::uint32, juce::uint32>>;
+    ColourMap setSkin (int s);                              // returns old -> new for the neutrals that changed
+    juce::Colour tone (juce::Colour);                       // Classic: a neutral grey becomes the skin's blue-grey (same brightness)
+    void remapColours (juce::Component&, const ColourMap&); // fixes colours components captured with setColour, recursively
 }
 
 namespace Style

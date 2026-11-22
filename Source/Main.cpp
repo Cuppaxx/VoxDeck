@@ -315,6 +315,14 @@ static int makeIcons (const juce::File& root)
 }
 
 // Reads "Show intro on startup" straight from the saved session (read-only), default on.
+static int savedSkin()
+{
+    auto f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("VoxDeck").getChildFile ("session.xml");
+    if (auto x = juce::parseXML (f))
+        if (auto* ui = x->getChildByName ("UI"))
+            return ui->getIntAttribute ("skin", 0);
+    return 0;
+}
 static bool introTickEnabled()
 {
     auto f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("VoxDeck").getChildFile ("session.xml");
@@ -483,6 +491,7 @@ public:
             Engine::safeOutputs = true;
             Engine::noInputs = true;
             MainComponent::headless = true;
+            if (args.contains ("--skin") && args[args.indexOf ("--skin") + 1] == "classic") Theme::setSkin (1);
             offscreen = std::make_unique<MainComponent>();
             {
                 const auto sz = args[args.indexOf ("--size") + 1];   // e.g. --size 1180x720
@@ -617,6 +626,7 @@ public:
             });
             return;
         }
+        Theme::setSkin (savedSkin());   // before any component exists, so everything is built in the right colours
         const bool minimized = cmd.contains ("--minimized");
         if (! minimized && introEnabled())
         {

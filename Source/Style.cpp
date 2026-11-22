@@ -2,6 +2,54 @@
 
 using namespace juce;
 
+namespace Theme
+{
+    struct Palette { uint32 bg, bg2, panel, panel2, well, line, text, dim, vfd; };
+    static constexpr Palette studio  { 0xff17181b, 0xff1e2024, 0xff2a2d32, 0xff353940, 0xff0c0d0f, 0xff3c4048, 0xffe4e7ec, 0xff8e95a3, 0xff071210 };
+    static constexpr Palette classicP { 0xff19202a, 0xff212a35, 0xff2a3542, 0xff384656, 0xff0d1218, 0xff465669, 0xffe2e8ef, 0xff8b9bb0, 0xff07111a };
+
+    ColourMap setSkin (int s)
+    {
+        s = jlimit (0, 1, s);
+        const auto& from = skin == 1 ? classicP : studio;
+        const auto& to = s == 1 ? classicP : studio;
+        skin = s;
+        Colour* slots[] = { &bg, &bg2, &panel, &panel2, &well, &line, &text, &dim, &vfd };
+        const uint32* a = &from.bg;
+        const uint32* b = &to.bg;
+        ColourMap map;
+        for (int i = 0; i < 9; ++i)
+        {
+            *slots[i] = Colour (b[i]);
+            if (a[i] != b[i]) map.push_back ({ a[i], b[i] });
+        }
+        return map;
+    }
+
+    Colour tone (Colour c)
+    {
+        if (skin != 1 || c.getSaturation() > 0.18f) return c;
+        return Colour::fromHSV (0.585f, 0.22f, jmin (1.0f, c.getBrightness() * 1.05f), c.getFloatAlpha());
+    }
+
+    void remapColours (Component& comp, const ColourMap& map)
+    {
+        if (map.empty()) return;
+        auto& props = comp.getProperties();
+        std::vector<std::pair<Identifier, int>> changes;
+        for (auto& nv : props)
+            if (nv.name.toString().startsWith ("jcclr_") && nv.value.isInt())
+            {
+                const auto v = (uint32) (int) nv.value;
+                for (auto& m : map)
+                    if (m.first == v) { changes.push_back ({ nv.name, (int) m.second }); break; }
+            }
+        for (auto& ch : changes) props.set (ch.first, ch.second);
+        if (! changes.empty()) comp.repaint();
+        for (auto* child : comp.getChildren()) remapColours (*child, map);
+    }
+}
+
 namespace Style
 {
 static bool hasFace (const char* name)
@@ -82,13 +130,14 @@ void shadow (Graphics& g, Rectangle<float> r, float radius, float size, float al
 
 void surface (Graphics& g, Rectangle<float> r, float radius, Colour base, bool withShadow)
 {
-    const float rad = tight (radius);
-    if (withShadow) shadow (g, r, radius, 5.0f, 0.55f);
-    g.setGradientFill (ColourGradient (base.brighter (0.09f), 0.0f, r.getY(), base.darker (0.22f), 0.0f, r.getBottom(), false));
+    const bool cl = Theme::classic();
+    base = Theme::tone (base);
+    const float rad = cl ? jmin (radius * 0.3f, 3.0f) : tight (radius);
+    if (withShadow) shadow (g, r, radius, cl ? 3.0f : 5.0f, cl ? 0.35f : 0.55f);
+    g.setGradientFill (ColourGradient (base.brighter (cl ? 0.05f : 0.09f), 0.0f, r.getY(), base.darker (cl ? 0.12f : 0.22f), 0.0f, r.getBottom(), false));
     g.fillRoundedRectangle (r, rad);
-    // anodised grain
-    g.setTiledImageFill (noiseTile(), 0, 0, 1.0f);
-    g.fillRoundedRectangle (r, rad);
+    // anodised grain (Studio only; Classic is flat paint)
+    if (! cl) { g.setTiledImageFill (noiseTile(), 0, 0, 1.0f); g.fillRoundedRectangle (r, rad); }
     // bevel: bright top/left edge, dark bottom edge, black outline
     g.setColour (Colours::black.withAlpha (0.85f));
     g.drawRoundedRectangle (r, rad, 1.0f);
@@ -141,6 +190,13 @@ void litFill (Graphics& g, Rectangle<float> r, float radius, Colour c)
 
 void brushed (Graphics& g, Rectangle<float> r, Colour tint)
 {
+    if (Theme::classic())
+    {
+        tint = Theme::tone (tint);
+        g.setGradientFill (ColourGradient (tint.brighter (0.08f), 0.0f, r.getY(), tint.darker (0.2f), 0.0f, r.getBottom(), false));
+        g.fillRect (r);
+        return;
+    }
     g.setGradientFill (ColourGradient (tint.brighter (0.15f), 0.0f, r.getY(), tint.darker (0.3f), 0.0f, r.getBottom(), false));
     g.fillRect (r);
     g.setOpacity (0.22f);
@@ -166,6 +222,7 @@ void screw (Graphics& g, Point<float> c, float rad, float angle)
 
 void screws (Graphics& g, Rectangle<float> p, float inset)
 {
+    if (Theme::classic()) return;   // no hardware screws on the flat skin
     screw (g, { p.getX() + inset, p.getY() + inset }, 3.2f, 0.4f);
     screw (g, { p.getRight() - inset, p.getY() + inset }, 3.2f, 1.3f);
     screw (g, { p.getX() + inset, p.getBottom() - inset }, 3.2f, 2.2f);

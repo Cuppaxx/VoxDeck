@@ -38,7 +38,7 @@ void LogoButton::paintButton (Graphics& g, bool over, bool down)
     g.setColour (Colours::black.withAlpha (0.92f));
     g.fillRoundedRectangle (r, 2.5f);
     auto face = r.reduced (1.0f);
-    auto top = Colour (0xff474c54).brighter (0.1f * hov), bot = Colour (0xff23262b);
+    auto top = Theme::tone (Colour (0xff474c54)).brighter (0.1f * hov), bot = Theme::tone (Colour (0xff23262b));
     if (down) std::swap (top, bot);
     g.setGradientFill (ColourGradient (top, 0.0f, face.getY(), bot, 0.0f, face.getBottom(), false));
     g.fillRoundedRectangle (face, 2.0f);

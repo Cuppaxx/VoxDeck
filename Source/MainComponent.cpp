@@ -10,6 +10,11 @@ static Font uiFont (float h, bool bold = false) { return Style::font (h, bold); 
 VoxLookAndFeel::VoxLookAndFeel()
 {
     setDefaultSansSerifTypefaceName ("Tahoma");
+    refreshColours();
+}
+
+void VoxLookAndFeel::refreshColours()
+{
     setColour (ResizableWindow::backgroundColourId, Theme::bg);
     setColour (TextButton::buttonColourId, Theme::panel2);
     setColour (TextButton::buttonOnColourId, Theme::accent);
@@ -65,8 +70,8 @@ void VoxLookAndFeel::drawButtonBackground (Graphics& g, Button& b, const Colour&
 
     if (b.getProperties()["tab"])
     {
-        g.setGradientFill (ColourGradient (Colour (0xff2e3238).brighter (0.07f * hov + 0.05f * on), 0.0f, r.getY(),
-                                           Colour (0xff1e2025), 0.0f, r.getBottom(), false));
+        g.setGradientFill (ColourGradient (Theme::tone (Colour (0xff2e3238)).brighter (0.07f * hov + 0.05f * on), 0.0f, r.getY(),
+                                           Theme::tone (Colour (0xff1e2025)), 0.0f, r.getBottom(), false));
         g.fillRect (r);
         g.setColour (Colours::black.withAlpha (0.75f));
         g.drawRect (r, 1.0f);
@@ -86,7 +91,8 @@ void VoxLookAndFeel::drawButtonBackground (Graphics& g, Button& b, const Colour&
     const bool cl = b.isConnectedOnLeft(), cr = b.isConnectedOnRight();
     if (cl) r.setLeft (r.getX() - 1.5f);
     if (cr) r.setRight (r.getRight() + 1.5f);
-    const float rad = 2.5f;
+    const bool flat = Theme::classic();   // Classic: flat FL-style keys
+    const float rad = flat ? 2.0f : 2.5f;
     auto rounded = [&] (Rectangle<float> rr, float rd)
     {
         Path p;
@@ -100,8 +106,8 @@ void VoxLookAndFeel::drawButtonBackground (Graphics& g, Button& b, const Colour&
     g.fillPath (rounded (r, rad));
 
     auto face = r.reduced (1.0f);
-    auto c = bgc.brighter (0.08f * hov);
-    auto top = c.brighter (0.20f), bot = c.darker (0.32f);
+    auto c = Theme::tone (bgc).brighter (0.08f * hov);
+    auto top = c.brighter (flat ? 0.07f : 0.20f), bot = c.darker (flat ? 0.12f : 0.32f);
     if (on > 0.001f)   // backlit: the face takes on a deep tint of the light behind it
     {
         top = top.interpolatedWith (lit.darker (0.9f), 0.7f * on);
@@ -429,7 +435,7 @@ void FrameButton::paintButton (Graphics& g, bool over, bool down)
     g.setColour (Colours::black.withAlpha (0.85f));
     g.fillRoundedRectangle (r, rad);
     auto face = r.reduced (1.0f);
-    auto top = Colour (0xff4b5058), bot = Colour (0xff25282d);
+    auto top = Theme::tone (Colour (0xff4b5058)), bot = Theme::tone (Colour (0xff25282d));
     if (over && type == 4) { top = Colour (0xffa8333a); bot = Colour (0xff5e1a1f); }
     else if (over) { top = top.brighter (0.12f); bot = bot.brighter (0.08f); }
     if (down) std::swap (top, bot);
@@ -546,7 +552,7 @@ void VoxLookAndFeel::positionDocumentWindowButtons (DocumentWindow&, int titleBa
 void VoxLookAndFeel::drawResizableWindowBorder (Graphics& g, int w, int h, const BorderSize<int>& border, ResizableWindow&)
 {
     auto r = Rectangle<int> (0, 0, w, h);
-    g.setColour (Colour (0xff202328));
+    g.setColour (Theme::tone (Colour (0xff202328)));
     g.fillRect (r.removeFromTop (border.getTop()));
     g.fillRect (r.removeFromBottom (border.getBottom()));
     g.fillRect (r.removeFromLeft (border.getLeft()));
@@ -618,7 +624,7 @@ namespace RichTip
     static void paintPanel (Graphics& g, Rectangle<float> r)
     {
         // smoked glass with a 1 px bevel
-        g.setGradientFill (ColourGradient (Colour (0xf2202328), 0.0f, r.getY(), Colour (0xf20c0d10), 0.0f, r.getBottom(), false));
+        g.setGradientFill (ColourGradient (Theme::tone (Colour (0xf2202328)), 0.0f, r.getY(), Theme::tone (Colour (0xf20c0d10)), 0.0f, r.getBottom(), false));
         g.fillRoundedRectangle (r, 3.0f);
         g.setColour (Colours::white.withAlpha (0.10f));
         g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 3.0f, r.getRight() - 3.0f);
@@ -697,7 +703,7 @@ void VoxLookAndFeel::drawCallOutBoxBackground (CallOutBox&, Graphics& g, const P
 {
     g.setColour (Colours::black.withAlpha (0.45f));
     g.fillPath (path, AffineTransform::translation (0.0f, 2.0f));
-    g.setGradientFill (ColourGradient (Colour (0xf6202328), 0.0f, path.getBounds().getY(), Colour (0xf60c0d10), 0.0f, path.getBounds().getBottom(), false));
+    g.setGradientFill (ColourGradient (Theme::tone (Colour (0xf6202328)), 0.0f, path.getBounds().getY(), Theme::tone (Colour (0xf60c0d10)), 0.0f, path.getBounds().getBottom(), false));
     g.fillPath (path);
     g.setColour (Colours::black);
     g.strokePath (path, PathStrokeType (1.0f));
@@ -2235,7 +2241,7 @@ void PadComp::paint (Graphics& g)
 
     auto tint = p->colour.withSaturation (jlimit (0.35f, 0.8f, p->colour.getSaturation() + 0.15f));
     if (tint.getBrightness() < 0.55f) tint = tint.withBrightness (0.6f);
-    const Colour rubber (0xff2a2d32);
+    const Colour rubber = Theme::tone (Colour (0xff2a2d32));
     auto top = rubber.interpolatedWith (tint, 0.40f + 0.40f * light).brighter (0.06f);
     auto bot = rubber.interpolatedWith (tint.darker (0.8f), 0.32f + 0.35f * light).darker (0.2f);
     if (fl > 0.6f) std::swap (top, bot);   // pressed in for a moment
@@ -3527,6 +3533,12 @@ void MainComponent::showMenu()
     m.addSeparator();
     m.addItem (5, "Keyboard shortcuts");
     m.addSeparator();
+    {
+        PopupMenu skins;
+        skins.addItem (21, "Studio  (graphite hardware)", true, ! Theme::classic());
+        skins.addItem (22, "Classic  (Voicemeeter / FL style)", true, Theme::classic());
+        m.addSubMenu ("Appearance", skins);
+    }
     m.addItem (6, "Show intro on startup", true, engine.showIntro);
     m.addItem (12, "Intro tick sound (quiet, A1 only)", engine.showIntro, engine.introTick);
     m.addItem (13, "Playful sounds", true, engine.funSounds);
@@ -3543,6 +3555,7 @@ void MainComponent::showMenu()
         else if (r == 6) { engine.showIntro = ! engine.showIntro; saveUiState(); engine.markDirty(); }
         else if (r == 7) { engine.reduceAnimations = ! engine.reduceAnimations; Animator::get().enabled = ! engine.reduceAnimations; saveUiState(); engine.markDirty(); repaint(); }
         else if (r == 8) showAbout();
+        else if (r == 21 || r == 22) setSkin (r - 21);
         else if (r == 9) openSoundSettings();
         else if (r == 12) { engine.introTick = ! engine.introTick; saveUiState(); engine.markDirty(); }
         else if (r == 13) { engine.funSounds = ! engine.funSounds; saveUiState(); engine.markDirty(); }
@@ -3647,7 +3660,7 @@ namespace
             text.setCaretVisible (false);
             text.setScrollbarsShown (true);
             text.setFont (Style::font (12.5f));
-            text.setColour (TextEditor::backgroundColourId, Colour (0xff111316));
+            text.setColour (TextEditor::backgroundColourId, Theme::tone (Colour (0xff111316)));
             text.setColour (TextEditor::outlineColourId, Colours::black);
             text.setColour (TextEditor::focusedOutlineColourId, Colours::black);
             text.setColour (TextEditor::textColourId, Theme::text.withAlpha (0.9f));
@@ -4441,6 +4454,29 @@ Image MainComponent::renderSoundSettings()
     return img;
 }
 
+void MainComponent::setSkin (int s)
+{
+    if (s == Theme::skin) return;
+    const auto map = Theme::setSkin (s);
+    lnf.refreshColours();
+    // colours components captured with setColour, here and in every open window
+    Theme::remapColours (*this, map);
+    for (int i = Desktop::getInstance().getNumComponents(); --i >= 0;)
+        if (auto* c = Desktop::getInstance().getComponent (i))
+        {
+            Theme::remapColours (*c, map);
+            c->sendLookAndFeelChange();
+            c->repaint();
+        }
+    sendLookAndFeelChange();
+    if (auto* top = getTopLevelComponent()) top->repaint();
+    resized();
+    repaint();
+    saveUiState();
+    engine.markDirty();
+    toolbar.setHint (Theme::classic() ? "Classic look" : "Studio look");
+}
+
 void MainComponent::showAbout()
 {
     DialogWindow::LaunchOptions o;
@@ -4472,6 +4508,7 @@ void MainComponent::saveUiState()
     x->setAttribute ("zoom", playlist.pxPerBeat);
     x->setAttribute ("trackH", playlist.trackH);
     x->setAttribute ("intro", engine.showIntro);
+    x->setAttribute ("skin", Theme::skin);
     x->setAttribute ("introTick", engine.introTick);
     x->setAttribute ("funSounds", engine.funSounds);
     x->setAttribute ("reduceAnim", engine.reduceAnimations);
@@ -4492,6 +4529,13 @@ void MainComponent::loadUiState()
         // first run on a short screen: start with the mixer folded so the playlist has room
         if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay())
             mixerOn = d->userArea.getHeight() >= 900;
+    }
+    if (auto* x = engine.uiState.get())
+    if (x->hasAttribute ("skin") && x->getIntAttribute ("skin") != Theme::skin)
+    {
+        const auto map = Theme::setSkin (x->getIntAttribute ("skin"));
+        lnf.refreshColours();
+        Theme::remapColours (*this, map);
     }
     if (auto* x = engine.uiState.get())
     {
@@ -4634,10 +4678,24 @@ void MainComponent::paint (Graphics& g)
     {
         if (area.isEmpty()) return;
         auto fr = area.toFloat();
-        g.setColour (Colours::black.withAlpha (0.28f));
-        g.fillRoundedRectangle (fr, 14.0f);
-        g.setColour (Colours::white.withAlpha (0.035f));
-        g.drawRoundedRectangle (fr.reduced (0.5f), 14.0f, 1.0f);
+        if (Theme::classic())
+        {
+            // Voicemeeter-style: a lighter steel frame with a title band
+            g.setColour (Theme::bg2.brighter (0.05f));
+            g.fillRoundedRectangle (fr, 5.0f);
+            g.setColour (Theme::panel.withAlpha (0.9f));
+            g.fillRoundedRectangle (fr.withHeight (19.0f), 5.0f);
+            g.fillRect (fr.withTrimmedTop (10.0f).withHeight (9.0f));
+            g.setColour (Theme::line.withAlpha (0.7f));
+            g.drawRoundedRectangle (fr.reduced (0.5f), 5.0f, 1.0f);
+        }
+        else
+        {
+            g.setColour (Colours::black.withAlpha (0.28f));
+            g.fillRoundedRectangle (fr, 14.0f);
+            g.setColour (Colours::white.withAlpha (0.035f));
+            g.drawRoundedRectangle (fr.reduced (0.5f), 14.0f, 1.0f);
+        }
         g.setColour (Theme::dim);
         g.setFont (uiFont (11.0f, true));
         g.drawText (name, area.reduced (14, 5).removeFromTop (14), Justification::centredLeft);
@@ -4665,9 +4723,10 @@ void MainComponent::resized()
         // MIX gives the deck room to breathe; elsewhere it's compact above the workspace
         const bool mixMode = mode == ToolbarComp::ModeMix;
         auto topRow = r.removeFromTop (mixMode ? jlimit (262, 440, (int) ((getHeight() - 46) * 0.46f)) : jlimit (262, 330, (int) ((getHeight() - 46) * 0.34f)));
-        const int pad = 6, titleH = 20, gap = 4, minOut = 250;
+        const bool dense = Theme::classic();   // Classic: Voicemeeter-dense strips, the room goes to HARDWARE OUT
+        const int pad = dense ? 4 : 6, titleH = 20, gap = dense ? 2 : 4, minOut = 250;
         const int stripsAvail = topRow.getWidth() - minOut - 10 - 10 - 4 * pad - 4 * gap;
-        const int unit = jlimit (88, 136, stripsAvail / 6);
+        const int unit = dense ? jlimit (78, 108, stripsAvail / 6) : jlimit (88, 136, stripsAvail / 6);
         hwInSection = topRow.removeFromLeft (2 * unit + gap + 2 * pad);
         topRow.removeFromLeft (8);
         virtInSection = topRow.removeFromLeft (4 * unit + 3 * gap + 2 * pad);

@@ -243,7 +243,7 @@ public:
                 {
                     g.setColour (Colours::black.withAlpha (0.5f));
                     g.fillRoundedRectangle (r.translated (1.0f, 2.0f), 4.0f);
-                    g.setGradientFill (ColourGradient (Colour (0xff3a404d), 0.0f, r.getY(), Colour (0xff0e1015), 0.0f, r.getBottom(), false));
+                    g.setGradientFill (ColourGradient (Theme::tone (Colour (0xff3a404d)), 0.0f, r.getY(), Theme::tone (Colour (0xff0e1015)), 0.0f, r.getBottom(), false));
                     g.fillRoundedRectangle (r, 4.0f);
                     g.setColour (Colours::white.withAlpha (0.12f));
                     g.drawHorizontalLine ((int) r.getBottom() - 6, r.getX() + 3.0f, r.getRight() - 3.0f);
@@ -510,7 +510,7 @@ public:
         auto r = getLocalBounds().toFloat().reduced (1.5f, 2.0f);
         g.setColour (Colours::black.withAlpha (0.9f)); g.fillRoundedRectangle (r, 2.5f);
         auto f = r.reduced (1.0f);
-        g.setGradientFill (ColourGradient (Colour (0xff3d424a).brighter (isMouseOver() ? 0.1f : 0.0f), 0.0f, f.getY(), Colour (0xff24272c), 0.0f, f.getBottom(), false));
+        g.setGradientFill (ColourGradient (Theme::tone (Colour (0xff3d424a)).brighter (isMouseOver() ? 0.1f : 0.0f), 0.0f, f.getY(), Theme::tone (Colour (0xff24272c)), 0.0f, f.getBottom(), false));
         g.fillRoundedRectangle (f, 2.0f);
         g.setColour (Theme::accent);
         for (int i = 0; i < 3; ++i) for (int k = 0; k < 2; ++k) g.fillEllipse (f.getCentreX() - 6.0f + i * 5.0f, f.getCentreY() - 3.5f + k * 5.0f, 2.2f, 2.2f);

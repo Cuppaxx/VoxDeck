@@ -9,6 +9,7 @@ class VoxLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     VoxLookAndFeel();
+    void refreshColours();   // re-reads the Theme palette (skin change)
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
     void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
@@ -324,6 +325,7 @@ public:
     int frameCount = 0;   // UI frames drawn (tests)
     static inline std::function<void (const juce::String&)> loadStep;   // the intro splash shows these while we load
     void showAbout();
+    void setSkin (int skin);   // 0 Studio, 1 Classic: live, everything repaints
     BoardComp& getBoard() { return board; }
     void openSoundSettings();
     void openBufferTuner();
