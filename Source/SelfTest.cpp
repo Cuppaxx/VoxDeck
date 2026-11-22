@@ -48,6 +48,33 @@ int runLoadTest (const String& pluginPath, const File& logFile)
     MidiBuffer m;
     for (int i = 0; i < 50; ++i) { b.clear(); b.setSample (0, 0, 0.5f); inst->processBlock (b, m); }
     out ("  processed");
+    out ("  latency " + String (inst->getLatencySamples()) + " samples (" + String (inst->getLatencySamples() / 48.0, 1) + " ms)");
+    {
+        // 2 s of a 440 Hz tone at the real block size: does sound come out, and how much later
+        inst->releaseResources();
+        inst->prepareToPlay (48000.0, 256);
+        AudioBuffer<float> t (jmax (2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels()), 256);
+        double inRms = 0, outRms = 0; int firstOut = -1;
+        for (int k = 0; k < 375; ++k)
+        {
+            t.clear();
+            for (int i = 0; i < 256; ++i)
+            {
+                const float v = 0.3f * (float) std::sin (MathConstants<double>::twoPi * 440.0 * (k * 256 + i) / 48000.0);
+                for (int c = 0; c < 2; ++c) t.setSample (c, i, v);
+                inRms += v * v;
+            }
+            inst->processBlock (t, m);
+            for (int i = 0; i < 256; ++i)
+            {
+                const float o = t.getSample (0, i);
+                outRms += o * o;
+                if (firstOut < 0 && std::abs (o) > 0.01f) firstOut = k * 256 + i;
+            }
+        }
+        out ("  tone through it at 256 / 48 kHz: out/in level " + String (std::sqrt (outRms / jmax (1.0e-12, inRms)), 2)
+             + ", sound starts after " + String (firstOut) + " samples, latency now " + String (inst->getLatencySamples()));
+    }
     MemoryBlock st; inst->getStateInformation (st);
     out ("  state " + String ((int) st.getSize()) + " bytes");
     logFile.getSiblingFile (File (pluginPath).getFileNameWithoutExtension() + ".state.bin").replaceWithData (st.getData(), st.getSize());

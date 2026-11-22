@@ -762,6 +762,33 @@ bool PluginWindow::keyPressed (const juce::KeyPress& k)
     return DocumentWindow::keyPressed (k);
 }
 
+void PluginWindow::childBoundsChanged (juce::Component* c)
+{
+    // Older VST2 editors (Soundtoys...) report a size that rounds 1-2 px differently from the one they were given
+    // when Windows display scaling isn't 100%. JUCE re-fits the window every ~200 ms, the editor answers with the
+    // other size, and the whole window flickers in and out. Tiny back-and-forth changes keep the window as it is;
+    // a real resize (the plugin's own size buttons) still goes through.
+    if (c != nullptr && c == getContentComponent())
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+        const auto sz = c->getLocalBounds();
+        const bool tiny = ! stableSize.isEmpty() && sz != stableSize
+                          && std::abs (sz.getWidth() - stableSize.getWidth()) <= 2 && std::abs (sz.getHeight() - stableSize.getHeight()) <= 2;
+        if (tiny)
+        {
+            jitterCount = now - lastJitterMs < 1500 ? jitterCount + 1 : 1;
+            lastJitterMs = now;
+            if (jitterCount >= 2) return;   // flip-flopping: hold the window still
+        }
+        else
+        {
+            stableSize = sz;
+            jitterCount = 0;
+        }
+    }
+    DocumentWindow::childBoundsChanged (c);
+}
+
 auto PluginWindow::findControlAtPoint (juce::Point<float> p) const -> WindowControlKind
 {
     if (auto k = Style::frameKeyAt (*this, p)) return *k;

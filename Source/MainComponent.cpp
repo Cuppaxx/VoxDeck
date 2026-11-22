@@ -1801,6 +1801,52 @@ ChainComp::Row::Row (ChainComp& o, int i) : owner (o), index (i)
     };
     for (Component* c : { (Component*) &power, (Component*) &name, (Component*) &mix, (Component*) &edit, (Component*) &up, (Component*) &down, (Component*) &del })
         addAndMakeVisible (c);
+    monTag.setColour (TextButton::buttonColourId, Theme::accent2.withAlpha (0.22f));
+    monTag.setColour (TextButton::textColourOffId, Theme::accent2.brighter (0.3f));
+    monTag.onClick = [this]
+    {
+        auto& e = owner.engine;
+        const auto L = e.latency();
+        PopupMenu m;
+        m.addSectionHeader ("Your headphones skip this plugin");
+        m.addItem (3, "Discord and the game hear the whole chain. Your headphones use the zero-latency monitor:", false, false);
+        m.addItem (4, "it leaves out plugins that add delay, and everything after the first one.", false, false);
+        m.addSeparator();
+        m.addItem (1, "Hear the full chain in my headphones  (+" + String (L.fxChain, 0) + " ms on my voice)");
+        m.addItem (2, "Keep zero-latency  (I hear myself instantly, without these plugins)", true, true);
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&monTag), [sp = Component::SafePointer<ChainComp> (&owner)] (int r)
+        {
+            if (sp == nullptr || r != 1) return;
+            sp->engine.monitorMode = 0;
+            sp->engine.markDirty();
+            sp->updateMonitorTags();
+        });
+    };
+    addChildComponent (monTag);
+}
+
+void ChainComp::updateMonitorTags()
+{
+    // zero-latency monitor: A1 is tapped before the first enabled slot that adds delay, so it and everything after it
+    // are Discord-only. Say so on those rows (only for the mic chain, and only in that monitor mode).
+    int first = -1;
+    const bool zeroLat = chain == &engine.micChain && engine.monitorMode.load() == 1 && ! engine.micFxBypass.load();
+    if (zeroLat)
+        for (int i = 0; i < chain->size() && first < 0; ++i)
+            if (auto s = chain->get (i)) if (s->enabled.load() && s->proc != nullptr && s->proc->getLatencySamples() > 0) first = i;
+    for (auto* row : rows)
+    {
+        auto s = chain->get (row->index);
+        const bool skipped = first >= 0 && s != nullptr && s->enabled.load() && row->index >= first;
+        if (row->monTag.isVisible() != skipped)
+        {
+            row->monTag.setVisible (skipped);
+            row->monTag.setTooltip (s != nullptr && s->proc != nullptr && s->proc->getLatencySamples() > 0
+                                    ? "Adds delay, so your zero-latency headphone monitor leaves it out (and everything after it). Discord hears it. Click for options."
+                                    : "Comes after a plugin that adds delay, so your zero-latency headphone monitor leaves it out. Discord hears it. Click for options.");
+            row->resized();
+        }
+    }
 }
 
 void ChainComp::Row::paint (Graphics& g)
@@ -1848,6 +1894,13 @@ void ChainComp::Row::resized()
     // narrow side panel: the mix is a small knob so the slot name gets the free width
     mix.setSliderStyle (narrow ? Slider::RotaryHorizontalVerticalDrag : Slider::LinearHorizontal);
     mix.setBounds (narrow ? r.removeFromRight (26).withSizeKeepingCentre (24, 24) : r.removeFromRight (70));
+    if (monTag.isVisible())
+    {
+        r.removeFromRight (4);
+        monTag.setButtonText (narrow ? "DISCORD" : "DISCORD ONLY");
+        monTag.setBounds (r.removeFromRight (narrow ? 62 : 98).reduced (0, 2));
+        r.removeFromRight (4);
+    }
     name.setFont (uiFont (narrow ? 12.5f : 14.0f, true));
     name.setMinimumHorizontalScale (0.62f);
     name.setBounds (r);
@@ -1984,6 +2037,7 @@ void ChainComp::tick()
     if (bridgeGen != Bridge::statusGeneration()) { bridgeGen = Bridge::statusGeneration(); rebuild(); }   // a bridged plugin crashed / came back
     auto decay = [] (float cur, float v) { return v > cur ? v : cur * 0.82f; };
     inLvl = decay (inLvl, chain->inPeak.exchange (0.0f));
+    if (loadTick % 16 == 0) updateMonitorTags();
     if (++loadTick % 8 == 0)
         for (auto* row : rows)
             if (auto s = chain->get (row->index))
@@ -3539,6 +3593,9 @@ MainComponent::MainComponent()
     setSize (1440, 920);
     loadUiState();
     startTimerHz (30);
+    // the turn-on chime, once the outputs have faded in (headphones only; not when starting quietly with Windows)
+    if (engine.startupSound && ! headless && ! startMinimized)
+        Timer::callAfterDelay (650, [sp = SafePointer<MainComponent> (this)] { if (sp != nullptr) sp->playUiSound (2); });
 
     installWizardHooks();
     const bool wizardShowing = Guide::attach (*this, hadSession);   // SetupWizard.cpp: first-run wizard (or --setup-wizard) + missing tooltips
@@ -4039,7 +4096,7 @@ void MainComponent::showMenu()
         m.addSubMenu ("Appearance", skins);
     }
     m.addItem (6, "Show intro on startup", true, engine.showIntro);
-    m.addItem (12, "Intro tick sound (quiet, A1 only)", engine.showIntro, engine.introTick);
+    m.addItem (12, "Startup sound  (your headphones only)", true, engine.startupSound);
     m.addItem (13, "Playful sounds", true, engine.funSounds);
     m.addItem (18, "Tips & hints...");
     m.addItem (43, "Storage...  (disk space, clean up)");
@@ -4067,7 +4124,7 @@ void MainComponent::showMenu()
         else if (r == 31) openScenes (toolbar.menuBtn);
         else if (r == 17) openSettings (1);
         else if (r == 19) showPluginManager (getTopLevelComponent());
-        else if (r == 12) { engine.introTick = ! engine.introTick; saveUiState(); engine.markDirty(); }
+        else if (r == 12) { engine.startupSound = ! engine.startupSound; saveUiState(); engine.markDirty(); if (engine.startupSound) playUiSound (2); }
         else if (r == 13) { engine.funSounds = ! engine.funSounds; saveUiState(); engine.markDirty(); }
         else if (r == 11) { engine.minimiseToTray = ! engine.minimiseToTray; saveUiState(); engine.markDirty(); }
         else if (r == 5) showShortcuts();
@@ -4106,6 +4163,53 @@ namespace UiSounds
         }
         return b;
     }
+    // the turn-on chime: a soft swell under three bell notes (A, E, A an octave up), gently spread, ~1.2 s
+    static AudioBuffer<float> startup (double sr)
+    {
+        const int n = (int) (sr * 1.25);
+        AudioBuffer<float> b (2, n);
+        b.clear();
+        // low swell: no attack transient, so nothing thumps
+        {
+            double ph = 0.0;
+            for (int i = 0; i < n; ++i)
+            {
+                const double t = i / sr;
+                ph += MathConstants<double>::twoPi * 110.0 / sr;
+                const double env = std::sin (MathConstants<double>::halfPi * jmin (1.0, t / 0.18)) * std::exp (-jmax (0.0, t - 0.18) / 0.35);
+                const float v = (float) (0.035 * env * std::sin (ph));
+                b.addSample (0, i, v); b.addSample (1, i, v);
+            }
+        }
+        struct Bell { double at, f, pan, level; };
+        for (auto bell : { Bell { 0.05, 440.0, -0.35, 0.065 }, Bell { 0.14, 659.26, 0.35, 0.055 }, Bell { 0.23, 880.0, 0.0, 0.05 } })
+        {
+            const int s0 = (int) (bell.at * sr);
+            double p1 = 0.0, p2 = 0.0, p3 = 0.0;
+            for (int i = 0; s0 + i < n; ++i)
+            {
+                const double t = i / sr;
+                p1 += MathConstants<double>::twoPi * bell.f / sr;
+                p2 += MathConstants<double>::twoPi * bell.f * 2.0 / sr;
+                p3 += MathConstants<double>::twoPi * bell.f * 3.01 / sr;
+                const double atk = jmin (1.0, t / 0.006);
+                const double v = atk * (std::exp (-t / 0.42) * std::sin (p1)
+                                        + 0.35 * std::exp (-t / 0.16) * std::sin (p2)
+                                        + 0.12 * std::exp (-t / 0.07) * std::sin (p3));
+                const float l = (float) (bell.level * v * (1.0 - 0.5 * jmax (0.0, bell.pan)));
+                const float r = (float) (bell.level * v * (1.0 + 0.5 * jmin (0.0, bell.pan)));
+                b.addSample (0, s0 + i, l);
+                b.addSample (1, s0 + i, r);
+            }
+        }
+        const int tail = (int) (sr * 0.04);   // a clean end
+        for (int i = 0; i < tail; ++i)
+        {
+            const float g = 1.0f - (float) i / (float) tail;
+            for (int c = 0; c < 2; ++c) b.setSample (c, n - tail + i, b.getSample (c, n - tail + i) * g);
+        }
+        return b;
+    }
     // the intro's power-on tick: a soft, short wooden click, very quiet
     static AudioBuffer<float> tick (double sr)
     {
@@ -4128,7 +4232,7 @@ namespace UiSounds
 void MainComponent::playUiSound (int which)
 {
     const double sr = jmax (8000.0, engine.currentRate());
-    engine.soundboard.previewSound (which == 0 ? UiSounds::tick (sr) : UiSounds::chirp (sr), sr);
+    engine.soundboard.previewSound (which == 0 ? UiSounds::tick (sr) : which == 2 ? UiSounds::startup (sr) : UiSounds::chirp (sr), sr);
 }
 
 //==============================================================================
@@ -5029,6 +5133,7 @@ void MainComponent::saveUiState()
     x->setAttribute ("intro", engine.showIntro);
     x->setAttribute ("skin", Theme::skin);
     x->setAttribute ("introTick", engine.introTick);
+    x->setAttribute ("startupSound", engine.startupSound);
     x->setAttribute ("funSounds", engine.funSounds);
     x->setAttribute ("reduceAnim", engine.reduceAnimations);
     x->setAttribute ("minToTray", engine.minimiseToTray);
@@ -5091,6 +5196,7 @@ void MainComponent::loadUiState()
         playlist.trackH = jlimit (24, 120, x->getIntAttribute ("trackH", playlist.trackH));
         engine.showIntro = x->getBoolAttribute ("intro", true);
     engine.introTick = x->getBoolAttribute ("introTick", false);
+    engine.startupSound = x->getBoolAttribute ("startupSound", true);
     engine.funSounds = x->getBoolAttribute ("funSounds", true);
         engine.reduceAnimations = x->getBoolAttribute ("reduceAnim", false);
         engine.minimiseToTray = x->getBoolAttribute ("minToTray", false);

@@ -167,6 +167,11 @@ public:
     void closeButtonPressed() override;
     bool keyPressed (const juce::KeyPress&) override;   // Esc closes
     WindowControlKind findControlAtPoint (juce::Point<float>) const override;   // title keys win over the resize border
+    void childBoundsChanged (juce::Component*) override;   // ignores 1-2 px size flip-flops (the window "pulsing")
     std::shared_ptr<FxSlot> slot;
     std::function<void (PluginWindow*)> onClose;
+private:
+    juce::Rectangle<int> stableSize;
+    juce::uint32 lastJitterMs = 0;
+    int jitterCount = 0;
 };

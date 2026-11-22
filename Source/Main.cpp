@@ -9,6 +9,7 @@
 std::size_t processPrivateBytes();   // ProcStats.cpp
 extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow (unsigned long processId);   // user32
 #include "SetupWizard.h"
+#include "WinFrame.h"
 #include "SplashWindow.h"
 
 //==============================================================================
@@ -460,7 +461,7 @@ public:
         // a second normal launch hands over to the running copy (JUCE messages it, anotherInstanceStarted brings the window
         // forward). We're the foreground process here, so let the running copy take the focus (ASFW_ANY).
         AllowSetForegroundWindow ((unsigned long) -1);
-        return cmd.contains ("--scan-plugin") || cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest")
+        return cmd.contains ("--scan-plugin") || cmd.contains ("--sandbox-ui") || cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest")
             || cmd.contains ("--tone") || cmd.contains ("--apptest") || cmd.contains ("--extrastest") || cmd.contains ("--controltest") || cmd.contains ("--snapshot-guide") || cmd.contains ("--splashtest");
     }
 
@@ -592,6 +593,19 @@ public:
                 animProbe.reset();
                 quit();
             });
+            return;
+        }
+        if (cmd.contains ("--sandbox-ui"))
+        {
+            // the real window on screen, on a copy of a session, with no audio device opened (test the UI by hand
+            // or with a remote mouse while the real VoxDeck keeps running): VoxDeck.exe --sandbox-ui <session.xml>
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            args.trim(); args.removeEmptyStrings();
+            for (auto& a : args) a = a.unquoted();
+            Engine::sessionOverride = juce::File (args[args.indexOf ("--sandbox-ui") + 1]);
+            Engine::safeOutputs = true;
+            Engine::noInputs = true;
+            window = std::make_unique<Window> (true);
             return;
         }
         if (cmd.contains ("--snapshot-frame"))
@@ -1006,6 +1020,7 @@ public:
             runFlag.replaceWithText ("starting");
         }
         const bool minimized = cmd.contains ("--minimized");
+        MainComponent::startMinimized = minimized;
         Guide::openWizardOnStart = cmd.contains ("--setup-wizard");   // the installer runs this; MainComponent's constructor opens it
         if (! minimized && introEnabled())
         {
@@ -1149,7 +1164,11 @@ public:
             setIcon (Style::renderEmblem (64));
             centreWithSize (getWidth(), getHeight());
             setVisible (show);
+            hookTitleBar();
         }
+        // a double-click on the title-bar logo used to be Windows' "Close" (see WinFrame.cpp); re-hooked if the peer changes
+        void hookTitleBar() { WinFrame::fixTitleBarDoubleClick (getWindowHandle(), [sp = juce::Component::SafePointer<Window> (this)] { if (sp != nullptr) sp->setFullScreen (! sp->isFullScreen()); }); }
+        void activeWindowStatusChanged() override { DocumentWindow::activeWindowStatusChanged(); hookTitleBar(); }
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
         void minimiseButtonPressed() override
         {

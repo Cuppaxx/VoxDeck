@@ -550,6 +550,8 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) o->getFifo().setProducerRate (sr);
     prepareAll (sr, juce::jmin (bs, kMaxBlock));
     load_.reset (sr, bs);
+    startHold = (int) (sr * 0.06);
+    startFadeLen = startFade = (int) (sr * 0.40);
     mainStatus = d->getName() + " @ " + juce::String ((int) sr) + " Hz / " + juce::String (bs);
     if (! applying.load())
     {
@@ -913,6 +915,24 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
             }
             rtEmitAt = sampleClock.load();
             rtPhase = 2;
+        }
+    }
+
+    // ---- device just started: hold silent, then a smooth (raised-cosine) fade in on every bus
+    if (startHold > 0 || startFade > 0)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            float g = 0.0f;
+            if (startHold > 0) --startHold;
+            else if (startFade > 0)
+            {
+                const float x = 1.0f - (float) startFade / (float) startFadeLen;
+                g = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * x);
+                --startFade;
+            }
+            else g = 1.0f;
+            for (auto& bb : busBuf) { bb.getWritePointer (0)[i] *= g; bb.getWritePointer (1)[i] *= g; }
         }
     }
 

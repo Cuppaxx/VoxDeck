@@ -229,7 +229,9 @@ private:
         juce::Label name;
         juce::Slider mix;
         juce::TextButton edit { "EDIT" }, up { juce::CharPointer_UTF8 ("\xe2\x96\xb2") }, down { juce::CharPointer_UTF8 ("\xe2\x96\xbc") }, del { "X" };
+        juce::TextButton monTag { "DISCORD ONLY" };   // zero-latency monitoring skips this slot in your headphones
     };
+    void updateMonitorTags();   // which mic slots your headphones skip (zero-latency monitor), shown on the rows
     void openEditor (int index);
     void showAddMenu();
 public:
@@ -448,7 +450,8 @@ public:
     std::unique_ptr<juce::DocumentWindow> toolWin;
     juce::Image renderSoundSettings();   // snapshots
     juce::Image renderAbout (double birdTime, int tab);
-    void playUiSound (int which);   // 0 intro tick, 1 bird chirp: synthesized, A1 preview bus only
+    void playUiSound (int which);   // 0 intro tick, 1 bird chirp, 2 turn-on chime: synthesized, A1 preview bus only
+    static inline bool startMinimized = false;   // started with Windows (tray): no chime
     std::unique_ptr<juce::DocumentWindow> soundWin;
 
     // FL-style workspace: centre view + side panels
