@@ -9,6 +9,7 @@
 #include "Playlist.h"
 #include "SoundFx.h"
 #include "Metronome.h"
+#include "AppCapture.h"
 #include <atomic>
 
 // APP strips capture what an app plays into its own (otherwise unused) playback device, Voicemeeter-style.
@@ -57,6 +58,8 @@ struct AppSource
     juce::String label;      // user-editable, e.g. GAME, CHROME, MUSIC
     juce::String device;     // playback device to loopback-capture; empty = Windows default output
     bool on = false;
+    int sourceType = AppCap::SourceDevice;   // Device loopback / Apps / Everything else (AppCapture.h)
+    std::vector<AppCap::Target> targets;     // the programs, in Apps mode
 };
 
 struct DeviceSettings
@@ -98,6 +101,13 @@ public:
     juce::String appDeviceName (int app);             // the device an APP strip actually captures
     juce::String appStatus (int app) const;
     juce::StringArray echoWarnings();                 // APP strips that capture the A1 device while routed to A1
+
+    // APP strip sources (EngineApps.cpp): device loopback or per-process capture
+    AppCap::Source appSource[NumApps];
+    void setAppSourceType (int app, int type);        // A1 goes off when leaving device loopback; then applyDevices()
+    void updateAppSources();                          // new targets / exclusions to the running app sources, live
+    AppCap::Config appConfig (int app);
+    juce::String appSourceLine (int app, juce::String* tooltip = nullptr);   // the strip's device line
 
     StripState strips[NumStrips];
     BusState buses[NumBuses];
@@ -187,6 +197,11 @@ private:
     void audioDeviceStopped() override;
     void timerCallback() override;
     void prepareAll (double sr, int bs);
+    void startAppStrip (int app);                     // EngineApps.cpp
+    void stopAppStrips();
+    bool pullAppStrip (int app, juce::AudioBuffer<float>& d, int n, double sr);
+    void saveAppSource (int app, juce::XmlElement&) const;
+    void loadAppSource (int app, const juce::XmlElement&);
 
     SecondaryOutput outA1, outA2, outB1, outB2;   // outB1 is only used in ASIO mode
     SecondaryInput auxIn;

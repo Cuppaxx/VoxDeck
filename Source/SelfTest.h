@@ -10,3 +10,6 @@ int runLatencyTest (const juce::String& arg, const juce::File& logFile, const ju
 struct StressOptions { int seconds = 20; bool safe = false; int asioSim = 0; bool ui = true; bool rt = true; bool oldBridges = false; };
 // --asio N: simulate the user's ASIO main callback at N samples with their full FL mic chain + pads, B1/B2 bridged
 int runStressTest (const juce::String& device, const juce::File& logFile, const StressOptions&);
+// VoxDeck.exe --apptest "<log>": per-process capture of tone children (AppCaptureTest.cpp); also run by --selftest.
+// VoxDeck.exe --tone "<playback device>" <hz> <seconds>: the tone child itself.
+int runAppCaptureTest (std::function<void (const juce::String&)> out, const juce::File& logFile);

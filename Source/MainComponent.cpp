@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "Anim.h"
 #include "VoiceFx.h"
+#include "AppPicker.h"
 
 using namespace juce;
 
@@ -764,6 +765,12 @@ StripComp::StripComp (Engine& e, int i, std::function<void (int)> onSelectFx, De
 
 void StripComp::showSourceMenu()
 {
+    if (isAppStrip (idx))   // Device loopback / Apps... / Everything else (AppPicker.cpp)
+    {
+        AppPicker::showSourceMenu (engine, idx - StripApp1, source,
+                                   [this] { refresh(); if (devicesChanged) devicesChanged(); }, [this] { title.showEditor(); });
+        return;
+    }
     auto& d = engine.devices;
     PopupMenu m;
     StringArray names;
@@ -887,8 +894,7 @@ void StripComp::refresh()
             if (isAppStrip (idx))
             {
                 const auto& a = d.apps[idx - StripApp1];
-                s = ! a.on ? String ("off - click to pick") : (a.device.isEmpty() ? String ("default output") : a.device);
-                tip = "Captures everything played on: " + s + "\nClick to change. Point an app at that device in Windows > Sound > App volume and device preferences.";
+                s = engine.appSourceLine (idx - StripApp1, &tip);
                 title.setText (a.label, dontSendNotification);
             }
             break;
