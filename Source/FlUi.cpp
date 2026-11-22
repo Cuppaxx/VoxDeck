@@ -1,5 +1,6 @@
 #include "FlUi.h"
 #include "Anim.h"
+#include "MashupUi.h"
 
 using namespace juce;
 
@@ -1738,6 +1739,7 @@ void PlaylistComp::showClipMenu (int id, Point<float> at)
     m.addItem (8, "Open in Play Area", onOpenInPlayArea != nullptr && ! many);
     m.addItem (12, "Vocode to this  (VX Vocode on MIC)", onVocode != nullptr && ! many);
     m.addItem (11, "Add to the Channel Rack", onAddToRack != nullptr);
+    m.addItem (13, "Mashup these 2...  (beat-match by BPM)", targets.size() == 2);
     m.addItem (9, "Duplicate  (Ctrl+B)");
     m.addItem (10, "Delete  (Del)");
 
@@ -1794,6 +1796,7 @@ void PlaylistComp::showClipMenu (int id, Point<float> at)
         else if (r == 8) { lastOpenedClip = id; if (onOpenInPlayArea) onOpenInPlayArea (clicked->file); }
         else if (r == 12) { if (onVocode) onVocode (clicked->file); }
         else if (r == 11) { if (onAddToRack) forEach ([this] (Playlist::Clip& x) { onAddToRack (x.file); }); }
+        else if (r == 13 && targets.size() == 2) MashupUi::open (*this, engine, targets[0], targets[1]);
         else if (r == 9) duplicateSelection();
         else if (r == 10) deleteClips (targets);
     });

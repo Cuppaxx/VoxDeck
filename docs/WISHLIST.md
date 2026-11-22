@@ -37,6 +37,7 @@ Last reviewed: 2026-11-22 (after merging all eight branches into main)
 | Crash recovery and automatic saving | ✅ | Autosave on change, session backup, crash dumps with stacks, safe-mode start after a crash while loading. |
 | **Bundled VoxDeck plugin suite** (Joe) | ✅ | VX EQ / Comp / Gate / De-Ess / Limit / Verb / Echo / Saturate / Voice / Tune / Denoise / Vocode. |
 | **Easy VST finder** (Joe) | ✅ | Plugin manager: folders, crash-safe background scanner, favourites, searchable "+ ADD PLUGIN" picker. |
+| Mashup two songs by BPM (detect or type the tempo, beat-matched) | ✅ | Playlist: select 2 clips → right-click → **Mashup these 2...** Tempo + first-beat detection, pitch-keeping time-stretch, key shift, renders new files to Recordings on two tracks (undoable). `Source/Mashup.*`, `Source/MashupUi.*`, `--selftest mashup`. Next: stretch as a live clip mode, key detection. |
 | Native FL Studio (Fruity) plugin hosting | 💡 | **Blocked: needs Image-Line's permission.** The FL plugin SDK is withdrawn and unlicensed; FL's own plugins are kept as "needs FL Studio" placeholders with their settings, so nothing is lost. |
 
 ## Approved additions (2026-11-22): all merged

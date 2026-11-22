@@ -171,6 +171,13 @@ VoxDeck is laid out like FL Studio and Voicemeeter in one window.
   - **Clip settings (double-click a clip):** a floating channel-settings window with name and colour, volume and pan knobs, pitch (semitones) plus fine (cents), start offset, fade in / out with a curve (fast / linear / slow), and REVERSE, NORMALIZE, DECLICK, LOOP / FILL and MUTE. It also has OPEN IN PLAY AREA, DUPLICATE and DELETE. Changes are live and saved with the session.
     - Mode is **Resample**: pitch changes the playback speed, like FL's default. Time-stretch isn't available.
   - **Clip menu:** right-click a clip, or click the little ▾ at its top-left, for Rename, Colour, Split at cursor, Chop (bars / beats / 1/2 / 1/4), Mute, Fade presets, Reverse, Normalize, Open in Play Area, Duplicate and Delete. "Make unique" is greyed out because audio clips are already independent.
+  - **Mashup (two clips by BPM):** select exactly 2 clips, right-click one, **Mashup these 2...**.
+    - VoxDeck finds each song's tempo and first beat in the background (the first 90 s from the clip's start; results are cached per file) and shows how sure it is. Detection prefers 80-160 BPM, so a 174 BPM drum & bass track reads as 87: use **x2** / **/2**, **TAP** along (4+ taps), or drag / double-click the BPM display to type your own. **DETECTED** goes back to the found value.
+    - **Target tempo:** song A's, song B's, the average, or your own (drag / type the target display).
+    - **KEY** shifts each song's pitch in semitones without changing its speed; **LEVEL** sets the new clip's volume.
+    - **ALIGN FIRST BEATS** lines the songs up so their first strong beats land together (on a bar line when **SET PROJECT TEMPO** sets the playlist BPM to the target).
+    - **RENDER** time-stretches both clips' audio with the pitch kept (a phase vocoder with phase locking and drum-hit phase resets, written for VoxDeck) into new files in `Documents\VoxDeck\Recordings` (the REC format from Sound settings), then puts them on two free tracks from the first clip's position. It runs in the background with progress and CANCEL; **Ctrl+Z** undoes the placement. The original files are never changed.
+    - About 30-45x real time: a 3-minute stereo song takes 4-7 s.
   - **Editing keys:** Shift+drag a clip edge draws a fade. Alt while dragging = no snap. Drag on empty space to rubber-band select (Shift / Ctrl adds), and moving one selected clip moves them all. **Ctrl+B** duplicates the selection, **Delete** removes it, **Ctrl+A** selects all, and **Ctrl+Z / Ctrl+Y** undo / redo (80 steps).
   - Clips show badges for what's switched on (+3st, REV, LOOP, NORM, MUTE) and draw their fade curves.
   - **Tracks:** each has a mute LED and a volume bar. Double-click a track name to rename it.

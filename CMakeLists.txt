@@ -87,6 +87,9 @@ target_sources(VoxDeck PRIVATE
     Source/Hotkeys.cpp
     Source/Lab.cpp
     Source/Playlist.cpp
+    Source/Mashup.cpp
+    Source/MashupUi.cpp
+    Source/MashupTest.cpp
     Source/FlUi.cpp
     Source/PlayArea.cpp
     Source/Style.cpp
