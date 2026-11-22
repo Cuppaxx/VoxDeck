@@ -4,6 +4,9 @@
 #include "PluginManager.h"
 #include "Style.h"
 #include "Anim.h"
+#include "CrashHandler.h"
+std::size_t processPrivateBytes();   // ProcStats.cpp
+extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow (unsigned long processId);   // user32
 
 //==============================================================================
 // Intro: a power-on sequence on a brushed plate. The emblem's LED bars sweep up and the tile powers on with a glow,
@@ -349,7 +352,10 @@ public:
     {
         // test modes run headless next to a normal running copy
         const auto cmd = getCommandLineParameters();
-        return cmd.contains ("--scan-plugin") || cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest");
+        // a second normal launch hands over to the running copy (JUCE messages it, anotherInstanceStarted brings the window
+        // forward). We're the foreground process here, so let the running copy take the focus (ASFW_ANY).
+        AllowSetForegroundWindow ((unsigned long) -1);
+        return cmd.contains ("--scan-plugin") || cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest");
     }
 
     void initialise (const juce::String& cmd) override
@@ -370,6 +376,87 @@ public:
                 quit();
             });
             return;
+        }
+        {
+            // crash dumps (test runs write theirs next to their log, never into the real folder)
+            const bool test = moreThanOneInstanceAllowed();
+            CrashHandler::install ("VoxDeck " + getApplicationVersion() + " built " + juce::String (__DATE__) + " " + juce::String (__TIME__),
+                                   test ? juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("VoxDeck-test-crashes") : juce::File());
+        }
+        if (cmd.contains ("--crashtest"))
+        {
+            // --crashtest av|param|abort|terminate "<folder>": proves the dump handler works
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            for (auto& a : args) a = a.unquoted();
+            const auto kind = args[args.indexOf ("--crashtest") + 1];
+            CrashHandler::install ("crashtest", juce::File (args[args.indexOf ("--crashtest") + 2]));
+            if (kind == "param") { char buf[4]; strcpy_s (buf, 4, "too long for it"); }
+            else if (kind == "abort") std::abort();
+            else if (kind == "terminate") std::terminate();
+            else { volatile int* p = nullptr; *p = 1; }
+            quit();
+            return;
+        }
+        if (cmd.contains ("--uifuzz"))
+        {
+            // --uifuzz "<log>" [seconds] [seed]: random valid actions on the real window. Silent devices, temp session.
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            for (auto& a : args) a = a.unquoted();
+            const int i = args.indexOf ("--uifuzz");
+            fuzzLog = juce::File (args[i + 1]);
+            fuzzSeconds = juce::jmax (10, args[i + 2].getIntValue() > 0 ? args[i + 2].getIntValue() : 600);
+            fuzzRandom.setSeed (args[i + 3].getLargeIntValue() != 0 ? args[i + 3].getLargeIntValue() : juce::Time::currentTimeMillis());
+            if (args.contains ("--only")) for (auto& k : juce::StringArray::fromTokens (args[args.indexOf ("--only") + 1], ",", "")) fuzzOnly.add (k.getIntValue());
+            CrashHandler::install ("uifuzz", fuzzLog.getParentDirectory());
+            fuzzLogger = std::make_unique<juce::FileLogger> (fuzzLog.withFileExtension ("assertions.txt"), "uifuzz assertions (debug builds log JUCE assertions here)");
+            juce::Logger::setCurrentLogger (fuzzLogger.get());
+            auto session = fuzzLog.withFileExtension ("session.xml");
+            session.deleteFile();
+            Engine::sessionOverride = session;
+            Engine::safeOutputs = true;
+            Engine::noInputs = true;
+            MainComponent::headless = true;
+            offscreen = std::make_unique<MainComponent>();
+            offscreen->setSize (1280, 800);
+            offscreen->setTopLeftPosition (40, 40);
+            offscreen->addToDesktop (juce::ComponentPeer::windowAppearsOnTaskbar | juce::ComponentPeer::windowIsResizable);
+            offscreen->setVisible (true);
+            fuzzOut = std::make_unique<juce::FileOutputStream> (fuzzLog);
+            if (fuzzOut->openedOk()) { fuzzOut->setPosition (0); fuzzOut->truncate(); }
+            fuzzStart = juce::Time::getMillisecondCounterHiRes();
+            juce::Timer::callAfterDelay (4000, [this] { fuzzStep (0); });
+            return;
+        }
+        if (cmd.contains ("--menutest"))
+        {
+            // --menutest "<log>" [N]: a real desktop window (silent: no devices), every popup opened / dismissed N times
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            for (auto& a : args) a = a.unquoted();
+            menuLog = juce::File (args[args.indexOf ("--menutest") + 1]);
+            menuSteps = juce::jmax (2, args[args.indexOf ("--menutest") + 2].getIntValue());
+            if (menuSteps <= 2) menuSteps = 400;
+            CrashHandler::install ("menutest", menuLog.getParentDirectory());
+            auto session = menuLog.withFileExtension ("session.xml");
+            session.deleteFile();
+            Engine::sessionOverride = session;
+            Engine::safeOutputs = true;
+            Engine::noInputs = true;
+            MainComponent::headless = true;
+            offscreen = std::make_unique<MainComponent>();
+            offscreen->setSize (1280, 800);
+            offscreen->setTopLeftPosition (40, 40);
+            offscreen->addToDesktop (juce::ComponentPeer::windowAppearsOnTaskbar);
+            offscreen->setVisible (true);
+            menuLog.replaceWithText ("menutest start\r\n");
+            juce::Timer::callAfterDelay (3000, [this] { menuStep (0); });
+            return;
+        }
+        if (! moreThanOneInstanceAllowed())
+        {
+            // belt and braces on top of JUCE's own check: a named mutex per user session. A second copy
+            // (another exe name, a shortcut, a double click while loading) must never open the audio interface twice.
+            static juce::InterProcessLock single ("VoxDeck-single-instance");
+            if (! single.enter (0)) { quit(); return; }
         }
         if (cmd.contains ("--make-icons"))
         {
@@ -525,7 +612,8 @@ public:
                 const bool noFx = args.contains ("--fx") && args[args.indexOf ("--fx") + 1] == "off";
                 const bool demo = args.contains ("--demo");
                 SpectrumComp::demo = demo;
-                juce::Timer::callAfterDelay (6500, [this, view, mixer, noBrowser, noFx, demo]
+                const bool showKeys = args.contains ("--shortcuts"), showToast = args.contains ("--toast");
+                juce::Timer::callAfterDelay (6500, [this, view, mixer, noBrowser, noFx, demo, showKeys, showToast]
                 {
                     auto& mc = *offscreen;
                     if (demo)
@@ -561,6 +649,8 @@ public:
                     else if (view == "pads") { mc.getBoard().setRackView (false); mc.getBoard().demoPlaying(); }
                     if (view == "playarea" || view == "all") mc.openPane (ToolbarComp::ViewPlayArea);
                     mc.settleLayout();
+                    if (showKeys) mc.showShortcuts();
+                    if (showToast) mc.toast ("Settings exported to VoxDeck 2026-11-22.voxdeck", 1, 60.0);
                 });
             }
             if (cmd.contains ("--play-area"))
@@ -635,7 +725,8 @@ public:
                     }
                 MainComponent::headlessLog.add ("ui frames: " + juce::String (offscreen->frameCount) + ", animator frames: " + juce::String (Animator::get().ticks) + (Animator::get().busy() ? " (still animating)" : " (settled)"));
                 Animator::get().shutdown();
-                auto img = offscreen->createComponentSnapshot (offscreen->getLocalBounds());
+                const float shotScale = args.contains ("--scale") ? juce::jlimit (1.0f, 3.0f, args[args.indexOf ("--scale") + 1].getFloatValue()) : 1.0f;   // HiDPI check
+                auto img = offscreen->createComponentSnapshot (offscreen->getLocalBounds(), true, shotScale);
                 juce::FileOutputStream os (snapshotFile);
                 if (os.openedOk()) { os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os); }
                 snapshotFile.withFileExtension ("txt").replaceWithText (MainComponent::headlessLog.joinIntoString (juce::newLine) + juce::newLine + "STATUS " + offscreen->engine.statusText());
@@ -645,6 +736,23 @@ public:
             return;
         }
         Theme::setSkin (savedSkin());   // before any component exists, so everything is built in the right colours
+        {
+            // crash recovery: a flag file lives while we run. Still there at startup = the last run didn't close cleanly.
+            runFlag = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("VoxDeck").getChildFile ("running.flag");
+            const auto last = runFlag.existsAsFile() ? runFlag.loadFileAsString().trim() : juce::String();
+            const bool crashedStarting = last == "starting", crashedRunning = last == "running";
+            const bool asked = cmd.contains ("--safe") || juce::ModifierKeys::getCurrentModifiersRealtime().isShiftDown();
+            FxChain::safeStart = asked || crashedStarting;   // safe mode: switched-on plugins stay unloaded (and stay saved as on)
+            if (crashedStarting)
+                MainComponent::startupNotice = "VoxDeck stopped while loading last time, so plugins are held back (safe mode). Switch them on one at a time.";
+            else if (asked)
+                MainComponent::startupNotice = "Safe mode: plugins weren't loaded. Switch one on to load it - they're still saved as on.";
+            else if (crashedRunning)
+                MainComponent::startupNotice = "VoxDeck didn't close properly last time - your setup was restored from the last save.";
+            MainComponent::startupNoticeKind = 2;
+            runFlag.getParentDirectory().createDirectory();
+            runFlag.replaceWithText ("starting");
+        }
         const bool minimized = cmd.contains ("--minimized");
         if (! minimized && introEnabled())
         {
@@ -658,6 +766,7 @@ public:
             {
                 window = std::make_unique<Window> (false);
                 tray = std::make_unique<Tray> (*this);
+                markRunning();
                 MainComponent::loadStep = nullptr;
                 if (splash != nullptr) splash->setReady(); else showWindow();
             });
@@ -665,20 +774,87 @@ public:
         }
         window = std::make_unique<Window> (! minimized);
         tray = std::make_unique<Tray> (*this);
+        markRunning();
+        if (showWhenReady) showWindow();
+    }
+    juce::File runFlag;
+    void markRunning()
+    {
+        if (runFlag != juce::File()) runFlag.replaceWithText ("running");
+        if (auto* mc = main())
+            if (mc->engine.recoveredFromBackup)
+            {
+                MainComponent::startupNotice = "Your session file was damaged - VoxDeck restored the last good backup.";
+                MainComponent::startupNoticeKind = 2;
+            }
     }
     std::unique_ptr<Splash> splash;
     std::unique_ptr<juce::Component> animProbe;
     struct AnimTicker : juce::Timer { AnimTicker() { startTimer (16); } void timerCallback() override { if (Animator::get().busy()) Animator::get().tick(); } };
     std::unique_ptr<AnimTicker> animTicker;
-    juce::File snapshotFile;
+    juce::File snapshotFile, menuLog, fuzzLog;
+    int fuzzSeconds = 600;
+    double fuzzStart = 0.0;
+    juce::Random fuzzRandom;
+    juce::Array<int> fuzzOnly;
+    std::unique_ptr<juce::FileOutputStream> fuzzOut;
+    std::unique_ptr<juce::FileLogger> fuzzLogger;
+    double memAt60 = 0.0, memPeak = 0.0;
+    void fuzzWrite (const juce::String& s) { if (fuzzOut != nullptr) { fuzzOut->writeText (s + "\r\n", false, false, nullptr); fuzzOut->flush(); } }
+    void fuzzStep (int i)
+    {
+        if (offscreen == nullptr) return;
+        const double t = (juce::Time::getMillisecondCounterHiRes() - fuzzStart) / 1000.0;
+        const double mb = (double) processPrivateBytes() / (1024.0 * 1024.0);
+        memPeak = juce::jmax (memPeak, mb);
+        if (memAt60 == 0.0 && t >= 60.0) memAt60 = mb;
+        if (t >= fuzzSeconds)
+        {
+            juce::PopupMenu::dismissAllActiveMenus();
+            const double growth = memAt60 > 0.0 ? mb - memAt60 : 0.0;
+            fuzzWrite ("UIFUZZ DONE " + juce::String (i) + " actions in " + juce::String (t, 0) + " s; private memory " + juce::String (memAt60, 0) + " MB at 60 s -> "
+                       + juce::String (mb, 0) + " MB at the end (peak " + juce::String (memPeak, 0) + "), growth " + juce::String (growth, 0) + " MB "
+                       + (growth < 50.0 ? "ok" : "FAIL"));
+            offscreen.reset();
+            juce::Logger::setCurrentLogger (nullptr);
+            fuzzOut.reset();
+            setApplicationReturnValue (growth < 50.0 ? 0 : 2);
+            quit();
+            return;
+        }
+        const auto what = offscreen->fuzzStep (fuzzRandom, fuzzOnly);
+        fuzzWrite (juce::String (i) + " " + juce::String (t, 1) + "s " + juce::String ((int) mb) + "MB: " + what);
+        juce::Timer::callAfterDelay (25 + fuzzRandom.nextInt (60), [this, i] { fuzzStep (i + 1); });
+    }
+    int menuSteps = 400;
+    void menuStep (int i)
+    {
+        if (offscreen == nullptr) return;
+        if (i >= menuSteps)
+        {
+            juce::PopupMenu::dismissAllActiveMenus();
+            menuLog.appendText ("MENUTEST DONE " + juce::String (i) + " steps\r\n");
+            offscreen.reset();
+            quit();
+            return;
+        }
+        const auto what = offscreen->menuStressStep (i);
+        if (i < 40 || i % 50 == 0) menuLog.appendText (juce::String (i) + ": " + what + "\r\n");
+        juce::Timer::callAfterDelay ((i & 1) == 0 ? 120 : 40, [this, i] { menuStep (i + 1); });
+    }
     std::unique_ptr<MainComponent> offscreen;
-    void shutdown() override { splash.reset(); tray.reset(); offscreen.reset(); window.reset(); Animator::get().shutdown(); }
+    void shutdown() override
+    {
+        splash.reset(); tray.reset(); offscreen.reset(); window.reset(); Animator::get().shutdown();
+        if (runFlag != juce::File()) runFlag.deleteFile();   // a clean exit
+    }
     void systemRequestedQuit() override { quit(); }
     void anotherInstanceStarted (const juce::String&) override { showWindow(); }
 
+    bool showWhenReady = false;
     void showWindow()
     {
-        if (window == nullptr) return;
+        if (window == nullptr) { showWhenReady = true; return; }   // still loading: show it once it exists
         window->setVisible (true);
         window->setMinimised (false);
         window->toFront (true);

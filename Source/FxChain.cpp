@@ -33,7 +33,25 @@ juce::Array<juce::PluginDescription> PluginHost::describe (const juce::String& p
 
 std::unique_ptr<juce::AudioPluginInstance> PluginHost::create (const juce::PluginDescription& d, double sr, int bs, juce::String& err)
 {
-    return formats.createPluginInstance (d, sr, bs, err);
+    auto inst = formats.createPluginInstance (d, sr, bs, err);
+    if (inst == nullptr) err = explainLoadError (d, err);
+    return inst;
+}
+
+// What a failed load means, in words a person can act on (UAD hardware / licence, iLok, a moved file...).
+juce::String PluginHost::explainLoadError (const juce::PluginDescription& d, const juce::String& raw)
+{
+    juce::String why = raw.isEmpty() ? juce::String ("The plugin didn't load.") : raw;
+    const juce::File f (d.fileOrIdentifier);
+    const auto all = (d.manufacturerName + " " + d.name + " " + d.fileOrIdentifier + " " + raw).toLowerCase();
+    if (d.fileOrIdentifier.isNotEmpty() && juce::File::isAbsolutePath (d.fileOrIdentifier) && ! f.exists())
+        return "The plugin file isn't there any more:\n" + d.fileOrIdentifier + "\nReinstall it, or remove this slot.";
+    if (all.contains ("universal audio") || d.name.startsWithIgnoreCase ("UAD") || all.contains ("uad-2") || all.contains ("uad spark"))
+        return why + "\n\nUAD plugins need the UA software (UA Connect / UAD Console) running and a UAD device connected "
+                     "(Apollo, Satellite, Arrow...), or a UAD Spark / Native licence on this PC. Start UA Connect, then switch this slot off and on.";
+    if (all.contains ("licen") || all.contains ("authori") || all.contains ("ilok") || all.contains ("activat") || all.contains ("trial"))
+        return why + "\n\nIt says it isn't licensed on this PC: activate it in its own app (or iLok License Manager), then switch this slot off and on.";
+    return why;
 }
 
 juce::StringArray PluginHost::findPluginFiles()
@@ -114,9 +132,11 @@ private:
 
 static void setStereo (juce::AudioProcessor& p)
 {
-    juce::AudioProcessor::BusesLayout layout;
-    layout.inputBuses.add (juce::AudioChannelSet::stereo());
-    layout.outputBuses.add (juce::AudioChannelSet::stereo());
+    // stereo on the main buses; any other buses (sidechain, aux) keep what the plugin has - the layout has to
+    // list every bus the plugin has, or JUCE rejects it (and asserts)
+    auto layout = p.getBusesLayout();
+    if (! layout.inputBuses.isEmpty()) layout.inputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+    if (! layout.outputBuses.isEmpty()) layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
     if (! p.setBusesLayout (layout))
     {
         // keep whatever the plugin wants; we adapt channel counts at process time
@@ -295,6 +315,7 @@ int FxChain::setLowLatency (bool on)
 void FxChain::setPowered (const std::shared_ptr<FxSlot>& s, bool on)
 {
     if (s == nullptr) return;
+    s->heldBySafeStart = false;   // the user decided
     if (! on)
     {
         s->enabled = false;
@@ -462,7 +483,7 @@ std::unique_ptr<juce::XmlElement> FxChain::toXml (const juce::String& tag) const
         auto* e = xml->createNewChildElement ("Slot");
         e->setAttribute ("kind", s->kind);
         e->setAttribute ("name", s->name);
-        e->setAttribute ("enabled", s->enabled.load());
+        e->setAttribute ("enabled", s->enabled.load() || s->heldBySafeStart);
         e->setAttribute ("mix", (double) s->mix.load());
         if (! s->llSaved.empty()) { juce::String t; for (auto& [i, v] : s->llSaved) t << i << "=" << v << ";"; e->setAttribute ("llSaved", t); }
         if (s->kind == "plugin")
@@ -514,7 +535,7 @@ void FxChain::fromXml (const juce::XmlElement& xml)
         {
             juce::PluginDescription d;
             if (auto* pd = e->getChildByName ("PLUGIN")) d.loadFromXml (*pd);
-            if (! e->getBoolAttribute ("enabled", true))
+            if (! e->getBoolAttribute ("enabled", true) || safeStart)
             {
                 // off: keep the description + state, load it only when it's switched on (saves memory and startup time)
                 s = std::make_shared<FxSlot>();
@@ -528,6 +549,7 @@ void FxChain::fromXml (const juce::XmlElement& xml)
         }
         s->name = e->getStringAttribute ("name", s->name);
         s->enabled = e->getBoolAttribute ("enabled", true);
+        if (safeStart && s->kind == "plugin" && s->enabled.load()) { s->enabled = false; s->heldBySafeStart = true; }
         s->mix = (float) e->getDoubleAttribute ("mix", 1.0);
         for (auto& kv : juce::StringArray::fromTokens (e->getStringAttribute ("llSaved"), ";", {}))
             if (kv.contains ("=")) s->llSaved[kv.upToFirstOccurrenceOf ("=", false, false).getIntValue()] = kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
@@ -577,6 +599,10 @@ PluginWindow::PluginWindow (std::shared_ptr<FxSlot> s, juce::Component* centreOv
 PluginWindow::~PluginWindow()
 {
     if (slot != nullptr) { slot->stateDirty = true; FxSlot::anyStateChanged = true; }   // some plugins change state in the editor without telling the host
+    // tell the processor its editor is going, or it keeps a dangling "active editor" and the next
+    // createEditorIfNeeded() hands back freed memory
+    if (auto* ed = dynamic_cast<juce::AudioProcessorEditor*> (getContentComponent()))
+        if (auto* proc = ed->getAudioProcessor()) proc->editorBeingDeleted (ed);
     clearContentComponent();
 }
 

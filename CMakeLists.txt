@@ -16,6 +16,17 @@ juce_add_gui_app(VoxDeck
 
 juce_generate_juce_header(VoxDeck)
 
+# The exe icon: JUCE turns the PNGs into icon.ico at configure time and nothing rebuilt the .res when that changed,
+# so builds kept an old icon. Re-configure when the PNGs change, and rebuild the resources when the icon or the
+# version info changes.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-256.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-32.png")
+set(VOXDECK_RC "${CMAKE_CURRENT_BINARY_DIR}/VoxDeck_artefacts/JuceLibraryCode/VoxDeck_resources.rc")
+set_source_files_properties("${VOXDECK_RC}" PROPERTIES OBJECT_DEPENDS
+    "${CMAKE_CURRENT_BINARY_DIR}/VoxDeck_artefacts/JuceLibraryCode/icon.ico;${CMAKE_CURRENT_SOURCE_DIR}/Source/VoxDeckVersion.rc")
+target_compile_definitions(VoxDeck PRIVATE "JUCE_USER_DEFINED_RC_FILE=\"VoxDeckVersion.rc\"")
+
 juce_add_binary_data(VoxDeckData SOURCES Resources/easter-egg/bird.png)
 
 target_sources(VoxDeck PRIVATE
@@ -48,7 +59,8 @@ target_sources(VoxDeck PRIVATE
     Source/VxPitch.cpp
     Source/VxDenoise.cpp
     Source/VxSelfTest.cpp
-    Source/PluginManager.cpp)
+    Source/PluginManager.cpp
+    Source/CrashHandler.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 
@@ -103,7 +115,7 @@ target_link_libraries(VoxDeck PRIVATE
     juce::juce_gui_extra
     VoxDeckData
     rnnoise
-    ole32 avrt
+    ole32 avrt dbghelp
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)

@@ -220,7 +220,7 @@ void Player::sync (const Arrangement& a)
             s = std::make_unique<Stream>();
             s->srcRate = r->sampleRate;
             s->reader = std::make_unique<juce::AudioFormatReaderSource> (r, true);
-            s->buffer = std::make_unique<juce::BufferingAudioSource> (s->reader.get(), thread, false, (int) (s->srcRate * 2.0), 2, false);
+            s->buffer = std::make_unique<juce::BufferingAudioSource> (s->reader.get(), thread, false, (int) (s->srcRate * 0.75), 2, false);   // 0.75 s read-ahead per clip (2 s cost ~1 MB a clip)
             s->buffer->prepareToPlay (bs, s->srcRate);
             const auto startFrame = (juce::int64) (clipSourceStart (c, 60.0 / a.bpm, c.reverse && c.playbackFile() != c.file) * s->srcRate);
             s->buffer->setNextReadPosition (startFrame);

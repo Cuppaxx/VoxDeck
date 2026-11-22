@@ -136,6 +136,8 @@ juce::StringArray Engine::applyDevices()
     outA1.close(); outA2.close(); outB1.close(); outB2.close(); auxIn.close();
     const bool asio = isAsio();
     asioActive = asio;
+    applying = true;
+    struct Done { std::atomic<bool>& f; ~Done() { f = false; } } done { applying };
     // bridged devices always use WASAPI; in ASIO mode use its low-latency flavour
     const juce::String bridgeType = asio ? juce::String ("Windows Audio (Low Latency Mode)") : devices.type;
 
@@ -198,8 +200,20 @@ juce::StringArray Engine::applyDevices()
     setup.bufferSize = devices.bufferSize;
     setup.useDefaultInputChannels = false;
     setup.useDefaultOutputChannels = false;
-    setup.inputChannels.setRange (0, 2, mainIn.isNotEmpty());
-    setup.outputChannels.setRange (0, 2, setup.outputDeviceName.isNotEmpty() && ! (asio && safeOutputs));
+    // any channel or pair: only the mic's inputs are enabled (the callback gets them compacted, see inPosA / inPosB)
+    auto chooseChannels = [&]
+    {
+        setup.inputChannels.clear();
+        setup.outputChannels.clear();
+        if (mainIn.isNotEmpty())
+        {
+            setup.inputChannels.setBit (juce::jmax (0, devices.micInA));
+            if (devices.micChannels != 0) setup.inputChannels.setBit (juce::jmax (0, devices.micInB));
+        }
+        if (setup.outputDeviceName.isNotEmpty() && ! (asio && safeOutputs))
+            setup.outputChannels.setRange (asio ? juce::jmax (0, devices.outPair) : 0, 2, true);
+    };
+    chooseChannels();
 
     if (mainIn.isNotEmpty() || setup.outputDeviceName.isNotEmpty())
     {
@@ -217,6 +231,33 @@ juce::StringArray Engine::applyDevices()
             err = deviceManager.setAudioDeviceSetup (setup, true);
         }
         if (err.isNotEmpty()) problems.add ("Main device: " + err);
+        // the driver may number its channels differently now (another interface, a changed setup): follow the names
+        if (err.isEmpty())
+            if (auto* d = deviceManager.getCurrentAudioDevice())
+            {
+                const auto ins = d->getInputChannelNames(), outs = d->getOutputChannelNames();
+                bool moved = false;
+                auto follow = [&] (int& idx, const juce::String& name, const juce::StringArray& names)
+                {
+                    const int want = resolveChannel (idx, name, names);
+                    if (want != idx) { idx = want; moved = true; }
+                };
+                if (! ins.isEmpty()) { follow (devices.micInA, devices.micInAName, ins); follow (devices.micInB, devices.micInBName, ins); }
+                if (asio && outs.size() >= 2)
+                {
+                    follow (devices.outPair, devices.outPairName, outs);
+                    devices.outPair = juce::jmin (devices.outPair, outs.size() - 2);
+                }
+                if (moved)
+                {
+                    chooseChannels();
+                    setup.sampleRate = d->getCurrentSampleRate();
+                    setup.bufferSize = d->getCurrentBufferSizeSamples();
+                    const auto e2 = deviceManager.setAudioDeviceSetup (setup, true);
+                    if (e2.isNotEmpty()) problems.add ("Main device: " + e2);
+                }
+            }
+        refreshDeviceInfo (deviceManager.getCurrentAudioDevice());
     }
     else
     {
@@ -482,6 +523,132 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     prepareAll (sr, juce::jmin (bs, kMaxBlock));
     load_.reset (sr, bs);
     mainStatus = d->getName() + " @ " + juce::String ((int) sr) + " Hz / " + juce::String (bs);
+    if (! applying.load())
+    {
+        // the driver restarted us (ASIO reset request, rate / buffer changed in its own panel): adapt, keep the bridges
+        refreshDeviceInfo (d);
+        restartInfo = juce::String (sr / 1000.0, sr == std::floor (sr / 1000.0) * 1000.0 ? 0 : 1) + " kHz / " + juce::String (bs);
+        ++deviceRestarts;
+    }
+}
+
+int Engine::resolveChannel (int index, const juce::String& name, const juce::StringArray& names)
+{
+    if (names.isEmpty()) return juce::jmax (0, index);
+    const int byName = name.isNotEmpty() ? names.indexOf (name) : -1;
+    if (byName >= 0) return byName;
+    return juce::jlimit (0, names.size() - 1, index);   // fewer channels on this interface: the nearest one
+}
+
+int Engine::compactPos (const juce::BigInteger& active, int channel)
+{
+    if (channel < 0 || ! active[channel]) return 0;
+    int pos = 0;
+    for (int i = 0; i < channel; ++i) if (active[i]) ++pos;
+    return pos;
+}
+
+bool Engine::lockedFrom (const juce::Array<int>& available, int requested, int actual)
+{
+    if (available.size() <= 1) return true;                       // the driver offers exactly one size / rate
+    return requested > 0 && actual > 0 && requested != actual;    // we asked, it said no
+}
+
+bool Engine::latencyLooksOdd (int inSamples, int outSamples, double sampleRate)
+{
+    // drivers that don't report (0), or report nonsense (negative, or more than half a second)
+    const double maxSamples = sampleRate * 0.5;
+    return inSamples <= 0 || outSamples <= 0 || inSamples > maxSamples || outSamples > maxSamples;
+}
+
+void Engine::refreshDeviceInfo (juce::AudioIODevice* d)
+{
+    if (d == nullptr) return;
+    const auto activeIn = d->getActiveInputChannels();
+    inPosA = compactPos (activeIn, devices.micInA);
+    inPosB = devices.micChannels != 0 ? compactPos (activeIn, devices.micInB) : inPosA.load();
+    const auto ins = d->getInputChannelNames(), outs = d->getOutputChannelNames();
+    if (devices.micInA >= 0 && devices.micInA < ins.size()) devices.micInAName = ins[devices.micInA];
+    if (devices.micInB >= 0 && devices.micInB < ins.size()) devices.micInBName = ins[devices.micInB];
+    if (asioActive.load() && devices.outPair >= 0 && devices.outPair < outs.size()) devices.outPairName = outs[devices.outPair];
+    juce::Array<int> rates;
+    for (auto r : d->getAvailableSampleRates()) rates.add ((int) r);
+    bufferLocked = lockedFrom (d->getAvailableBufferSizes(), devices.bufferSize, d->getCurrentBufferSizeSamples());
+    rateLocked = lockedFrom (rates, (int) devices.sampleRate, (int) d->getCurrentSampleRate());
+}
+
+juce::StringArray Engine::inputChannelNames()
+{
+    if (auto* d = deviceManager.getCurrentAudioDevice())
+    {
+        auto n = d->getInputChannelNames();
+        if (! n.isEmpty()) return n;
+    }
+    return { "Input 1", "Input 2" };
+}
+
+juce::StringArray Engine::outputChannelNames()
+{
+    if (auto* d = deviceManager.getCurrentAudioDevice())
+    {
+        auto n = d->getOutputChannelNames();
+        if (! n.isEmpty()) return n;
+    }
+    return { "Output 1", "Output 2" };
+}
+
+bool Engine::hasDriverPanel()
+{
+    auto* d = deviceManager.getCurrentAudioDevice();
+    return d != nullptr && d->hasControlPanel();
+}
+
+void Engine::showDriverPanel()
+{
+    auto* d = deviceManager.getCurrentAudioDevice();
+    if (d == nullptr || ! d->hasControlPanel()) return;
+    // JUCE closes and reopens the device around the panel when the driver needs it; re-apply so our channels,
+    // bridges and flags follow whatever was changed in there
+    if (d->showControlPanel()) applyDevices();
+    else refreshDeviceInfo (deviceManager.getCurrentAudioDevice());
+}
+
+void Engine::checkDevice()
+{
+    if (safeOutputs || noInputs || simulatedClock || applying.load()) return;   // test modes never open a real device
+    const bool asio = isAsio();
+    const juce::String want = asio ? devices.asioDriver : (devices.micIn.isNotEmpty() ? devices.micIn : devices.b1Out);
+    if (want.isEmpty()) return;
+    auto* d = deviceManager.getCurrentAudioDevice();
+    const auto setup = deviceManager.getAudioDeviceSetup();
+    const bool ours = d != nullptr && (asio ? d->getName() == devices.asioDriver
+                                            : (devices.micIn.isEmpty() || setup.inputDeviceName == devices.micIn));
+    if (ours && d->isPlaying())
+    {
+        lostChecks = 0; retryIn = retryWait = 2;
+        if (deviceLost.exchange (false)) ++deviceReconnects;
+        return;
+    }
+    if (++lostChecks < 2) return;   // one bad look can be a restart in progress
+    if (! deviceLost.load())
+    {
+        deviceLost = true;
+        lostDeviceName = want;
+        // never let some other device take over (it could be a virtual cable to Discord): stay silent instead
+        if (d != nullptr && ! ours) deviceManager.closeAudioDevice();
+    }
+    // is it back? (backing off, so a device that's present but busy isn't hammered and the bridges stay steady)
+    if (--retryIn > 0) return;
+    retryWait = juce::jmin (30, retryWait * 2);
+    retryIn = retryWait;
+    for (auto* t : deviceManager.getAvailableDeviceTypes())
+        if (t->getTypeName() == devices.type)
+        {
+            t->scanForDevices();
+            if (t->getDeviceNames (true).contains (want) || t->getDeviceNames (false).contains (want))
+                applyDevices();
+            break;
+        }
 }
 
 void Engine::audioDeviceStopped() { block = 0; }
@@ -536,8 +703,9 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
     // ---- MIC
     {
         auto& b = stripBuf[StripMic];
-        const float* i0 = numIn > 0 ? in[0] : nullptr;
-        const float* i1 = numIn > 1 ? in[1] : nullptr;
+        const int pa = inPosA.load(), pb = inPosB.load();
+        const float* i0 = numIn > pa ? in[pa] : (numIn > 0 ? in[0] : nullptr);
+        const float* i1 = numIn > pb ? in[pb] : nullptr;
         if (i1 == nullptr) i1 = i0;
         switch (devices.micChannels)
         {
@@ -613,13 +781,17 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
     }
 
     // ---- strip gain / mute / meters
+    float duckLin = 1.0f;   // set once the mic (strip 0) is done
     for (int s = 0; s < NumStrips; ++s)
     {
         auto& st = strips[s];
-        const float g = st.mute.load() ? 0.0f : juce::Decibels::decibelsToGain (st.gainDb.load(), -60.0f);
+        const bool silent = st.mute.load() || (s == StripMic && micGated.load());
+        float g = silent ? 0.0f : juce::Decibels::decibelsToGain (st.gainDb.load(), -60.0f);
+        if (s != StripMic && duckLin < 0.9999f && duck.target[s].load()) g *= duckLin;
         if (s == StripMic && monitorMode.load() != 0) applyGainSmooth (micMon, n, monSmoothGain, g);   // same fader / mute for the monitor
         applyGainSmooth (stripBuf[s], n, st.smoothGain, g);
         st.meter.feed (stripBuf[s], n);
+        if (s == StripMic) duckLin = updateDuck (stripBuf[StripMic], n);
     }
 
     // ---- buses
@@ -731,6 +903,35 @@ void Engine::rebuildHotkeys()
         }
     hotkeys.add (micMuteKey, [this] { strips[StripMic].mute = ! strips[StripMic].mute.load(); if (onHotkeyAction) onHotkeyAction(); });
     hotkeys.add (stopAllKey, [this] { soundboard.stopAll(); if (onHotkeyAction) onHotkeyAction(); });
+    pttDown = ptmDown = false;
+    hotkeys.addHold (pttKey, [this] (bool d) { pttDown = d; updateMicGate(); if (onHotkeyAction) onHotkeyAction(); });
+    hotkeys.addHold (ptmKey, [this] (bool d) { ptmDown = d; updateMicGate(); if (onHotkeyAction) onHotkeyAction(); });
+    hotkeys.add (panicKey, [this] { if (onPanic) onPanic(); else panic(); });
+    updateMicGate();
+}
+
+void Engine::panic()
+{
+    soundboard.stopAll();
+    soundboard.stopPreview();
+    lab.stopAll();
+    strips[StripMic].mute = true;
+    markDirty();
+}
+
+float Engine::updateDuck (const juce::AudioBuffer<float>& mic, int n)
+{
+    if (! duck.on.load()) { duck.gainDb = 0.0f; duck.holdLeft = 0; duck.nowDb = 0.0f; return 1.0f; }
+    const double sr = juce::jmax (8000.0, currentRate());
+    const float pk = juce::jmax (mic.getMagnitude (0, 0, n), mic.getNumChannels() > 1 ? mic.getMagnitude (1, 0, n) : 0.0f);
+    const bool talking = juce::Decibels::gainToDecibels (pk, -100.0f) > duck.thresholdDb.load();
+    duck.holdLeft = talking ? (int) (sr * 0.25) : juce::jmax (0, duck.holdLeft - n);   // hold between words: no pumping
+    const float want = (talking || duck.holdLeft > 0) ? duck.depthDb.load() : 0.0f;
+    const float ms = want < duck.gainDb ? duck.attackMs.load() : duck.releaseMs.load();
+    const float k = 1.0f - std::exp (-(float) n / (float) (sr * juce::jmax (1.0f, ms) * 0.001));
+    duck.gainDb += (want - duck.gainDb) * k;
+    duck.nowDb = duck.gainDb;
+    return juce::Decibels::decibelsToGain (duck.gainDb);
 }
 
 //==============================================================================
@@ -956,13 +1157,36 @@ void Engine::saveAll()
 
 void Engine::save (bool synchronous)
 {
-    juce::XmlElement x ("VoxDeck");
+    auto xp = buildSession();
+    auto f = sessionFile();
+    dirty = false;
+    auto write = [f, text = xp->toString()]
+    {
+        f.getParentDirectory().createDirectory();
+        // keep the previous good session as a backup (at most once a minute): crash recovery falls back to it
+        auto bak = f.getSiblingFile ("session.bak.xml");
+        if (f.existsAsFile() && (! bak.existsAsFile() || bak.getLastModificationTime() < juce::Time::getCurrentTime() - juce::RelativeTime::minutes (1)))
+            f.copyFileTo (bak);
+        auto tmp = f.getSiblingFile ("session.tmp");
+        if (tmp.replaceWithText (text)) tmp.moveFileTo (f);
+    };
+    if (synchronous) { sessionWriter.removeAllJobs (false, 2000); write(); }
+    else { sessionWriter.removeAllJobs (false, 0); sessionWriter.addJob (std::move (write)); }   // newest wins; disk I/O off the UI thread
+}
+
+std::unique_ptr<juce::XmlElement> Engine::buildSession()
+{
+    auto xp = std::make_unique<juce::XmlElement> ("VoxDeck");
+    auto& x = *xp;
     x.setAttribute ("layout", 2);   // 2 = MIC, SOUNDS, APP1-3, AUX strip ids
     auto* d = x.createNewChildElement ("Devices");
     d->setAttribute ("type", devices.type);
     d->setAttribute ("mic", devices.micIn);
     d->setAttribute ("asio", devices.asioDriver);
     d->setAttribute ("micChannels", devices.micChannels);
+    d->setAttribute ("micInA", devices.micInA); d->setAttribute ("micInAName", devices.micInAName);
+    d->setAttribute ("micInB", devices.micInB); d->setAttribute ("micInBName", devices.micInBName);
+    d->setAttribute ("outPair", devices.outPair); d->setAttribute ("outPairName", devices.outPairName);
     d->setAttribute ("b1", devices.b1Out);
     d->setAttribute ("a1", devices.a1Out);
     d->setAttribute ("a2", devices.a2Out);
@@ -998,9 +1222,22 @@ void Engine::save (bool synchronous)
         e->setAttribute ("mute", buses[b].mute.load());
     }
     m->setAttribute ("monitor", monitorMode.load());
+    {
+        auto* dk = m->createNewChildElement ("Duck");
+        dk->setAttribute ("on", duck.on.load());
+        dk->setAttribute ("depth", (double) duck.depthDb.load());
+        dk->setAttribute ("threshold", (double) duck.thresholdDb.load());
+        dk->setAttribute ("attack", (double) duck.attackMs.load());
+        dk->setAttribute ("release", (double) duck.releaseMs.load());
+        juce::String t; for (int s = 0; s < NumStrips; ++s) t << (duck.target[s].load() ? "1" : "0");
+        dk->setAttribute ("targets", t);
+    }
     auto* k = x.createNewChildElement ("Keys");
     k->setAttribute ("micMute", micMuteKey.serialise());
     k->setAttribute ("stopAll", stopAllKey.serialise());
+    k->setAttribute ("ptt", pttKey.serialise());
+    k->setAttribute ("ptm", ptmKey.serialise());
+    k->setAttribute ("panic", panicKey.serialise());
 
     x.addChildElement (micChain.toXml ("MicChain").release());
     x.addChildElement (soundsChain.toXml ("SoundsChain").release());
@@ -1014,29 +1251,36 @@ void Engine::save (bool synchronous)
         for (int b = 0; b < NumBuses; ++b) snd->addChildElement (busSound[b].toXml (b).release());
     }
     if (uiState != nullptr) x.addChildElement (new juce::XmlElement (*uiState));
-
-    auto f = sessionFile();
-    dirty = false;
-    auto write = [f, text = x.toString()]
-    {
-        f.getParentDirectory().createDirectory();
-        auto tmp = f.getSiblingFile ("session.tmp");
-        if (tmp.replaceWithText (text)) tmp.moveFileTo (f);
-    };
-    if (synchronous) { sessionWriter.removeAllJobs (false, 2000); write(); }
-    else { sessionWriter.removeAllJobs (false, 0); sessionWriter.addJob (std::move (write)); }   // newest wins; disk I/O off the UI thread
+    return xp;
 }
 
 bool Engine::load()
 {
-    auto x = juce::XmlDocument::parse (sessionFile());
-    if (x == nullptr) return false;
+    auto xp = juce::XmlDocument::parse (sessionFile());
+    if (xp == nullptr || ! xp->hasTagName ("VoxDeck"))
+    {
+        // unreadable (crash mid-write, disk trouble): fall back to the last good backup
+        auto bak = sessionFile().getSiblingFile ("session.bak.xml");
+        if (! bak.existsAsFile()) return false;
+        xp = juce::XmlDocument::parse (bak);
+        if (xp == nullptr || ! xp->hasTagName ("VoxDeck")) return false;
+        recoveredFromBackup = true;
+    }
+    return loadFrom (*xp);
+}
+
+bool Engine::loadFrom (const juce::XmlElement& root)
+{
+    const auto* x = &root;
     if (auto* d = x->getChildByName ("Devices"))
     {
         devices.type = d->getStringAttribute ("type", devices.type);
         devices.micIn = d->getStringAttribute ("mic");
         devices.asioDriver = d->getStringAttribute ("asio");
         devices.micChannels = d->getIntAttribute ("micChannels");
+        devices.micInA = juce::jmax (0, d->getIntAttribute ("micInA", 0)); devices.micInAName = d->getStringAttribute ("micInAName");
+        devices.micInB = juce::jmax (0, d->getIntAttribute ("micInB", 1)); devices.micInBName = d->getStringAttribute ("micInBName");
+        devices.outPair = juce::jmax (0, d->getIntAttribute ("outPair", 0)); devices.outPairName = d->getStringAttribute ("outPairName");
         devices.b1Out = d->getStringAttribute ("b1");
         devices.a1Out = d->getStringAttribute ("a1");
         devices.a2Out = d->getStringAttribute ("a2");
@@ -1076,6 +1320,16 @@ bool Engine::load()
     if (auto* m = x->getChildByName ("Mixer"))
     {
         monitorMode = juce::jlimit (0, 2, m->getIntAttribute ("monitor", 0));   // existing sessions keep the full chain on A1
+        if (auto* dk = m->getChildByName ("Duck"))
+        {
+            duck.on = dk->getBoolAttribute ("on", false);
+            duck.depthDb = (float) juce::jlimit (-40.0, 0.0, dk->getDoubleAttribute ("depth", -12.0));
+            duck.thresholdDb = (float) juce::jlimit (-80.0, 0.0, dk->getDoubleAttribute ("threshold", -40.0));
+            duck.attackMs = (float) juce::jlimit (1.0, 500.0, dk->getDoubleAttribute ("attack", 20.0));
+            duck.releaseMs = (float) juce::jlimit (20.0, 5000.0, dk->getDoubleAttribute ("release", 500.0));
+            const auto t = dk->getStringAttribute ("targets");
+            for (int s = 0; s < NumStrips && s < t.length(); ++s) duck.target[s] = t[s] == '1';
+        }
         const bool newLayout = x->getIntAttribute ("layout", 1) >= 2;
         for (auto* e : m->getChildWithTagNameIterator ("Strip"))
         {
@@ -1104,6 +1358,9 @@ bool Engine::load()
     {
         micMuteKey = Hotkey::parse (k->getStringAttribute ("micMute"));
         stopAllKey = Hotkey::parse (k->getStringAttribute ("stopAll"));
+        pttKey = Hotkey::parse (k->getStringAttribute ("ptt"));
+        ptmKey = Hotkey::parse (k->getStringAttribute ("ptm"));
+        panicKey = Hotkey::parse (k->getStringAttribute ("panic"));
     }
     if (auto* c = x->getChildByName ("MicChain")) micChain.fromXml (*c);
     if (auto* c = x->getChildByName ("SoundsChain")) soundsChain.fromXml (*c);
@@ -1117,6 +1374,7 @@ bool Engine::load()
 
 void Engine::timerCallback()
 {
+    checkDevice();
     if (++statusTick % 5 == 0) writeStatus();
     // only when something changed, and only once it's been quiet for 3 s (no periodic saves, no hitches)
     if (FxSlot::anyStateChanged.exchange (false)) markDirty();
@@ -1131,7 +1389,10 @@ Engine::Latency Engine::latency()
     double fx = 0;
     for (int i = 0; i < micChain.size(); ++i)
         if (auto s = micChain.get (i)) if (s->enabled.load() && s->proc != nullptr) fx += s->proc->getLatencySamples();
-    const double inLat = mainInputLatency(), outLat = mainOutputLatency();
+    double inLat = mainInputLatency(), outLat = mainOutputLatency();
+    // drivers that report nothing (or nonsense): assume about a buffer each way and say it's an estimate
+    L.estimated = deviceManager.getCurrentAudioDevice() != nullptr && latencyLooksOdd ((int) inLat, (int) outLat, sr);
+    if (L.estimated) { inLat = bs; outLat = bs; }
     // mic -> processed block -> output device buffer (+ bridge if that bus is bridged)
     const double direct = inLat + bs + outLat + fx;
     const auto bridged = [&] (int bus) { const int t = fifoTarget (bus); return t > 0 ? inLat + bs + t + bs + fx : direct; };

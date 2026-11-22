@@ -624,6 +624,133 @@ int runSelfTest (const String& flpPath, const File& logFile)
         out ("Sound settings: " + res.joinIntoString (", ") + (sndOk ? "  ok" : "  FAIL"));
         if (! sndOk) bad = true;
     }
+    {
+        // premium extras: auto-duck, push-to-talk / push-to-mute gate, export -> import round trip, safe start
+        StringArray res; bool ok = true;
+        auto& d = engine.duck;
+        d.on = true; d.depthDb = -12.0f; d.thresholdDb = -40.0f; d.attackMs = 20.0f; d.releaseMs = 300.0f;
+        AudioBuffer<float> mic (2, 480);
+        float g = 1.0f;
+        for (int i = 0; i < 100; ++i)   // talking (-20 dBFS) for 1 s
+        {
+            for (int s = 0; s < 480; ++s) { const float v = 0.1f * std::sin (s * 0.13f); mic.setSample (0, s, v); mic.setSample (1, s, v); }
+            g = engine.updateDuck (mic, 480);
+        }
+        const float duckedDb = Decibels::gainToDecibels (g);
+        mic.clear();
+        for (int i = 0; i < 400; ++i) g = engine.updateDuck (mic, 480);   // 4 s of silence
+        const float backDb = Decibels::gainToDecibels (g);
+        const bool duckOk = duckedDb < -11.0f && duckedDb > -12.5f && backDb > -0.5f;
+        res.add ("duck " + String (duckedDb, 1) + " dB then " + String (backDb, 1) + " dB " + (duckOk ? "ok" : "FAIL")); ok &= duckOk;
+        d.on = false;
+
+        engine.pttKey = Hotkey::parse ("123:0:0:0");   // F12
+        engine.pttDown = false; engine.updateMicGate();
+        const bool closedWhenUp = engine.micGated.load();
+        engine.pttDown = true; engine.updateMicGate();
+        const bool openWhenHeld = ! engine.micGated.load();
+        engine.pttKey = {}; engine.ptmKey = Hotkey::parse ("19:0:0:0");
+        engine.ptmDown = true; engine.updateMicGate();
+        const bool ptmCloses = engine.micGated.load();
+        engine.ptmDown = false; engine.updateMicGate();
+        const bool pttOk = closedWhenUp && openWhenHeld && ptmCloses && ! engine.micGated.load();
+        res.add (String ("ptt/ptm ") + (pttOk ? "ok" : "FAIL")); ok &= pttOk;
+
+        // export -> import: keys and duck settings survive (chains left out: they'd reload every plugin)
+        engine.duck.depthDb = -17.0f; engine.duck.target[StripSounds] = true;
+        engine.panicKey = Hotkey::parse ("19:1:0:0");
+        auto x = engine.buildSession();
+        x->removeChildElement (x->getChildByName ("MicChain"), true);
+        x->removeChildElement (x->getChildByName ("SoundsChain"), true);
+        engine.duck.depthDb = -3.0f; engine.duck.target[StripSounds] = false; engine.panicKey = {}; engine.ptmKey = {};
+        engine.loadFrom (*x);
+        const bool rtOk = std::abs (engine.duck.depthDb.load() + 17.0f) < 0.01f && engine.duck.target[StripSounds].load()
+                          && engine.panicKey.serialise() == "19:1:0:0" && engine.ptmKey.serialise() == "19:0:0:0";
+        res.add (String ("export/import ") + (rtOk ? "ok" : "FAIL")); ok &= rtOk;
+        engine.pttKey = engine.ptmKey = engine.panicKey = {}; engine.duck.depthDb = -12.0f; engine.duck.target[StripSounds] = false;
+        engine.rebuildHotkeys();
+
+        // safe start: a switched-on plugin stays unloaded but is still saved as on
+        FxChain::safeStart = true;
+        FxChain sc;
+        sc.prepare (48000.0, 480);
+        XmlElement cx ("MicChain");
+        auto* slotX = cx.createNewChildElement ("Slot");
+        slotX->setAttribute ("kind", "plugin"); slotX->setAttribute ("name", "Held plugin"); slotX->setAttribute ("enabled", true);
+        slotX->createNewChildElement ("PLUGIN")->setAttribute ("name", "Held plugin");
+        sc.fromXml (cx);
+        FxChain::safeStart = false;
+        auto back = sc.toXml ("MicChain");
+        const auto* bs = back->getChildByName ("Slot");
+        const bool safeOk = sc.size() == 1 && sc.get (0)->proc == nullptr && ! sc.get (0)->enabled.load() && bs != nullptr && bs->getBoolAttribute ("enabled");
+        res.add (String ("safe start ") + (safeOk ? "ok" : "FAIL")); ok &= safeOk;
+
+        out ("Extras: " + res.joinIntoString (", ") + (ok ? "  ok" : "  FAIL"));
+        if (! ok) bad = true;
+    }
+    {
+        // any interface: channel layouts (2 / 8 / 18 inputs), names that move, drivers that lock the buffer / rate,
+        // drivers that report no latency, and bridges between 44.1 / 48 / 88.2 / 96 / 192 kHz
+        StringArray res; bool ok = true;
+        StringArray apollo;   // an Apollo-like layout
+        for (int i = 1; i <= 8; ++i) apollo.add ("MIC/LINE/HIZ " + String (i));
+        for (auto s : { "VIRTUAL 1", "VIRTUAL 2", "S/PDIF L", "S/PDIF R", "ADAT 1", "ADAT 2", "ADAT 3", "ADAT 4", "TALKBACK 1", "TALKBACK 2" }) apollo.add (s);
+        BigInteger act; act.setBit (4); act.setBit (11);
+        const bool posOk = Engine::compactPos (act, 4) == 0 && Engine::compactPos (act, 11) == 1 && Engine::compactPos (act, 7) == 0;
+        res.add (String ("18-in compact ") + (posOk ? "ok" : "FAIL")); ok &= posOk;
+        const bool nameOk = Engine::resolveChannel (0, "MIC/LINE/HIZ 3", apollo) == 2              // found by name
+                            && Engine::resolveChannel (12, "ADAT 1", { "Input 1", "Input 2" }) == 1   // 2-in device: nearest
+                            && Engine::resolveChannel (5, "", { "1", "2", "3", "4", "5", "6", "7", "8" }) == 5;   // 8-in: by index
+        res.add (String ("channel names ") + (nameOk ? "ok" : "FAIL")); ok &= nameOk;
+        const bool lockOk = Engine::lockedFrom ({ 256 }, 128, 256) && ! Engine::lockedFrom ({ 64, 128, 256 }, 128, 128)
+                            && Engine::lockedFrom ({ 64, 128 }, 128, 256) && ! Engine::lockedFrom ({ 44100, 48000, 96000 }, 0, 48000);
+        res.add (String ("locked driver ") + (lockOk ? "ok" : "FAIL")); ok &= lockOk;
+        const bool latOk = Engine::latencyLooksOdd (0, 200, 48000.0) && Engine::latencyLooksOdd (200, 30000, 48000.0) && ! Engine::latencyLooksOdd (180, 220, 96000.0);
+        res.add (String ("odd latency ") + (latOk ? "ok" : "FAIL")); ok &= latOk;
+
+        // bridges: a 1 kHz tone in at one rate, out at another, paced like two real clocks
+        auto bridge = [] (double pr, double cr, double freq, double seconds, double& outFreq, double& outLevel)
+        {
+            DriftFifo f (65536);
+            f.setProducerRate (pr);
+            const int pb = (int) std::round (pr * 0.005), cb = (int) std::round (cr * 0.010);   // 5 ms in, 10 ms out
+            std::vector<float> pl ((size_t) pb), pr2 ((size_t) pb), ol ((size_t) cb), orr ((size_t) cb);
+            double ph = 0.0, tp = 0.0, tc = 0.0;
+            std::vector<float> got;
+            while (tc < seconds)
+            {
+                while (tp <= tc + 0.02)
+                {
+                    for (int i = 0; i < pb; ++i) { pl[(size_t) i] = pr2[(size_t) i] = (float) (0.5 * std::sin (ph)); ph += MathConstants<double>::twoPi * freq / pr; }
+                    f.push (pl.data(), pr2.data(), pb);
+                    tp += pb / pr;
+                }
+                f.pull (ol.data(), orr.data(), cb, cr);
+                tc += cb / cr;
+                if (tc > seconds * 0.5) got.insert (got.end(), ol.begin(), ol.end());
+            }
+            int zc = 0; float pk = 0.0f;
+            for (size_t i = 1; i < got.size(); ++i) { if ((got[i - 1] < 0.0f) != (got[i] < 0.0f)) ++zc; pk = jmax (pk, std::abs (got[i])); }
+            outFreq = got.size() > 1 ? zc * 0.5 / (got.size() / cr) : 0.0;
+            outLevel = pk;
+        };
+        for (auto [pr, cr] : std::initializer_list<std::pair<double, double>> { { 44100.0, 48000.0 }, { 48000.0, 44100.0 }, { 88200.0, 48000.0 },
+                                                                                { 96000.0, 48000.0 }, { 192000.0, 48000.0 }, { 48000.0, 192000.0 } })
+        {
+            double fq = 0.0, lv = 0.0;
+            bridge (pr, cr, 1000.0, 3.0, fq, lv);
+            const bool b = std::abs (fq - 1000.0) < 15.0 && lv > 0.4 && lv < 0.6;
+            res.add (String (pr / 1000.0, 1) + ">" + String (cr / 1000.0, 1) + "k " + String (fq, 0) + " Hz " + (b ? "ok" : "FAIL")); ok &= b;
+        }
+        {
+            double fq = 0.0, lv = 0.0;
+            bridge (192000.0, 48000.0, 40000.0, 3.0, fq, lv);   // ultrasonic: must not fold back into the audible band
+            const bool aaOk = lv < 0.5 * 0.03;                  // > 30 dB down
+            res.add ("192k 40 kHz alias " + String (Decibels::gainToDecibels (lv / 0.5), 0) + " dB " + (aaOk ? "ok" : "FAIL")); ok &= aaOk;
+        }
+        out ("Interfaces: " + res.joinIntoString (", ") + (ok ? "  ok" : "  FAIL"));
+        if (! ok) bad = true;
+    }
     out ("ASIO drivers: " + Engine::asioDriverNames().joinIntoString (" | "));
     out ("Formats: " + [&] { String s; for (auto* f : PluginHost::get().formats.getFormats()) s << f->getName() << " "; return s; }());
     engine.micChain.clear();

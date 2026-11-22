@@ -377,20 +377,17 @@ void VoxLookAndFeel::drawScrollbar (Graphics& g, ScrollBar&, int x, int y, int w
     g.drawRoundedRectangle (thumb, 2.5f, 1.0f);
 }
 
+void VoxLookAndFeel::preparePopupMenuWindow (Component& menuWindow)
+{
+    // called once per menu / dropdown window, before it's on screen: start it transparent, the frame timer fades it in
+    if (Animator::get().enabled) Animator::get().fadeIn (menuWindow, 130);
+}
+
 void VoxLookAndFeel::drawPopupMenuBackground (Graphics& g, int w, int h)
 {
-    // Menus (and ComboBox dropdowns) are separate desktop windows that JUCE shows instantly, with no animation hook.
-    // The first time a new one paints, find it on the desktop and fade it in.
-    if (Animator::get().enabled)
-        for (int i = Desktop::getInstance().getNumComponents(); --i >= 0;)
-            if (auto* mw = Desktop::getInstance().getComponent (i))
-                if (mw->getWidth() == w && mw->getHeight() == h && ! mw->getProperties().contains ("vdFaded")
-                     && String (typeid (*mw).name()).contains ("MenuWindow"))
-                {
-                    mw->getProperties().set ("vdFaded", true);
-                    Animator::get().fadeIn (*mw, 130);
-                    break;
-                }
+    // NEVER change a window's alpha from inside its own paint: with JUCE 8's Direct2D renderer that rebuilds the
+    // window's render context mid-paint and the next draw call hits a dead object (pure virtual call -> abort ->
+    // 0xc0000409, the "MENU crashes everything" bug). Menus fade from preparePopupMenuWindow, before they're shown.
     g.fillAll (Theme::panel.darker (0.15f));
     g.setTiledImageFill (Style::noiseTile(), 0, 0, 1.0f);
     g.fillAll();
@@ -674,17 +671,7 @@ namespace RichTip
 
 void VoxLookAndFeel::drawTooltip (Graphics& g, const String& text, int w, int h)
 {
-    // fade each new tip in (the tooltip window is reused, so key it on the text)
-    if (Animator::get().enabled)
-        for (int i = Desktop::getInstance().getNumComponents(); --i >= 0;)
-            if (auto* tw = Desktop::getInstance().getComponent (i))
-                if (tw->getWidth() == w && tw->getHeight() == h && dynamic_cast<TooltipWindow*> (tw) != nullptr
-                     && tw->getProperties()["vdTip"].toString() != text)
-                {
-                    tw->getProperties().set ("vdTip", text);
-                    Animator::get().fadeIn (*tw, 100);
-                    break;
-                }
+    // (no fade: changing a desktop window's alpha inside its own paint crashes the Direct2D renderer)
     auto r = Rectangle<float> (0.0f, 0.0f, (float) w, (float) h);
     RichTip::paintPanel (g, r);
     RichTip::paintContent (g, text, r);
@@ -962,11 +949,21 @@ void StripComp::showSourceMenu()
             m.addItem (100 + i, names[i], true, names[i] == (idx == StripMic ? d.micIn : d.auxIn));
         if (idx == StripMic)
         {
-            PopupMenu ch;
-            const char* modes[] = { "Input 1 (mono)", "Input 2 (mono)", "Inputs 1+2 (stereo)", "Inputs 1+2 (summed mono)" };
-            for (int k = 0; k < 4; ++k) ch.addItem (10 + k, modes[k], true, d.micChannels == k);
+            // any input of the interface, by the driver's own names (Apollo: Mic/Line 1-8, virtual, S/PDIF, ADAT...)
+            const auto chNames = engine.inputChannelNames();
+            auto label = [&chNames] (int i) { return i >= 0 && i < chNames.size() ? chNames[i] : "Input " + String (i + 1); };
+            PopupMenu ch, first, second;
+            for (int i = 0; i < chNames.size(); ++i) first.addItem (2000 + i, chNames[i], true, d.micInA == i);
+            for (int i = 0; i < chNames.size(); ++i) second.addItem (3000 + i, chNames[i], true, d.micInB == i);
+            ch.addItem (10, "Mono: " + label (d.micInA), true, d.micChannels == 0);
+            ch.addItem (11, "Mono: " + label (d.micInB), true, d.micChannels == 1);
+            ch.addItem (12, "Stereo: " + label (d.micInA) + " + " + label (d.micInB), true, d.micChannels == 2);
+            ch.addItem (13, "Summed mono: " + label (d.micInA) + " + " + label (d.micInB), true, d.micChannels == 3);
+            ch.addSeparator();
+            ch.addSubMenu ("First channel", first);
+            ch.addSubMenu ("Second channel (stereo / summed)", second);
             m.addSeparator();
-            m.addSubMenu ("Mic channel", ch);
+            m.addSubMenu ("Mic channel  (" + (d.micChannels == 1 ? label (d.micInB) : label (d.micInA)) + (d.micChannels >= 2 ? " + " + label (d.micInB) : String()) + ")", ch);
             // what you hear of yourself on A1: the full chain, or skip the slots that add lookahead (B1/B2 always get everything)
             const auto L = engine.latency();
             const double fullA1 = engine.monitorMode.load() == 0 ? L.micToA1 : L.micToA1 + L.fxChain;
@@ -1000,7 +997,9 @@ void StripComp::showSourceMenu()
         {
             if (r >= 30 && r <= 32) { engine.monitorMode = r - 30; engine.markDirty(); return; }
             if (r >= 10 && r < 14) d.micChannels = r - 10;
-            else if (r >= 100) d.micIn = names[r - 100];
+            else if (r >= 3000) { d.micInB = r - 3000; d.micInBName = {}; if (d.micChannels == 0) d.micChannels = 2; }
+            else if (r >= 2000) { d.micInA = r - 2000; d.micInAName = {}; }
+            else if (r >= 100 && r < 2000) d.micIn = names[r - 100];
         }
         else if (idx == StripAux)
         {
@@ -1294,10 +1293,22 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     {
         if (engine.asioActive.load())
         {
+            // A1 on any output pair of the interface (monitor outs, HP1 / HP2 virtual outs, outputs 3-4...)
             PopupMenu m;
-            m.addSectionHeader ("A1 = outputs 1-2 of " + engine.devices.asioDriver + " (ASIO)");
-            m.addItem (1, "Change the driver / buffer with the DRIVER button below", false, false);
-            m.showMenuAsync (PopupMenu::Options().withTargetComponent (&a1));
+            const auto outs = engine.outputChannelNames();
+            m.addSectionHeader ("A1 on " + engine.devices.asioDriver + " (ASIO): which outputs?");
+            for (int i = 0; i + 1 < outs.size(); i += 2)
+                m.addItem (500 + i, outs[i] + " + " + outs[i + 1], true, engine.devices.outPair == i);
+            m.addSeparator();
+            m.addItem (1, "Driver / buffer: the DRIVER and BUFFER buttons below", false, false);
+            m.showMenuAsync (PopupMenu::Options().withTargetComponent (&a1), [this] (int r)
+            {
+                if (r < 500) return;
+                engine.devices.outPair = r - 500;
+                engine.devices.outPairName = {};
+                engine.applyDevices();
+                if (devicesChanged) devicesChanged();
+            });
             return;
         }
         pick (BusA1, a1);
@@ -1336,6 +1347,10 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     drops.setMouseCursor (MouseCursor::PointingHandCursor);
     sound.setTooltip ("Sound settings: mic rumble filter / gate, bus tone, mono, crossfeed, limiter, sample rate, recording format");
     sound.onClick = [this] { if (onSoundSettings) onSoundSettings(); };
+    duck.setColour (TextButton::buttonOnColourId, Theme::accent2);
+    duck.setTooltip ("# AUTO-DUCK\nWhile you talk, the strips you pick get quieter (music, game, Discord...).\n~Click to set it up.");
+    duck.onClick = [this] { if (onDuck) onDuck (duck); };
+    addAndMakeVisible (duck);
     latency.addMouseListener (this, false);
     refresh();
 }
@@ -1372,7 +1387,11 @@ void HwOutComp::showBufferMenu()
         for (auto s : dev->getAvailableBufferSizes()) if (s >= 32 && s <= 2048) sizes.addIfNotAlreadyThere (s);
     if (sizes.size() < 2) sizes = { 64, 128, 256, 480, 512, 1024 };
     PopupMenu m;
-    m.addSectionHeader ("Buffer size (smaller = less delay)");
+    m.addSectionHeader (engine.bufferLocked.load() ? "Buffer size: set by the driver" : "Buffer size (smaller = less delay)");
+    if (engine.hasDriverPanel())
+        m.addItem (4, "Open the driver's control panel...");
+    if (engine.bufferLocked.load() || engine.rateLocked.load())
+        m.addItem (5, "This interface sets its buffer / rate in its own panel (UA Console, Focusrite Control...)", false, false);
     m.addItem (3, "Find the lowest safe buffer...", onTuneBuffer != nullptr);
     m.addItem (2, "Gaming / safe  (more delay, no pops)", true, engine.devices.safeMode);
     m.addSeparator();
@@ -1383,6 +1402,7 @@ void HwOutComp::showBufferMenu()
     {
         if (r == 0) return;
         if (r == 3) { if (onTuneBuffer) onTuneBuffer(); return; }
+        if (r == 4) { engine.showDriverPanel(); refresh(); if (devicesChanged) devicesChanged(); return; }
         if (r == 2)
         {
             // one click: a roomy buffer (512 with ASIO / 960 with WASAPI) and deeper bridges
@@ -1402,7 +1422,12 @@ void HwOutComp::showBufferMenu()
 void HwOutComp::refresh()
 {
     auto& d = engine.devices;
-    if (engine.asioActive.load()) a1.setText ("A1   " + d.asioDriver + "  (ASIO 1-2)");
+    if (engine.asioActive.load())
+    {
+        const auto outs = engine.outputChannelNames();
+        const int p = d.outPair;
+        a1.setText ("A1   " + d.asioDriver + "  (" + (p + 1 < outs.size() ? outs[p] + " + " + outs[p + 1] : "outputs " + String (p + 1) + "-" + String (p + 2)) + ")");
+    }
     else a1.setText ("A1   " + (d.a1Out.isEmpty() ? String ("pick a device") : d.a1Out));
     a2.setText ("A2   " + (d.a2Out.isEmpty() ? String ("not used") : d.a2Out));
     a1.setTooltip ("A1 - what you hear. Click to change.");
@@ -1410,13 +1435,25 @@ void HwOutComp::refresh()
     String drv = d.type == "ASIO" ? "ASIO: " + d.asioDriver : d.type.replace ("Windows Audio", "WASAPI").replace ("(Low Latency Mode)", "low latency").replace ("(Exclusive Mode)", "exclusive");
     driver.setText ("DRIVER  " + drv);
     const int bs = engine.currentBlock();
-    buffer.setText ("BUFFER  " + (bs > 0 ? String (bs) + "  (" + String (bs * 1000.0 / jmax (1.0, engine.currentRate()), 1) + " ms)" : String ("-")));
+    buffer.setText ("BUFFER  " + (bs > 0 ? String (bs) + "  (" + String (bs * 1000.0 / jmax (1.0, engine.currentRate()), 1) + " ms)" : String ("-"))
+                    + (engine.bufferLocked.load() ? "  set by driver" : String()));
 }
 
 void HwOutComp::tick()
 {
     const bool m = engine.strips[StripMic].mute.load();
     if (micMute.getToggleState() != m) micMute.setToggleState (m, dontSendNotification);
+    {
+        // push-to-talk / push-to-mute: the mic key says whether you're on air
+        const bool ptt = engine.pttKey.isSet() || engine.ptmKey.isSet();
+        const String t = ! ptt || m ? String ("MIC MUTE") : engine.micGated.load() ? String ("OFF AIR (PTT)") : String ("ON AIR");
+        if (micMute.getButtonText() != t) micMute.setButtonText (t);
+        const bool dOn = engine.duck.on.load();
+        if (duck.getToggleState() != dOn) duck.setToggleState (dOn, dontSendNotification);
+        const float gr = engine.duck.nowDb.load();
+        const String dt = dOn && gr < -0.5f ? "DUCK " + String (roundToInt (gr)) : String ("DUCK");
+        if (duck.getButtonText() != dt) duck.setButtonText (dt);
+    }
     ++tickCount;   // text only needs a few updates a second; the spectrum runs every tick
     if (spectrum.isVisible() && (spectrum.isShowing() || MainComponent::headless)) spectrum.tick();
     if (tickCount % 10 != 1) return;
@@ -1449,7 +1486,7 @@ void HwOutComp::tick()
         latency.setTooltip (t);
         latency.setMouseCursor (MouseCursor::PointingHandCursor);
     }
-    latency.setText ("Mic > B1 " + String (L.micToB1, 1) + " ms   Mic > A1 " + String (L.micToA1, 1) + " ms   FX " + String (L.fxChain, 1) + " ms", dontSendNotification);
+    latency.setText ("Mic > B1 " + String (L.micToB1, 1) + " ms   Mic > A1 " + String (L.micToA1, 1) + " ms   FX " + String (L.fxChain, 1) + " ms" + (L.estimated ? "   (estimated: the driver doesn't report its latency - MEASURE for the real number)" : ""), dontSendNotification);
     if (tickCount % 60 == 1) refresh();
 }
 
@@ -1504,7 +1541,9 @@ void HwOutComp::resized()
     status.setBounds (r.removeFromBottom (16));
     r.removeFromBottom (6);
     auto btnRow = r.removeFromTop (jmin (getHeight() < 300 ? 32 : 40, r.getHeight()));
-    sound.setBounds (btnRow.removeFromRight (jmin (90, btnRow.getWidth() / 4)));
+    sound.setBounds (btnRow.removeFromRight (jmin (90, btnRow.getWidth() / 5)));
+    btnRow.removeFromRight (6);
+    duck.setBounds (btnRow.removeFromRight (jmin (96, btnRow.getWidth() / 4)));
     btnRow.removeFromRight (6);
     micMute.setBounds (btnRow.removeFromLeft (btnRow.getWidth() / 2 - 3));
     btnRow.removeFromLeft (6);
@@ -2769,6 +2808,7 @@ void BoardComp::padMenu (int uid)
                         for (auto& other : engine.soundboard.pads) if (other.hotkey == k) other.hotkey = {};
                         if (engine.micMuteKey == k) engine.micMuteKey = {};
                         if (engine.stopAllKey == k) engine.stopAllKey = {};
+                        for (auto* other : { &engine.pttKey, &engine.ptmKey, &engine.panicKey }) if (*other == k) *other = {};
                         pad->hotkey = k;
                     }
                     changed();
@@ -2825,9 +2865,10 @@ static void setStartsWithWindows (bool on)
 
 SettingsComp::SettingsComp (Engine& e) : engine (e)
 {
-    micMute = engine.micMuteKey; stopAll = engine.stopAllKey;
+    micMute = engine.micMuteKey; stopAll = engine.stopAllKey; ptt = engine.pttKey; ptm = engine.ptmKey; panicK = engine.panicKey;
     const char* names[] = { "Driver", "Microphone", "Mic channel", "B1  Discord mic out", "A1  headphones / speakers", "A2  second output",
-                            "B2  game / browser mic out", "Aux input", "APP 1", "APP 2", "APP 3", "Buffer", "Mic mute hotkey", "Stop-all hotkey" };
+                            "B2  game / browser mic out", "Aux input", "APP 1", "APP 2", "APP 3", "Buffer", "Mic mute hotkey", "Stop-all hotkey",
+                            "Push-to-talk (hold)", "Push-to-mute (hold)", "Panic hotkey" };
     for (auto* n : names)
     {
         auto* l = labels.add (new Label ({}, n));
@@ -2865,6 +2906,12 @@ SettingsComp::SettingsComp (Engine& e) : engine (e)
     };
     keyBtn (micKey, micMute);
     keyBtn (stopKey, stopAll);
+    keyBtn (pttBtn, ptt);
+    keyBtn (ptmBtn, ptm);
+    keyBtn (panicBtn, panicK);
+    pttBtn.setTooltip ("Hold to talk: the mic is silent until you hold this key (works in games). Esc while picking = none.");
+    ptmBtn.setTooltip ("Hold to mute: the mic goes silent while you hold this key.");
+    panicBtn.setTooltip ("Stops every sound and preview and mutes the mic. Inside VoxDeck F12 always works.");
     applyBtn.setColour (TextButton::buttonColourId, Theme::accent.darker (0.3f));
     applyBtn.onClick = [this] { apply(); };
     addAndMakeVisible (applyBtn);
@@ -2879,7 +2926,7 @@ SettingsComp::SettingsComp (Engine& e) : engine (e)
                   dontSendNotification);
     addAndMakeVisible (info);
     fill();
-    setSize (680, 760);
+    setSize (680, 862);
 }
 
 void SettingsComp::fill()
@@ -2942,6 +2989,7 @@ void SettingsComp::apply()
     d.bufferSize = bs[jlimit (0, 5, buffer.getSelectedId() - 1)];
     engine.micMuteKey = micMute;
     engine.stopAllKey = stopAll;
+    engine.pttKey = ptt; engine.ptmKey = ptm; engine.panicKey = panicK;
     engine.rebuildHotkeys();
 
     auto echo = engine.echoWarnings();   // must run before applyDevices switches those routes off
@@ -2959,8 +3007,8 @@ void SettingsComp::paint (Graphics& g) { g.setGradientFill (ColourGradient (Them
 void SettingsComp::resized()
 {
     auto r = getLocalBounds().reduced (18);
-    Component* fields[] = { &type, &mic, &micCh, &b1, &a1, &a2, &b2, &aux, nullptr, nullptr, nullptr, &buffer, &micKey, &stopKey };
-    for (int i = 0; i < 14; ++i)
+    Component* fields[] = { &type, &mic, &micCh, &b1, &a1, &a2, &b2, &aux, nullptr, nullptr, nullptr, &buffer, &micKey, &stopKey, &pttBtn, &ptmBtn, &panicBtn };
+    for (int i = 0; i < 17; ++i)
     {
         auto row = r.removeFromTop (30);
         labels[i]->setBounds (row.removeFromLeft (190));
@@ -3135,6 +3183,10 @@ MainComponent::MainComponent()
     for (int i = 0; i < NumBuses; ++i) addAndMakeVisible (buses.add (new BusComp (engine, i, changed)));
     hwOut = std::make_unique<HwOutComp> (engine, changed);
     hwOut->onSoundSettings = [this] { openSoundSettings(); };
+    hwOut->onDuck = [this] (Component& c) { openDuck (c); };
+    engine.onPanic = [this] { panic(); };
+    addChildComponent (toastComp);
+    addChildComponent (shortcuts);
     hwOut->onTuneBuffer = [this] { openBufferTuner(); };
     hwOut->onMeasureLatency = [this] { openLatencyMeter(); };
     addAndMakeVisible (*hwOut);
@@ -3382,6 +3434,12 @@ void MainComponent::setMode (int m)
 {
     m = jlimit (0, (int) ToolbarComp::NumModes - 1, m);
     const bool changed = m != mode;
+    // short window: leaving MIX folds the deck so the workspace gets the room (MIXER / F9 bring it back)
+    if (changed && mode == ToolbarComp::ModeMix && m != ToolbarComp::ModeMix && deckOpen && getHeight() > 0 && getHeight() < 800 && ! headless)
+    {
+        deckOpen = false;
+        toast ("Mixer folded to give the workspace room - F9 or MIXER brings it back", 0, 3.5);
+    }
     mode = m;
     applyMode();
     if (changed)
@@ -3534,7 +3592,9 @@ bool MainComponent::keyPressed (const KeyPress& k)
     if (k == KeyPress::F7Key) { showView (ToolbarComp::ViewPlayArea); return true; }
     if (k == KeyPress::F8Key) { setMode (ToolbarComp::ModeFx); return true; }
     if (k == KeyPress::F9Key) { setMode (mode == ToolbarComp::ModeMix ? ToolbarComp::ModeArrange : ToolbarComp::ModeMix); return true; }
-    if (k == KeyPress ('s', ModifierKeys::ctrlModifier, 0)) { engine.save(); toolbar.setHint ("Saved"); return true; }
+    if (k == KeyPress ('s', ModifierKeys::ctrlModifier, 0)) { engine.save(); toast ("Saved", 1); return true; }
+    if (k.getTextCharacter() == '?' || k == KeyPress::F1Key) { showShortcuts(); return true; }
+    if (k == KeyPress::F12Key || k.getKeyCode() == 0x13 /* Pause */) { panic(); return true; }
     // playlist edit keys work even when the playlist doesn't have focus
     if (plOn && playlist.isVisible() && playlist.keyPressed (k)) return true;
     return false;
@@ -3552,7 +3612,11 @@ void MainComponent::showMenu()
     m.addItem (3, "Close all plugin windows");
     m.addItem (4, "Save now  (Ctrl+S)");
     m.addSeparator();
-    m.addItem (5, "Keyboard shortcuts");
+    m.addItem (5, "Keyboard shortcuts  (?)");
+    m.addItem (14, "Panic: stop everything, mute mic  (F12)");
+    m.addSeparator();
+    m.addItem (15, "Export settings...");
+    m.addItem (16, "Import settings...");
     m.addSeparator();
     {
         PopupMenu skins;
@@ -3577,24 +3641,15 @@ void MainComponent::showMenu()
         else if (r == 7) { engine.reduceAnimations = ! engine.reduceAnimations; Animator::get().enabled = ! engine.reduceAnimations; saveUiState(); engine.markDirty(); repaint(); }
         else if (r == 8) showAbout();
         else if (r == 21 || r == 22) setSkin (r - 21);
+        else if (r == 14) panic();
+        else if (r == 15) exportSettings();
+        else if (r == 16) importSettings();
         else if (r == 9) openSoundSettings();
         else if (r == 14) showPluginManager (getTopLevelComponent());
         else if (r == 12) { engine.introTick = ! engine.introTick; saveUiState(); engine.markDirty(); }
         else if (r == 13) { engine.funSounds = ! engine.funSounds; saveUiState(); engine.markDirty(); }
         else if (r == 11) { engine.minimiseToTray = ! engine.minimiseToTray; saveUiState(); engine.markDirty(); }
-        else if (r == 5)
-            showReport ("Keyboard shortcuts", { "Space        play / stop the playlist",
-                                                "F5           Playlist",
-                                                "F6           Channel rack",
-                                                "F7           Play Area (typing keyboard lives there)",
-                                                "F9           fold / unfold the mixer",
-                                                "Alt+F8       show / hide the browser",
-                                                "Ctrl+S       save",
-                                                "",
-                                                "Playlist: double-click a clip for its settings, right-click for its menu, Ctrl+drag copies,",
-                                                "Shift+drag a clip edge = fade, Alt+drag = no snap, drag empty space to select several,",
-                                                "Ctrl+B duplicate, Del delete, Ctrl+Z / Ctrl+Y undo / redo, Ctrl+A select all,",
-                                                "drag clip edges to trim, drag the ruler for a loop, Ctrl+wheel to zoom, Alt+wheel for track height." });
+        else if (r == 5) showShortcuts();
     });
 }
 
@@ -4650,6 +4705,33 @@ void MainComponent::timerCallback()
         if (playlist.isVisible()) playlist.tick();
         return;
     }
+    toastComp.tick();
+    {
+        // interfaces come and go (unplugged, driver restarted, rate changed in its own panel): say so, keep running
+        static int seenRestarts = 0, seenReconnects = 0;
+        static uint32 lostShownAt = 0;
+        if (engine.deviceLost.load())
+        {
+            if (Time::getMillisecondCounter() - lostShownAt > 6000)
+            {
+                lostShownAt = Time::getMillisecondCounter();
+                toast (engine.lostDeviceName + " is gone - VoxDeck keeps running silent and reconnects when it's back", 3, 5.5);
+            }
+        }
+        if (engine.deviceReconnects.load() != seenReconnects)
+        {
+            seenReconnects = engine.deviceReconnects.load();
+            toast (engine.lostDeviceName + " is back", 1);
+            refreshAll();
+        }
+        if (engine.deviceRestarts.load() != seenRestarts)
+        {
+            seenRestarts = engine.deviceRestarts.load();
+            toast ("The driver restarted the interface (" + engine.restartInfo + ") - VoxDeck followed", 0, 3.5);
+            if (hwOut) hwOut->refresh();
+        }
+    }
+    if (startupNotice.isNotEmpty() && frameCount > 20) { toast (startupNotice, startupNoticeKind, 7.0); startupNotice.clear(); }
     auto& anim = Animator::get();
     {
         const float target = drawerOn ? 1.0f : 0.0f;
@@ -4731,6 +4813,8 @@ void MainComponent::paint (Graphics& g)
 
 void MainComponent::resized()
 {
+    if (shortcuts.isVisible()) shortcuts.setBounds (getLocalBounds());
+    if (toastComp.isVisible()) toastComp.setCentrePosition (getWidth() / 2, getHeight() - 42);
     auto r = getLocalBounds();
     toolbar.setBounds (r.removeFromTop (46));
     r.reduce (8, 0);
@@ -4830,4 +4914,495 @@ void MainComponent::resized()
     }
     playlist.setVisible (plOn);
     if (plOn) playlist.setBounds (r);
+}
+
+//==============================================================================
+// Toasts: one consistent pill at the bottom centre for anything that just happened (saved, imported, panic...).
+void ToastComp::show (const String& t, int k, double seconds)
+{
+    text = t; kind = k; hold = seconds;
+    shownAt = Time::getMillisecondCounterHiRes();
+    setAlpha (1.0f);
+    setVisible (true);
+    toFront (false);
+    if (auto* p = getParentComponent())
+    {
+        auto f = Style::font (12.5f, true);
+        const int w = jmin (p->getWidth() - 40, (int) GlyphArrangement::getStringWidth (f, text) + 64);
+        setBounds (Rectangle<int> (w, 34).withCentre ({ p->getWidth() / 2, p->getHeight() - 42 }));
+    }
+    if (Animator::get().enabled) Animator::get().fadeIn (*this, 140);
+    repaint();
+}
+
+void ToastComp::tick()
+{
+    if (! isVisible()) return;
+    const double age = (Time::getMillisecondCounterHiRes() - shownAt) / 1000.0;
+    if (age > hold + 0.35) { setVisible (false); return; }
+    if (age > hold) setAlpha ((float) jlimit (0.0, 1.0, 1.0 - (age - hold) / 0.35));
+}
+
+void ToastComp::paint (Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    const auto col = kind == 1 ? Theme::good : kind == 2 ? Theme::accent2 : kind == 3 ? Theme::danger : Theme::accent;
+    g.setColour (Colours::black.withAlpha (0.45f));
+    g.fillRoundedRectangle (r.translated (0.0f, 2.0f), r.getHeight() * 0.5f);
+    g.setGradientFill (ColourGradient (Theme::tone (Colour (0xf4262a30)), 0.0f, r.getY(), Theme::tone (Colour (0xf4121417)), 0.0f, r.getBottom(), false));
+    g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+    g.setColour (col.withAlpha (0.55f));
+    g.drawRoundedRectangle (r.reduced (0.5f), r.getHeight() * 0.5f, 1.0f);
+    Style::led (g, Rectangle<float> (9.0f, 9.0f).withCentre ({ r.getX() + 18.0f, r.getCentreY() }), col, 1.0f);
+    g.setColour (Theme::text);
+    g.setFont (Style::font (12.5f, true));
+    g.drawText (text, r.withTrimmedLeft (32.0f).withTrimmedRight (16.0f), Justification::centredLeft, true);
+}
+
+//==============================================================================
+// Keyboard shortcuts: press ? or F1. Grouped, with key caps; any key or click closes it.
+namespace
+{
+    struct ShortcutGroup { const char* title; std::vector<std::pair<String, String>> rows; };
+
+    static std::vector<ShortcutGroup> shortcutGroups (Engine& e)
+    {
+        auto key = [] (const Hotkey& k) { return k.isSet() ? k.toString() : String ("(not set)"); };
+        return {
+            { "WORKSPACE", { { "F9", "MIX - the full mixer" }, { "F6", "BOARD - pads / channel rack" }, { "F5", "ARRANGE - playlist" },
+                             { "F8", "FX - both insert chains" }, { "F7", "Play Area drawer" }, { "Alt+F8", "Browser on / off" } } },
+            { "TRANSPORT", { { "Space", "Play / stop the playlist" }, { "Ctrl+S", "Save now" } } },
+            { "SAFETY", { { "F12", "PANIC: stop every sound, mute the mic" }, { "Pause", "PANIC (same)" } } },
+            { "GLOBAL HOTKEYS  (work in games)", { { key (e.micMuteKey), "Mic mute" }, { key (e.stopAllKey), "Stop all sounds" },
+                                                   { key (e.pttKey), "Push-to-talk (hold)" }, { key (e.ptmKey), "Push-to-mute (hold)" },
+                                                   { key (e.panicKey), "Panic" } } },
+            { "PLAYLIST", { { "Ctrl+B", "Duplicate selection" }, { "Del", "Delete" }, { "Ctrl+Z / Ctrl+Y", "Undo / redo" },
+                            { "Ctrl+A", "Select all" }, { "Ctrl+wheel", "Zoom" }, { "Alt+wheel", "Track height" },
+                            { "Shift+drag edge", "Fade" }, { "Alt+drag", "No snap" }, { "Ctrl+drag", "Copy" } } },
+            { "THIS HELP", { { "? / F1", "Show shortcuts" }, { "Esc", "Close" } } },
+        };
+    }
+
+    static void keyCap (Graphics& g, Rectangle<float> r, const String& t)
+    {
+        g.setColour (Colours::black.withAlpha (0.8f));
+        g.fillRoundedRectangle (r.translated (0.0f, 1.5f), 3.0f);
+        g.setGradientFill (ColourGradient (Theme::panel2.brighter (0.18f), 0.0f, r.getY(), Theme::panel2.darker (0.3f), 0.0f, r.getBottom(), false));
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (Colours::white.withAlpha (0.16f));
+        g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 3.0f, r.getRight() - 3.0f);
+        g.setColour (Colours::black.withAlpha (0.9f));
+        g.drawRoundedRectangle (r, 3.0f, 1.0f);
+        g.setColour (Theme::text);
+        g.setFont (Style::font (11.0f, true));
+        g.drawText (t, r, Justification::centred, true);
+    }
+}
+
+void ShortcutOverlay::paint (Graphics& g)
+{
+    g.fillAll (Colours::black.withAlpha (0.62f));
+    const auto groups = shortcutGroups (engine);
+    auto panel = getLocalBounds().toFloat().withSizeKeepingCentre (jmin (860.0f, getWidth() - 40.0f), jmin (560.0f, getHeight() - 40.0f));
+    Style::shadow (g, panel, 8.0f, 14.0f, 0.8f);
+    Style::brushed (g, panel, Colour (0xff2a2e34));
+    g.setColour (Colours::black);
+    g.drawRect (panel, 1.0f);
+    Style::screws (g, panel, 9.0f);
+    auto in = panel.reduced (26.0f, 18.0f);
+    Style::engraved (g, "KEYBOARD SHORTCUTS", in.removeFromTop (24.0f).toNearestInt(), Justification::centredLeft, 15.0f, Theme::text);
+    g.setColour (Theme::dim);
+    g.setFont (Style::font (11.5f));
+    g.drawText ("Any key or click closes this.", in.removeFromTop (16.0f), Justification::centredLeft);
+    in.removeFromTop (10.0f);
+
+    // two columns, groups flow down
+    const float colW = (in.getWidth() - 24.0f) * 0.5f;
+    Rectangle<float> cols[2] = { in.withWidth (colW), in.withTrimmedLeft (colW + 24.0f) };
+    int c = 0;
+    for (auto& grp : groups)
+    {
+        const float need = 24.0f + grp.rows.size() * 24.0f + 8.0f;
+        if (cols[c].getHeight() < need && c == 0) c = 1;
+        auto& col = cols[c];
+        auto head = col.removeFromTop (20.0f);
+        g.setColour (Theme::accent);
+        g.setFont (Style::display (11.5f));
+        g.drawText (grp.title, head, Justification::centredLeft);
+        g.setColour (Colours::white.withAlpha (0.07f));
+        g.drawHorizontalLine ((int) head.getBottom(), head.getX(), head.getRight());
+        col.removeFromTop (4.0f);
+        for (auto& [k, what] : grp.rows)
+        {
+            auto row = col.removeFromTop (24.0f);
+            const float kw = jmax (40.0f, GlyphArrangement::getStringWidth (Style::font (11.0f, true), k) + 16.0f);
+            keyCap (g, row.removeFromLeft (jmax (120.0f, kw)).withWidth (kw).reduced (0.0f, 3.0f), k);
+            g.setColour (Theme::text.withAlpha (0.9f));
+            g.setFont (Style::font (12.0f));
+            g.drawText (what, row.withTrimmedLeft (10.0f), Justification::centredLeft, true);
+        }
+        col.removeFromTop (8.0f);
+    }
+}
+
+void ShortcutOverlay::close()
+{
+    setVisible (false);
+    if (auto* p = getParentComponent()) p->grabKeyboardFocus();
+}
+
+//==============================================================================
+// AUTO-DUCK panel (the DUCK key in HARDWARE OUT): while you talk, the chosen strips drop.
+namespace
+{
+    class DuckPanel : public Component, private Timer
+    {
+    public:
+        explicit DuckPanel (Engine& e) : engine (e)
+        {
+            auto& d = engine.duck;
+            on.setClickingTogglesState (true);
+            on.setToggleState (d.on.load(), dontSendNotification);
+            on.setColour (TextButton::buttonOnColourId, Theme::accent);
+            on.onClick = [this] { engine.duck.on = on.getToggleState(); engine.markDirty(); };
+            addAndMakeVisible (on);
+            slider (depth, "DEPTH", -30.0, -3.0, d.depthDb.load(), " dB", [this] (double v) { engine.duck.depthDb = (float) v; });
+            slider (thr, "WHEN MIC IS OVER", -70.0, -10.0, d.thresholdDb.load(), " dB", [this] (double v) { engine.duck.thresholdDb = (float) v; });
+            slider (att, "ATTACK", 2.0, 200.0, d.attackMs.load(), " ms", [this] (double v) { engine.duck.attackMs = (float) v; });
+            slider (rel, "RELEASE", 50.0, 3000.0, d.releaseMs.load(), " ms", [this] (double v) { engine.duck.releaseMs = (float) v; });
+            att.setSkewFactorFromMidPoint (30.0);
+            rel.setSkewFactorFromMidPoint (500.0);
+            for (int s = 1; s < NumStrips; ++s)
+            {
+                auto* t = targets.add (new TextButton (engine.strips[s].label));
+                t->setClickingTogglesState (true);
+                t->setToggleState (d.target[s].load(), dontSendNotification);
+                t->setColour (TextButton::buttonOnColourId, Theme::accent2);
+                t->onClick = [this, t, s] { engine.duck.target[s] = t->getToggleState(); engine.markDirty(); };
+                addAndMakeVisible (t);
+            }
+            setSize (380, 262);
+            startTimerHz (30);
+        }
+        void paint (Graphics& g) override
+        {
+            auto r = getLocalBounds().reduced (12);
+            Style::engraved (g, "AUTO-DUCK", r.removeFromTop (20), Justification::centredLeft, 13.0f, Theme::text);
+            g.setColour (Theme::dim);
+            g.setFont (Style::font (11.0f));
+            g.drawText ("While you talk, the strips you pick get quieter.", getLocalBounds().reduced (12).withTrimmedTop (20).removeFromTop (14), Justification::centredLeft);
+            g.setFont (Style::font (10.5f, true));
+            g.setColour (Theme::dim);
+            for (auto& [s, name] : std::initializer_list<std::pair<Slider*, const char*>> { { &depth, "DEPTH" }, { &thr, "WHEN MIC IS OVER" }, { &att, "ATTACK" }, { &rel, "RELEASE" } })
+                g.drawText (name, s->getBounds().translated (0, -13).withHeight (12), Justification::centredLeft);
+            g.drawText ("DUCK THESE", targetsArea.translated (0, -14).withHeight (12), Justification::centredLeft);
+            // live gain reduction
+            auto m = grArea.toFloat();
+            Style::well (g, m, 2.0f);
+            const float gr = jlimit (0.0f, 1.0f, -engine.duck.nowDb.load() / 30.0f);
+            g.setColour (Theme::accent2);
+            g.fillRect (m.reduced (2.0f).withWidth ((m.getWidth() - 4.0f) * gr));
+            g.setColour (Theme::text);
+            g.setFont (Style::font (10.5f, true));
+            g.drawText ("GR " + String (engine.duck.nowDb.load(), 1) + " dB", m.toNearestInt(), Justification::centred);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (12);
+            auto top = r.removeFromTop (20);
+            on.setBounds (top.removeFromRight (64).withHeight (22));
+            r.removeFromTop (20);
+            auto row = [&r] { r.removeFromTop (14); return r.removeFromTop (22); };
+            auto a = row();
+            depth.setBounds (a.removeFromLeft (a.getWidth() / 2 - 6)); a.removeFromLeft (12); thr.setBounds (a);
+            auto b = row();
+            att.setBounds (b.removeFromLeft (b.getWidth() / 2 - 6)); b.removeFromLeft (12); rel.setBounds (b);
+            r.removeFromTop (16);
+            targetsArea = r.removeFromTop (26);
+            auto t = targetsArea;
+            const int w = (t.getWidth() - (targets.size() - 1) * 4) / jmax (1, targets.size());
+            for (auto* x : targets) { x->setBounds (t.removeFromLeft (w)); t.removeFromLeft (4); }
+            r.removeFromTop (12);
+            grArea = r.removeFromTop (18);
+        }
+    private:
+        void slider (Slider& s, const char*, double lo, double hi, double v, const String& suffix, std::function<void (double)> fn)
+        {
+            s.setSliderStyle (Slider::LinearHorizontal);
+            s.setTextBoxStyle (Slider::TextBoxRight, false, 58, 18);
+            s.setRange (lo, hi, 0.5);
+            s.setValue (v, dontSendNotification);
+            s.setTextValueSuffix (suffix);
+            s.onValueChange = [this, &s, fn] { fn (s.getValue()); engine.markDirty(); };
+            addAndMakeVisible (s);
+        }
+        void timerCallback() override { repaint (grArea); }
+        Engine& engine;
+        TextButton on { "ON" };
+        Slider depth, thr, att, rel;
+        OwnedArray<TextButton> targets;
+        Rectangle<int> targetsArea, grArea;
+    };
+}
+
+void MainComponent::toast (const String& text, int kind, double seconds)
+{
+    if (headless) { headlessLog.add ("toast: " + text); }
+    toastComp.show (text, kind, seconds);
+}
+
+void MainComponent::showShortcuts()
+{
+    shortcuts.setBounds (getLocalBounds());
+    shortcuts.setVisible (true);
+    shortcuts.toFront (true);
+    if (Animator::get().enabled) Animator::get().fadeIn (shortcuts, 160);
+    shortcuts.grabKeyboardFocus();
+}
+
+void MainComponent::panic()
+{
+    stopTransport();
+    engine.panic();
+    refreshAll();
+    toast ("PANIC - every sound stopped, mic muted", 3, 3.5);
+}
+
+void MainComponent::openDuck (Component& from)
+{
+    CallOutBox::launchAsynchronously (std::make_unique<DuckPanel> (engine), from.getScreenBounds(), nullptr);
+}
+
+void MainComponent::exportSettings()
+{
+    chooser = std::make_unique<FileChooser> ("Export VoxDeck settings", File::getSpecialLocation (File::userDocumentsDirectory)
+                                             .getChildFile ("VoxDeck " + Time::getCurrentTime().formatted ("%Y-%m-%d") + ".voxdeck"), "*.voxdeck");
+    auto sp = Component::SafePointer<MainComponent> (this);
+    chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting, [sp] (const FileChooser& fc)
+    {
+        if (sp == nullptr || fc.getResult() == File()) return;
+        auto f = fc.getResult().withFileExtension ("voxdeck");
+        sp->saveUiState();
+        for (auto* ch : { &sp->engine.micChain, &sp->engine.soundsChain })
+            for (int i = 0; i < ch->size(); ++i) if (auto s = ch->get (i)) s->stateDirty = true;   // fresh plugin states
+        auto x = sp->engine.buildSession();
+        x->setAttribute ("exported", Time::getCurrentTime().toISO8601 (true));
+        x->setAttribute ("version", JUCEApplication::getInstance()->getApplicationVersion());
+        if (f.replaceWithText (x->toString())) sp->toast ("Settings exported to " + f.getFileName(), 1);
+        else sp->toast ("Couldn't write " + f.getFullPathName(), 3, 5.0);
+    });
+}
+
+void MainComponent::importSettings()
+{
+    chooser = std::make_unique<FileChooser> ("Import VoxDeck settings", File::getSpecialLocation (File::userDocumentsDirectory), "*.voxdeck;*.xml");
+    auto sp = Component::SafePointer<MainComponent> (this);
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [sp] (const FileChooser& fc)
+    {
+        if (sp == nullptr || fc.getResult() == File()) return;
+        const auto f = fc.getResult();
+        std::shared_ptr<XmlElement> x (XmlDocument::parse (f).release());
+        if (x == nullptr || ! x->hasTagName ("VoxDeck")) { sp->toast (f.getFileName() + " isn't a VoxDeck settings file", 3, 5.0); return; }
+        AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "Import settings?",
+            "This replaces your devices, mixer, pads, plugins and layout with the ones in " + f.getFileName() + ".\n\n"
+            "Your current setup is kept as session.before-import.xml next to the session, so nothing is lost.",
+            "IMPORT", "CANCEL", sp.getComponent(),
+            ModalCallbackFunction::create ([sp, x, f] (int ok)
+            {
+                if (sp == nullptr || ok == 0) return;
+                auto& mc = *sp;
+                mc.stopTransport();
+                mc.closeAllPluginWindows();
+                mc.engine.soundboard.stopAll();
+                mc.engine.saveAll();   // the current setup, written now ...
+                mc.engine.sessionFile().copyFileTo (mc.engine.sessionFile().getSiblingFile ("session.before-import.xml"));   // ... and kept
+                mc.engine.deviceManager.closeAudioDevice();
+                mc.engine.loadFrom (*x);
+                mc.engine.applyDevices();
+                mc.loadUiState();
+                mc.refreshAll();
+                mc.applyMode();
+                mc.engine.save (true);
+                mc.toast ("Imported " + f.getFileName(), 1);
+            }));
+    });
+}
+
+//==============================================================================
+// --menutest: every popup in turn (main menu, every ComboBox, the HW OUT driver / buffer menus), opened and dismissed.
+String MainComponent::menuStressStep (int step)
+{
+    if ((step & 1) == 1) { PopupMenu::dismissAllActiveMenus(); return "dismiss"; }
+    // everything that pops up a menu in the current mode: ComboBoxes and the device / driver / buffer pickers
+    Array<Component*> poppers;
+    std::function<void (Component&)> collect = [&] (Component& c)
+    {
+        for (auto* ch : c.getChildren())
+        {
+            if (! ch->isShowing()) continue;
+            if (auto* cb = dynamic_cast<ComboBox*> (ch)) { if (cb->getNumItems() > 0) poppers.add (cb); }
+            else if (dynamic_cast<SourceButton*> (ch) != nullptr) poppers.add (ch);
+            collect (*ch);
+        }
+    };
+    collect (*this);
+    const int n = poppers.size() + 3;
+    const int k = (step / 2) % n;
+    if (k == 0) { toolbar.menuBtn.triggerClick(); return "menu key"; }
+    if (k == 1) { showMenu(); return "main menu"; }
+    if (k == 2) { setMode (((step / 2) / n) % ToolbarComp::NumModes); return "mode " + String (mode) + " (" + String (poppers.size()) + " poppers)"; }
+    auto* p = poppers[k - 3];
+    if (auto* cb = dynamic_cast<ComboBox*> (p)) { cb->showPopup(); return "combo " + cb->getText() + " (" + String (cb->getNumItems()) + " items)"; }
+    if (auto* sb = dynamic_cast<SourceButton*> (p)) { sb->triggerClick(); return "picker " + sb->getName(); }
+    return "?";
+}
+bool ChainComp::openFirstBuiltInEditor()
+{
+    if (chain == nullptr) return false;
+    for (int i = 0; i < chain->size(); ++i)
+        if (auto s = chain->get (i))
+            if ((s->kind == "effector" || s->kind == "voicefx" || s->kind == "gain") && s->isLoaded()) { openEditor (i); return true; }
+    return false;
+}
+
+//==============================================================================
+// --uifuzz: random but valid user actions on the real window (silent devices, temp session).
+String MainComponent::fuzzStep (Random& r, const Array<int>& only)
+{
+    auto closeExtraWindows = [this]
+    {
+        int n = 0;
+        for (int i = Desktop::getInstance().getNumComponents(); --i >= 0;)
+            if (auto* c = Desktop::getInstance().getComponent (i))
+            {
+                if (c == this || c == getTopLevelComponent()) continue;
+                if (c->isCurrentlyModal()) { c->exitModalState (0); ++n; }
+                else if (auto* cb = dynamic_cast<CallOutBox*> (c)) { cb->dismiss(); ++n; }
+                else if (auto* dw = dynamic_cast<DocumentWindow*> (c)) { dw->closeButtonPressed(); ++n; }
+            }
+        return n;
+    };
+    auto padFiles = [this]
+    {
+        Array<File> fs;
+        for (auto& p : engine.soundboard.pads) if (p.file.existsAsFile() && p.file.getSize() < 3000000) fs.add (p.file);
+        return fs;
+    };
+    auto& arr = engine.arrangement;
+    switch (only.isEmpty() ? r.nextInt (30) : only[r.nextInt (only.size())])
+    {
+        case 0: case 1: return "menu: " + menuStressStep (r.nextInt (60) * 2);
+        case 2: PopupMenu::dismissAllActiveMenus(); return "dismiss menus";
+        case 3: case 4: { const int m = r.nextInt ((int) ToolbarComp::NumModes); setMode (m); return "mode " + String (m); }
+        case 5: setDeckOpen (! deckOpen); return String ("deck ") + (deckOpen ? "open" : "folded");
+        case 6: setPanel (ToolbarComp::PanelBrowser, ! browserOn); return "browser";
+        case 7: showView (ToolbarComp::ViewPlayArea); return "play area drawer";
+        case 8: if (r.nextInt (6) == 0) { setSkin (1 - Theme::skin); return "skin " + String (Theme::skin); } return "skip";
+        case 9:
+        {
+            auto* top = getTopLevelComponent();
+            const int w = 900 + r.nextInt (1021), h = 600 + r.nextInt (481);
+            top->setSize (w, h);
+            return "resize " + String (w) + "x" + String (h);
+        }
+        case 10:
+        {
+            if (engine.soundboard.pads.empty()) return "no pads";
+            if (r.nextInt (4) == 0) { engine.soundboard.stopAll(); return "stop all pads"; }
+            const auto& p = engine.soundboard.pads[(size_t) r.nextInt ((int) engine.soundboard.pads.size())];
+            engine.soundboard.trigger (p.uid);
+            return "trigger pad " + p.name;
+        }
+        case 11: case 12:
+        {
+            auto fs = padFiles();
+            if (fs.isEmpty()) return "no files";
+            if (arr.clips.size() >= 60) { playlist.pushUndo(); arr.clips.erase (arr.clips.begin()); playlist.changed(); return "cap: delete clip"; }   // content-neutral: leaks, not content
+            playlist.pushUndo();
+            arr.addFile (fs[r.nextInt (fs.size())], r.nextInt (8), r.nextInt (64) * 0.25, engine.soundboard.formats, Colour (0xff4f7d8c));
+            playlist.changed();
+            return "add clip (" + String ((int) arr.clips.size()) + ")";
+        }
+        case 13:
+        {
+            if (arr.clips.empty()) return "no clips";
+            playlist.pushUndo();
+            arr.clips.erase (arr.clips.begin() + r.nextInt ((int) arr.clips.size()));
+            playlist.changed();
+            return "delete clip (" + String ((int) arr.clips.size()) + ")";
+        }
+        case 14:
+        {
+            if (arr.clips.empty()) return "no clips";
+            playlist.pushUndo();
+            auto& c = arr.clips[(size_t) r.nextInt ((int) arr.clips.size())];
+            c.startBeat = jmax (0.0, c.startBeat + (r.nextInt (17) - 8) * 0.5);
+            c.track = jlimit (0, 15, c.track + r.nextInt (3) - 1);
+            playlist.changed();
+            return "move clip";
+        }
+        case 15: if (r.nextBool()) { playlist.undo(); return "undo"; } playlist.redo(); return "redo";
+        case 16:
+        {
+            const int k = r.nextInt (3);
+            if (k == 0) { togglePlay(); return "play/stop"; }
+            if (k == 1) { stopTransport(); return "stop"; }
+            arr.loopOn = ! arr.loopOn; playlist.changed(); return "loop";
+        }
+        case 17:
+        {
+            const int s = r.nextInt (NumStrips);
+            const int k = r.nextInt (3);
+            if (k == 0) engine.strips[s].gainDb = (float) (r.nextInt (73) - 60);
+            else if (k == 1) engine.strips[s].route[r.nextInt (NumBuses)] = r.nextBool();
+            else engine.strips[s].mute = r.nextBool();
+            for (auto* sc : strips) sc->refresh();
+            return "strip " + String (s);
+        }
+        case 18:
+        {
+            const int b = r.nextInt (NumBuses);
+            engine.buses[b].gainDb = (float) (r.nextInt (73) - 60);
+            for (auto* bc : buses) bc->refresh();
+            return "bus " + String (b);
+        }
+        case 19:
+        {
+            if (r.nextBool()) { engine.monitorMode = r.nextInt (3); return "monitor " + String (engine.monitorMode.load()); }
+            engine.micChain.setLowLatency (! engine.micChain.isLowLatency()); chain.rebuild(); return "low lat";
+        }
+        case 20: if (shortcuts.isVisible()) { shortcuts.close(); return "shortcuts off"; } showShortcuts(); return "shortcuts";
+        case 21: showAbout(); return "about";
+        case 22: if (soundWin != nullptr) { soundWin.reset(); return "sound settings closed"; } openSoundSettings(); return "sound settings";
+        case 23:
+        {
+            if (arr.clips.empty()) return "no clips";
+            playlist.openClipSettings (arr.clips[(size_t) r.nextInt ((int) arr.clips.size())].id);
+            return "clip settings";
+        }
+        case 24: return chain.openFirstBuiltInEditor() || chain2.openFirstBuiltInEditor() ? String ("built-in fx window") : String ("no built-in fx");
+        case 25: case 26: return "closed " + String (closeExtraWindows()) + " windows";
+        case 27: toast ("fuzz " + String (r.nextInt (1000)), r.nextInt (4)); return "toast";
+        case 28:
+        {
+            if (engine.soundboard.pads.empty()) return "no pads";
+            openPadInPlayArea (engine.soundboard.pads[(size_t) r.nextInt ((int) engine.soundboard.pads.size())].uid);
+            return "open in play area";
+        }
+        default:
+        {
+            auto fs = padFiles();
+            if (fs.isEmpty()) return "no files";
+            const auto f = fs[r.nextInt (fs.size())].getFullPathName();
+            if (playlist.isShowing() && r.nextBool())
+            {
+                playlist.filesDropped ({ f }, r.nextInt (jmax (1, playlist.getWidth())), r.nextInt (jmax (1, playlist.getHeight())));
+                return "drop on playlist";
+            }
+            static size_t padsAtStart = engine.soundboard.pads.size();
+            if (board.isShowing() && engine.soundboard.pads.size() < padsAtStart + 30) { board.filesDropped ({ f }, 10, 10); return "drop on board"; }
+            openDuck (*this);
+            return "duck panel";
+        }
+    }
 }

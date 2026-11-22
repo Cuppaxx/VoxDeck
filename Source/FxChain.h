@@ -15,6 +15,7 @@ public:
     // Describe the plugin(s) inside a .vst3 / .dll file (instantiates briefly).
     juce::Array<juce::PluginDescription> describe (const juce::String& path);
     std::unique_ptr<juce::AudioPluginInstance> create (const juce::PluginDescription&, double sr, int bs, juce::String& err);
+    static juce::String explainLoadError (const juce::PluginDescription&, const juce::String& raw);   // UAD / licence / missing-file hints
 
     // Fast listing of plugin files in the usual folders (no instantiation).
     juce::StringArray findPluginFiles();
@@ -46,6 +47,7 @@ struct FxSlot
     void watch();
     void unwatch();
     ~FxSlot();
+    bool heldBySafeStart = false;   // safe-mode start kept this (switched-on) plugin unloaded; it's still saved as on
     bool sleeping = false;   // a switched-off plugin, unloaded to save memory (state kept in savedState)
     std::map<int, float> llSaved;   // parameters LOW LAT changed (index -> original value), restored when it's switched off
 
@@ -58,6 +60,7 @@ private:
 class FxChain
 {
 public:
+    static inline bool safeStart = false;   // safe-mode start: plugins that were on stay unloaded (and stay saved as on)
     FxChain() = default;
 
     void prepare (double sr, int bs);

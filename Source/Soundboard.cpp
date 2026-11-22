@@ -27,6 +27,7 @@ void Soundboard::prepare (double sr, int bs)
 
 void Soundboard::render (juce::AudioBuffer<float>& dryBus, juce::AudioBuffer<float>& fxBus, juce::AudioBuffer<float>& previewBus, int n)
 {
+    renders.fetch_add (1, std::memory_order_relaxed);
     const juce::SpinLock::ScopedTryLockType sl (voiceLock);
     if (! sl.isLocked() || n > tmp.getNumSamples()) return;
 
@@ -138,6 +139,7 @@ void Soundboard::trigger (int uid, float gainMul)
 {
     auto* p = find (uid);
     if (p == nullptr || p->muted) return;
+    if (audioStalled()) { lastError = "No audio is running - pads play again once the interface is back"; return; }
 
     const bool playing = isPlaying (uid);
     if (playing && p->mode == Pad::Toggle) { release (uid); return; }
@@ -182,6 +184,7 @@ void Soundboard::setLiveGain (int uid)
 void Soundboard::preview (const juce::File& f)
 {
     stopPreview();
+    if (audioStalled()) return;
     std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f));
     if (r == nullptr) return;
     const double srcRate = r->sampleRate;
@@ -243,11 +246,18 @@ void Soundboard::stopAll()
 
 void Soundboard::timerCallback()
 {
+    const auto r = renders.load();
+    stalledTicks = r == lastRenders ? juce::jmin (stalledTicks + 1, 1000) : 0;
+    lastRenders = r;
     std::vector<std::shared_ptr<Voice>> dead;
     {
         const juce::SpinLock::ScopedLockType sl (voiceLock);
+        // too many at once (Overlap mode hammered): the oldest go first
+        for (size_t i = 0; voices.size() > kMaxVoices && i < voices.size() - kMaxVoices; ++i) voices[i]->stopRequested = true;
         for (auto it = voices.begin(); it != voices.end();)
         {
+            // no audio running: a stop can't fade out in render(), so finish it here
+            if (audioStalled() && (*it)->stopRequested.load()) (*it)->finished = true;
             if ((*it)->finished.load()) { dead.push_back (*it); it = voices.erase (it); }
             else ++it;
         }

@@ -81,6 +81,13 @@ private:
     };
 
     juce::TimeSliceThread readThread { "VoxDeck sample reader" };
+    // voices are only marked finished by render(): when no audio is running (device lost / stopped, test modes)
+    // nothing would ever finish, so the timer retires them itself and new triggers wait for audio
+    std::atomic<juce::uint32> renders { 0 };
+    juce::uint32 lastRenders = 0;
+    int stalledTicks = 0;
+    bool audioStalled() const { return stalledTicks >= 10; }
+    static constexpr size_t kMaxVoices = 64;
     juce::File previewFile;
     juce::SpinLock voiceLock;
     std::vector<std::shared_ptr<Voice>> voices;   // shared with audio thread

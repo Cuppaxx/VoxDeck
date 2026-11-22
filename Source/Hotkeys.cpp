@@ -56,6 +56,11 @@ void Hotkeys::add (const Hotkey& k, std::function<void()> fn)
     if (k.isSet()) bindings.push_back ({ k, std::move (fn), false });
 }
 
+void Hotkeys::addHold (const Hotkey& k, std::function<void (bool)> fn)
+{
+    if (k.isSet()) bindings.push_back ({ k, nullptr, false, std::move (fn) });
+}
+
 void Hotkeys::capture (std::function<void (Hotkey)> cb)
 {
     captureCb = std::move (cb);
@@ -103,8 +108,13 @@ void Hotkeys::timerCallback()
 
     if (suspended.load())
     {
-        // keys pressed while suspended must not fire when suspension ends
-        for (auto& b : bindings) b.wasDown = down (b.key.vk);
+        // keys pressed while suspended must not fire when suspension ends (but a held key let go still releases)
+        for (auto& b : bindings)
+        {
+            const bool d = down (b.key.vk);
+            if (b.hold && b.wasDown && ! d) { auto fn = b.hold; b.wasDown = false; fn (false); return; }
+            if (! b.hold) b.wasDown = d;
+        }
         return;
     }
 
@@ -115,10 +125,16 @@ void Hotkeys::timerCallback()
         if (isDown && ! b.wasDown)
         {
             b.wasDown = true;
+            if (b.hold) { auto fn = b.hold; fn (true); return; }
             auto fn = b.fn;   // binding list may be rebuilt inside the callback
             fn();
             return;
         }
-        if (! down (b.key.vk)) b.wasDown = false;
+        if (! down (b.key.vk))
+        {
+            const bool was = b.wasDown;
+            b.wasDown = false;
+            if (was && b.hold) { auto fn = b.hold; fn (false); return; }   // released (modifiers don't matter on the way up)
+        }
     }
 }

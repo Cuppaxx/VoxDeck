@@ -1,4 +1,4 @@
-﻿# VoxDeck UI architecture
+# VoxDeck UI architecture
 
 ## The problem it solves
 
@@ -56,6 +56,25 @@ Earlier builds grew a toggle for every pane: PLAYLIST, CHANNEL RACK and PLAY ARE
   - The drawer slides.
   - Nothing animates while another app is in front, and Reduce animations turns it all off.
 
+## Skins
+
+- `Theme` holds a swappable palette.
+  - Studio and Classic differ only in the neutrals (bg, panels, wells, lines, text).
+  - The LED colours keep their meaning.
+- `Theme::tone()` turns hard-coded greys into the Classic blue-grey.
+  - `Style::surface` / `brushed` / `screws` go flat in Classic.
+  - Keys lose most of their bevel.
+  - The deck uses denser strips and titled section frames.
+- Switching is live:
+  - The look-and-feel re-reads the palette.
+  - `Theme::remapColours` walks every component (and every open window) and swaps colours that were captured with `setColour`.
+
+## Feedback
+
+- **Toasts** are one component at the bottom centre: info (teal), done (green), warning (amber), alarm (red). They're for things that just happened, not for hover help (that stays in the toolbar hint and the tooltips).
+- **? / F1** opens the shortcut overlay. It's generated from the live hotkeys, so it always shows what's really bound.
+- On a short window (under 800 px), leaving MIX folds the deck so the workspace isn't squeezed. F9 or MIXER brings it back.
+
 ## Persistence
 
-The session's `UI` element stores `mode`, `deck` (deck unfolded outside MIX), `drawer`, `browser`, `rackW` and `drawerH`. Sessions from older builds are mapped from their pane flags.
+The session's `UI` element stores `skin`, `introTick`, `funSounds`, `mode`, `deck` (deck unfolded outside MIX), `drawer`, `browser`, `rackW` and `drawerH`. Sessions from older builds are mapped from their pane flags.

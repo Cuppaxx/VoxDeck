@@ -116,6 +116,27 @@ void DriftFifo::push (const float* l, const float* r, int n)
 {
     producerBlock.store (n);
     lastPushMs = juce::Time::getMillisecondCounterHiRes();
+    {
+        const double pr = producerRate.load(), cr = consumerRateSeen.load();
+        if (cr > 0.0 && pr > cr * 1.05)
+        {
+            if (aaFor != cr)
+            {
+                // four biquads = 8th-order Butterworth
+                const double qs[] = { 0.5098, 0.6013, 0.9000, 2.5629 };
+                for (auto& ch : aa)
+                    for (int s = 0; s < 4; ++s) { ch[s].setCoefficients (juce::IIRCoefficients::makeLowPass (pr, 0.45 * cr, qs[s])); ch[s].reset(); }
+                aaFor = cr;
+            }
+            if (aaScratchSize < n) { aaScratch.realloc ((size_t) n * 2); aaScratchSize = n; }   // once, at the first big block
+            float* fl = aaScratch.get();
+            float* fr = aaScratch.get() + aaScratchSize;
+            std::memcpy (fl, l, sizeof (float) * (size_t) n);
+            std::memcpy (fr, r, sizeof (float) * (size_t) n);
+            for (int s = 0; s < 4; ++s) { aa[0][s].processSamples (fl, n); aa[1][s].processSamples (fr, n); }
+            l = fl; r = fr;
+        }
+    }
     n = juce::jmin (n, fifo.getFreeSpace());
     if (n <= 0) return;
     int s1, n1, s2, n2;
@@ -134,6 +155,7 @@ bool DriftFifo::pull (float* l, float* r, int n, double consumerRate)
         margin = kMinMargin; calmPulls = 0; everRan = false; pulledSinceReset = 0;
     }
 
+    consumerRateSeen.store (consumerRate);
     const double nominal = producerRate.load() / juce::jmax (1.0, consumerRate);
     // Adaptive depth: just enough for one consumer block, one producer block and a small safety margin.
     // The margin grows only when we actually run dry, and creeps back down after a long calm stretch.

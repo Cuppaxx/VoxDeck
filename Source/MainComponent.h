@@ -21,6 +21,7 @@ public:
     void drawTextEditorOutline (juce::Graphics&, int w, int h, juce::TextEditor&) override;
     void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int x, int y, int w, int h, bool vertical, int thumbStart, int thumbSize, bool over, bool down) override;
     void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
+    void preparePopupMenuWindow (juce::Component&) override;
     juce::Font getTextButtonFont (juce::TextButton&, int h) override { return Style::font (juce::jmin (13.5f, h * 0.5f), true); }
     juce::Font getComboBoxFont (juce::ComboBox&) override { return Style::font (13.5f); }
     juce::Font getPopupMenuFont() override { return Style::font (14.0f); }
@@ -153,9 +154,10 @@ private:
     void showDriverMenu();
     void showBufferMenu();
     SourceButton a1, a2, driver, buffer;
-    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" };
+    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" }, duck { "DUCK" };
 public:
     std::function<void()> onSoundSettings;
+    std::function<void (juce::Component&)> onDuck;
 private:
     juce::Label status, latency, drops;
     void mouseDown (const juce::MouseEvent&) override;   // click the latency line: fixes
@@ -179,6 +181,7 @@ public:
     void rebuild();
     void closeWindowsFor (FxSlot*);
     void closeAllWindows();
+    bool openFirstBuiltInEditor();   // --uifuzz: the window of a VoxDeck effect (never a third-party plugin)
 private:
     struct Row : public juce::Component, public juce::SettableTooltipClient
     {
@@ -304,9 +307,36 @@ private:
     juce::TextEditor appLabel[NumApps];
     juce::ComboBox appDev[NumApps];
     juce::ToggleButton startup { "Start VoxDeck with Windows (goes straight to the tray)" };
-    juce::TextButton micKey, stopKey, applyBtn { "APPLY" };
-    Hotkey micMute, stopAll;
+    juce::TextButton micKey, stopKey, pttBtn, ptmBtn, panicBtn, applyBtn { "APPLY" };
+    Hotkey micMute, stopAll, ptt, ptm, panicK;
     juce::Label info;
+};
+
+// One consistent toast for things that just happened (bottom centre, fades).
+class ToastComp : public juce::Component
+{
+public:
+    ToastComp() { setInterceptsMouseClicks (false, false); }
+    void show (const juce::String& text, int kind, double seconds);   // kind: 0 info, 1 ok, 2 warning, 3 alarm
+    void tick();
+    void paint (juce::Graphics&) override;
+private:
+    juce::String text;
+    int kind = 0;
+    double shownAt = 0.0, hold = 2.6;
+};
+
+// Keyboard shortcuts overlay (? / F1).
+class ShortcutOverlay : public juce::Component
+{
+public:
+    explicit ShortcutOverlay (Engine& e) : engine (e) { setWantsKeyboardFocus (true); }
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { close(); }
+    bool keyPressed (const juce::KeyPress&) override { close(); return true; }
+    void close();
+private:
+    Engine& engine;
 };
 
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
@@ -326,6 +356,16 @@ public:
     static inline std::function<void (const juce::String&)> loadStep;   // the intro splash shows these while we load
     void showAbout();
     void setSkin (int skin);   // 0 Studio, 1 Classic: live, everything repaints
+    void toast (const juce::String& text, int kind = 0, double seconds = 2.6);
+    void showShortcuts();
+    void panic();   // stop the transport, every sound and preview; mute the mic
+    void openDuck (juce::Component& from);
+    void exportSettings();
+    juce::String menuStressStep (int step);   // --menutest: opens / closes every menu and dropdown in turn
+    juce::String fuzzStep (juce::Random&, const juce::Array<int>& only = {});   // --uifuzz: one random, valid user action (only: these kinds)
+    void importSettings();
+    static inline juce::String startupNotice;   // shown as a toast once the window is up (safe mode, crash recovery)
+    static inline int startupNoticeKind = 0;
     BoardComp& getBoard() { return board; }
     void openSoundSettings();
     void openBufferTuner();
@@ -399,6 +439,8 @@ private:
     int fxStrip = StripMic;
     juce::String lastHint;
     std::unique_ptr<juce::FileChooser> chooser;
+    ToastComp toastComp;
+    ShortcutOverlay shortcuts { engine };
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
     juce::TooltipWindow tips { this, 600 };
 };

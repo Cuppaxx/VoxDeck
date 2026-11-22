@@ -76,6 +76,11 @@ private:
     juce::int64 pulledSinceReset = 0;   // start-up settling isn't counted as a dropout
     std::atomic<double> lastPushMs { 0.0 };   // when the producer last delivered (a stalled producer isn't this bridge's fault)
     juce::HeapBlock<float> monoScratch; int monoScratchSize = 0;
+    // downsampling bridges (an interface at 96 / 192 kHz feeding a 48 kHz device) low-pass first so nothing folds back
+    std::atomic<double> consumerRateSeen { 0.0 };
+    juce::IIRFilter aa[2][4];   // [channel][stage]: 8th-order Butterworth at 0.45 x the consumer rate
+    double aaFor = 0.0;
+    juce::HeapBlock<float> aaScratch; int aaScratchSize = 0;
 public:
     static inline std::atomic<int> safeMargin { 0 };   // extra frames for every bridge (BUFFER > Gaming / safe)
     float* scratch (int n) { if (monoScratchSize < n) { monoScratch.realloc ((size_t) n); monoScratchSize = n; } return monoScratch.get(); }
