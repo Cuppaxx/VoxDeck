@@ -1186,6 +1186,7 @@ void HwOutComp::showBufferMenu()
     if (sizes.size() < 2) sizes = { 64, 128, 256, 480, 512, 1024 };
     PopupMenu m;
     m.addSectionHeader ("Buffer size (smaller = less delay)");
+    m.addItem (3, "Find the lowest safe buffer...", onTuneBuffer != nullptr);
     m.addItem (2, "Gaming / safe  (more delay, no pops)", true, engine.devices.safeMode);
     m.addSeparator();
     m.addItem (1, "Device default", true, engine.devices.bufferSize == 0 && ! engine.devices.safeMode);
@@ -1194,6 +1195,7 @@ void HwOutComp::showBufferMenu()
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&buffer), [this, sizes] (int r)
     {
         if (r == 0) return;
+        if (r == 3) { if (onTuneBuffer) onTuneBuffer(); return; }
         if (r == 2)
         {
             // one click: a roomy buffer (512 with ASIO / 960 with WASAPI) and deeper bridges
@@ -2877,6 +2879,8 @@ MainComponent::MainComponent()
     for (int i = 0; i < NumBuses; ++i) addAndMakeVisible (buses.add (new BusComp (engine, i, changed)));
     hwOut = std::make_unique<HwOutComp> (engine, changed);
     hwOut->onSoundSettings = [this] { openSoundSettings(); };
+    hwOut->onTuneBuffer = [this] { openBufferTuner(); };
+    hwOut->onMeasureLatency = [this] { openLatencyMeter(); };
     addAndMakeVisible (*hwOut);
     addChildComponent (miniMixer);
     miniMixer.onExpand = [this] { setPanel (ToolbarComp::PanelMixer, true); };
@@ -2938,6 +2942,7 @@ MainComponent::MainComponent()
 
 MainComponent::~MainComponent()
 {
+    toolWin.reset();
     soundWin.reset();
     stopTimer();
     if (engine.recorder.isRecording()) finishRecording();
@@ -3557,6 +3562,247 @@ namespace
     private:
         std::function<void()> onClosed;
     };
+}
+
+//==============================================================================
+namespace
+{
+    // a small framed tool window that closes itself through a callback
+    class ToolWindow : public DocumentWindow
+    {
+    public:
+        ToolWindow (const String& title, Component* content, Component& centreOn, std::function<void()> closed)
+            : DocumentWindow (title, Theme::bg, DocumentWindow::closeButton), onClosed (std::move (closed))
+        {
+            setUsingNativeTitleBar (false);
+            setTitleBarHeight (24);
+            setContentOwned (content, true);
+            setResizable (false, false);
+            centreAroundComponent (&centreOn, getWidth(), getHeight());
+            setVisible (true);
+        }
+        void closeButtonPressed() override { if (onClosed) MessageManager::callAsync (onClosed); }
+        WindowControlKind findControlAtPoint (Point<float> p) const override { if (auto k = Style::frameKeyAt (*this, p)) return *k; return DocumentWindow::findControlAtPoint (p); }
+    private:
+        std::function<void()> onClosed;
+    };
+
+    // Find the lowest safe buffer: runs the real device at each size for ~8 s under a synthetic CPU load,
+    // counting dropouts, with B1/B2 muted the whole time. Picks the lowest clean size plus one step of headroom.
+    class BufferTuner : public Component, private Timer
+    {
+    public:
+        BufferTuner (Engine& e, std::function<void()> devChanged) : engine (e), devicesChanged (std::move (devChanged))
+        {
+            origBuffer = engine.devices.bufferSize; origSafe = engine.devices.safeMode;
+            for (int b : { BusB1, BusB2, BusA2 }) origMute[b] = engine.buses[b].mute.load();
+            Array<int> all;
+            if (auto* d = engine.deviceManager.getCurrentAudioDevice())
+                for (auto s : d->getAvailableBufferSizes()) if (s >= 64 && s <= 1024) all.addIfNotAlreadyThere (s);
+            all.sort();
+            // keep it short: the classic power-of-two steps the device offers (or up to 5 of whatever it has)
+            for (int s : { 64, 128, 256, 512 }) if (all.contains (s)) sizes.add (s);
+            if (sizes.size() < 2) { sizes.clear(); for (int i = 0; i < jmin (5, all.size()); ++i) sizes.add (all[i]); }
+            go.onClick = [this] { if (running) cancel(); else begin(); };
+            addAndMakeVisible (go);
+            setSize (520, 300);
+        }
+        ~BufferTuner() override { if (running) cancel(); }
+        void paint (Graphics& g) override
+        {
+            g.fillAll (Theme::bg);
+            auto r = getLocalBounds().reduced (18, 14);
+            g.setColour (Theme::text); g.setFont (Style::display (15.0f));
+            g.drawText ("FIND THE LOWEST SAFE BUFFER", r.removeFromTop (22), Justification::centredLeft);
+            g.setColour (Theme::accent2); g.setFont (Style::font (12.0f, true));
+            g.drawFittedText ("B1 and B2 are muted while this runs - Discord and games hear nothing. It takes about "
+                              + String (sizes.size() * 10) + " seconds and puts some load on the CPU on purpose.", r.removeFromTop (34), Justification::centredLeft, 2);
+            r.removeFromTop (6);
+            g.setFont (Style::font (12.5f, true));
+            for (int i = 0; i < sizes.size(); ++i)
+            {
+                auto row = r.removeFromTop (22);
+                const double ms = sizes[i] * 1000.0 / jmax (1.0, engine.currentRate());
+                String state = i < results.size() ? (results[i] == 0 ? String ("clean") : String (results[i]) + " dropouts")
+                             : (running && i == step ? String ("testing...") : String ("-"));
+                g.setColour (i < results.size() ? (results[i] == 0 ? Theme::good : Theme::danger) : Theme::dim);
+                g.drawText (String (sizes[i]) + " samples  (" + String (ms, 1) + " ms)", row.removeFromLeft (240), Justification::centredLeft);
+                g.drawText (state, row, Justification::centredLeft);
+            }
+            r.removeFromTop (8);
+            g.setColour (Theme::text);
+            g.drawFittedText (verdict, r.removeFromTop (40), Justification::centredLeft, 2);
+        }
+        void resized() override { go.setBounds (getLocalBounds().reduced (18, 14).removeFromBottom (28).removeFromRight (140)); }
+
+    private:
+        void begin()
+        {
+            if (sizes.isEmpty()) { verdict = "This device doesn't offer buffer sizes to choose from."; repaint(); return; }
+            running = true; step = -1; results.clear(); verdict = {};
+            for (int b : { BusB1, BusB2, BusA2 }) engine.buses[b].mute = true;
+            go.setButtonText ("CANCEL");
+            next();
+            startTimer (100);
+        }
+        void next()
+        {
+            stopBurn();
+            if (++step >= sizes.size()) { finish(); return; }
+            engine.devices.safeMode = false;
+            engine.devices.bufferSize = sizes[step];
+            engine.applyDevices();
+            phaseStart = Time::getMillisecondCounter();
+            measuring = false;
+            repaint();
+        }
+        void timerCallback() override
+        {
+            const auto t = Time::getMillisecondCounter() - phaseStart;
+            if (! measuring && t > 1500)
+            {
+                base = engine.glitchCount();
+                startBurn();
+                measuring = true;
+            }
+            else if (measuring && t > 9500)
+            {
+                results.add (engine.glitchCount() - base);
+                next();
+            }
+        }
+        void finish()
+        {
+            stopTimer();
+            stopBurn();
+            running = false;
+            int clean = -1;
+            for (int i = 0; i < results.size(); ++i) if (results[i] == 0) { clean = i; break; }
+            if (clean >= 0)
+            {
+                const int pick = jmin (clean + 1, sizes.size() - 1);   // one step of headroom
+                engine.devices.bufferSize = sizes[pick];
+                verdict = "Lowest clean size: " + String (sizes[clean]) + ". Using " + String (sizes[pick]) + " (one step of headroom).";
+            }
+            else
+            {
+                engine.devices.bufferSize = sizes.getLast();
+                engine.devices.safeMode = true;
+                verdict = "Every size had dropouts under load - using " + String (sizes.getLast()) + " with Gaming / safe.";
+            }
+            engine.applyDevices();
+            for (int b : { BusB1, BusB2, BusA2 }) engine.buses[b].mute = origMute[b];
+            engine.markDirty();
+            if (devicesChanged) devicesChanged();
+            go.setButtonText ("RUN AGAIN");
+            repaint();
+        }
+        void cancel()
+        {
+            stopTimer();
+            stopBurn();
+            running = false;
+            engine.devices.bufferSize = origBuffer; engine.devices.safeMode = origSafe;
+            engine.applyDevices();
+            for (int b : { BusB1, BusB2, BusA2 }) engine.buses[b].mute = origMute[b];
+            verdict = "Cancelled - back to your previous buffer.";
+            go.setButtonText ("START");
+            repaint();
+        }
+        void startBurn()
+        {
+            stopFlag = false;
+            const unsigned n = jmax (1u, std::thread::hardware_concurrency() / 2);   // a busy game's worth of load
+            for (unsigned i = 0; i < n; ++i)
+                burners.emplace_back ([this, i] { volatile double x = 1.0 + i; while (! stopFlag.load (std::memory_order_relaxed)) for (int k = 0; k < 10000; ++k) x = std::sqrt (x * 1.0000001 + 0.5); });
+        }
+        void stopBurn() { stopFlag = true; for (auto& t : burners) t.join(); burners.clear(); }
+
+        Engine& engine;
+        std::function<void()> devicesChanged;
+        TextButton go { "START" };
+        Array<int> sizes, results;
+        int step = -1, base = 0, origBuffer = 0;
+        bool origSafe = false, running = false, measuring = false;
+        bool origMute[NumBuses] {};
+        uint32 phaseStart = 0;
+        String verdict;
+        std::vector<std::thread> burners;
+        std::atomic<bool> stopFlag { false };
+    };
+
+    // Measure real latency with a loopback cable: a click goes out on A1 and is found on the interface input.
+    class LatencyMeter : public Component, private Timer
+    {
+    public:
+        explicit LatencyMeter (Engine& e) : engine (e)
+        {
+            go.onClick = [this] { if (! running) begin(); };
+            addAndMakeVisible (go);
+            setSize (520, 270);
+        }
+        ~LatencyMeter() override { stopTimer(); engine.rtPhase = 0; }
+        void paint (Graphics& g) override
+        {
+            g.fillAll (Theme::bg);
+            auto r = getLocalBounds().reduced (18, 14);
+            g.setColour (Theme::text); g.setFont (Style::display (15.0f));
+            g.drawText ("MEASURE REAL LATENCY", r.removeFromTop (22), Justification::centredLeft);
+            g.setFont (Style::font (12.0f));
+            g.setColour (Theme::dim);
+            g.drawFittedText ("1. Plug a cable from your interface's output 1 (A1) into input 1 (your mic input).\n"
+                              "2. Turn your headphones down: five short clicks play on A1.\n"
+                              "Discord and games hear nothing while it runs (B1 / B2 are silent).", r.removeFromTop (64), Justification::topLeft, 4);
+            r.removeFromTop (8);
+            const auto L = engine.latency();
+            g.setColour (Theme::text); g.setFont (Style::font (13.0f, true));
+            g.drawText ("Calculated (driver + buffer): " + String (L.driver + L.block * 2.0, 1) + " ms", r.removeFromTop (20), Justification::centredLeft);
+            g.setColour (measured > 0 ? Theme::good : Theme::dim);
+            g.drawText (measured > 0 ? "Measured round trip: " + String (measured, 1) + " ms  (median of " + String (got.size()) + ")" : status, r.removeFromTop (20), Justification::centredLeft);
+        }
+        void resized() override { go.setBounds (getLocalBounds().reduced (18, 14).removeFromBottom (28).removeFromRight (140)); }
+    private:
+        void begin()
+        {
+            running = true; got.clear(); measured = -1.0; tries = 0;
+            status = "Measuring...";
+            engine.rtPhase = 1;
+            startTimer (60);
+            repaint();
+        }
+        void timerCallback() override
+        {
+            if (engine.rtPhase.load() != 0) return;
+            const auto res = engine.rtResult.load();
+            if (res > 0) got.add ((double) res * 1000.0 / jmax (1.0, engine.currentRate()));
+            if (++tries < 5) { engine.rtPhase = 1; return; }
+            stopTimer();
+            running = false;
+            if (got.isEmpty()) status = "No click came back - check the cable (output 1 -> input 1) and the input gain.";
+            else { std::sort (got.begin(), got.end()); measured = got[got.size() / 2]; }
+            repaint();
+        }
+        Engine& engine;
+        TextButton go { "START" };
+        bool running = false;
+        int tries = 0;
+        Array<double> got;
+        double measured = -1.0;
+        String status { "Not measured yet" };
+    };
+}
+
+void MainComponent::openBufferTuner()
+{
+    auto sp = Component::SafePointer<MainComponent> (this);
+    toolWin = std::make_unique<ToolWindow> ("Find the lowest safe buffer", new BufferTuner (engine, [sp] { if (sp != nullptr) sp->refreshAll(); }), *this,
+                                            [sp] { if (sp != nullptr) sp->toolWin.reset(); });
+}
+
+void MainComponent::openLatencyMeter()
+{
+    auto sp = Component::SafePointer<MainComponent> (this);
+    toolWin = std::make_unique<ToolWindow> ("Measure real latency", new LatencyMeter (engine), *this, [sp] { if (sp != nullptr) sp->toolWin.reset(); });
 }
 
 void MainComponent::openSoundSettings()

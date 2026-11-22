@@ -209,6 +209,23 @@ ASIO uses the Steinberg ASIO SDK 2.3.4 (`libs/asiosdk`, headers only). It is dua
   - **Count-in 1 bar** when recording, and **Only while recording**.
   - The key blinks in time.
 
+## Latency
+
+- **What you hear on A1** (MIC strip > click the device name > *What you hear on A1*):
+  - *Full FX chain*.
+  - *Zero-latency FX*: the default for new setups. Your monitor skips every slot from the first one that adds lookahead.
+  - *Dry*.
+  - Discord / games (B1 / B2) always get the full chain.
+  - Each choice shows its delay in ms.
+- **LOW LAT** (FX panel): switches off lookahead / oversampling on plugins that expose it (e.g. FabFilter Pro-DS / Pro-C / Pro-L). It keeps the original settings and puts them back when switched off. The status line shows the FX delay before -> after.
+- **Latency readout** (HARDWARE OUT): green under 10 ms, teal under 20, amber under 30, red above.
+  - Hover it to see what costs the most.
+  - Click it for one-click fixes: zero-latency monitor, LOW LAT, find the lowest safe buffer, measure the real latency, Gaming / safe.
+- **Find the lowest safe buffer** (also under BUFFER): runs your device at each size for ~8 s under a CPU load, with B1 / B2 muted. It then picks the lowest clean size plus one step of headroom.
+- **Measure real latency:** with a cable from output 1 to input 1, five clicks go out on A1 and are timed coming back. Only you hear them; B1 / B2 stay silent.
+- **88.2 / 96 kHz** (Sound settings): half the delay per buffer, at about twice the CPU.
+- **Memory:** switched-off plugins are unloaded and keep their settings. They load again when you switch them on.
+- **Saving:** only when something changed, about 3 s after the last change, written on a background thread.
 ## No pops while gaming
 
 - **Real-time threads:**

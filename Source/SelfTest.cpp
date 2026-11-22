@@ -402,6 +402,27 @@ int runSelfTest (const String& flpPath, const File& logFile)
         out ("Pad mini waveform: " + info + (okWave ? "  ok" : "  FAIL"));
         if (! okWave) bad = true;
     }
+    // ---- A1 monitor tap: dry = the input, zero-latency (no lookahead slots) = the full chain; the main signal is always full
+    {
+        FxChain ch;
+        ch.prepare (48000.0, 480);
+        auto slot = ch.makeEffectorSlot();
+        if (auto* fx = dynamic_cast<EffectorLite*> (slot->proc.get())) { *fx->mode = 0; *fx->x = 1.0f; *fx->mix = 1.0f; }
+        slot->enabled = true;
+        ch.add (slot);
+        AudioBuffer<float> sig (2, 480), ref (2, 480), tap (2, 480);
+        auto fill = [&] { for (int i = 0; i < 480; ++i) { const float v = 0.4f * (float) std::sin (i * 0.07); sig.setSample (0, i, v); sig.setSample (1, i, v); } };
+        fill(); ref.makeCopyOf (sig);
+        ch.process (sig, 480, tap, 2);
+        float dDry = 0, dFull = 0;
+        for (int i = 0; i < 480; ++i) dDry = jmax (dDry, std::abs (tap.getSample (0, i) - ref.getSample (0, i)));
+        fill();
+        ch.process (sig, 480, tap, 1);
+        for (int i = 0; i < 480; ++i) dFull = jmax (dFull, std::abs (tap.getSample (0, i) - sig.getSample (0, i)));
+        const bool okTap = dDry < 1.0e-6f && dFull < 1.0e-6f;
+        out ("A1 monitor tap: dry tap = input " + String (dDry, 6) + ", zero-latency tap = full chain " + String (dFull, 6) + (okTap ? "  ok" : "  FAIL"));
+        if (! okTap) bad = true;
+    }
     // ---- playlist: offline render of a 2-clip arrangement, plus clip timing
     {
         const File dir ("C:/Program Files/Image-Line/FL Studio 21/Data/Patches/Packs/Legacy/Drums/Dance");
