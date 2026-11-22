@@ -35,7 +35,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 private:
-    void timerCallback() override { updateReadout(); }
+    void timerCallback() override { if (! *engineAlive) { stopTimer(); return; } updateReadout(); }
+    std::shared_ptr<bool> engineAlive;
     void updateReadout();
     void reconfigure();
     Engine& engine;

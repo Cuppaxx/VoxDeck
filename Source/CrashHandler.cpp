@@ -20,6 +20,7 @@ namespace
     wchar_t dumpDir[MAX_PATH] {};
     wchar_t buildInfo[256] {};
     volatile LONG dumping = 0;
+    bool endAfterDump = false;   // test modes: don't wait for Windows Error Reporting (it can hang a headless run)
 
     void writeDump (EXCEPTION_POINTERS* ep, const wchar_t* why)
     {
@@ -90,7 +91,12 @@ namespace
         __except (writeDump (GetExceptionInformation(), why), EXCEPTION_EXECUTE_HANDLER) {}
     }
 
-    LONG WINAPI onUnhandled (EXCEPTION_POINTERS* ep) { writeDump (ep, L"unhandled exception"); return EXCEPTION_CONTINUE_SEARCH; }
+    LONG WINAPI onUnhandled (EXCEPTION_POINTERS* ep)
+    {
+        writeDump (ep, L"unhandled exception");
+        if (endAfterDump) TerminateProcess (GetCurrentProcess(), ep != nullptr && ep->ExceptionRecord != nullptr ? ep->ExceptionRecord->ExceptionCode : 1);
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     void onInvalidParameter (const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) { dumpHere (L"CRT invalid parameter"); TerminateProcess (GetCurrentProcess(), 0xc0000409); }
     void onPureCall() { dumpHere (L"pure virtual call"); TerminateProcess (GetCurrentProcess(), 0xc0000409); }
     void onAbort (int) { dumpHere (L"abort()"); TerminateProcess (GetCurrentProcess(), 3); }
@@ -112,6 +118,7 @@ namespace
 void CrashHandler::install (const juce::String& build, const juce::File& dumpFolder)
 {
     const auto dir = dumpFolder != juce::File() ? dumpFolder : folder();
+    endAfterDump = dumpFolder != juce::File();   // an explicit folder = a test run
     wcsncpy_s (dumpDir, dir.getFullPathName().toWideCharPointer(), _TRUNCATE);
     wcsncpy_s (buildInfo, build.toWideCharPointer(), _TRUNCATE);
     SetUnhandledExceptionFilter (onUnhandled);

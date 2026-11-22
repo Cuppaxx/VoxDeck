@@ -410,6 +410,7 @@ public:
             fuzzRandom.setSeed (args[i + 3].getLargeIntValue() != 0 ? args[i + 3].getLargeIntValue() : juce::Time::currentTimeMillis());
             if (args.contains ("--only")) for (auto& k : juce::StringArray::fromTokens (args[args.indexOf ("--only") + 1], ",", "")) fuzzOnly.add (k.getIntValue());
             CrashHandler::install ("uifuzz", fuzzLog.getParentDirectory());
+            Guide::dryRun = true;   // the wizard never opens / tests devices or touches the registry here
             fuzzLogger = std::make_unique<juce::FileLogger> (fuzzLog.withFileExtension ("assertions.txt"), "uifuzz assertions (debug builds log JUCE assertions here)");
             juce::Logger::setCurrentLogger (fuzzLogger.get());
             auto session = fuzzLog.withFileExtension ("session.xml");

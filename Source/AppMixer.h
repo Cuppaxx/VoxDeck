@@ -35,6 +35,8 @@ namespace AppCap
     public:
         Mixer();
         ~Mixer();
+        // call-out panels can outlive the mixer when VoxDeck quits with one open: they check this before touching it
+        std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 
         void setFast (bool panelOpen);                      // 10 Hz while the panel is open
         void setVolume (const Target&, float volume);       // 0..1, applied to all of that app's sessions (+ its lock, if any)
@@ -82,6 +84,7 @@ namespace AppCap
         struct RowComp;
         class List;
         Mixer& mixer;
+        std::shared_ptr<bool> mixerAlive;
         std::function<void()> dirty;
         std::unique_ptr<List> list;
         juce::Viewport view;

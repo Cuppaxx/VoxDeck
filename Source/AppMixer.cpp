@@ -40,6 +40,7 @@ Mixer::Mixer() { wake = CreateEventW (nullptr, FALSE, FALSE, nullptr); }
 
 Mixer::~Mixer()
 {
+    *alive = false;
     quit = true;
     if (wake != nullptr) SetEvent ((HANDLE) wake);
     if (thread.joinable()) thread.join();
@@ -402,7 +403,7 @@ public:
     }
 };
 
-MixerPanel::MixerPanel (Mixer& m, std::function<void()> d) : mixer (m), dirty (std::move (d))
+MixerPanel::MixerPanel (Mixer& m, std::function<void()> d) : mixer (m), mixerAlive (m.alive), dirty (std::move (d))
 {
     list = std::make_unique<List>();
     list->message = "Reading the Windows audio sessions...";
@@ -417,7 +418,7 @@ MixerPanel::MixerPanel (Mixer& m, std::function<void()> d) : mixer (m), dirty (s
 MixerPanel::~MixerPanel()
 {
     stopTimer();
-    mixer.setFast (false);
+    if (*mixerAlive) mixer.setFast (false);
 }
 
 int MixerPanel::numRows() const { return list->rows.size(); }
@@ -447,6 +448,7 @@ void MixerPanel::paint (Graphics& g)
 
 void MixerPanel::timerCallback()
 {
+    if (! *mixerAlive) { stopTimer(); return; }
     if (mixer.revision() == 0) return;
     loaded = true;
     const auto rows = mixer.rows();

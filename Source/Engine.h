@@ -194,6 +194,8 @@ public:
     // session extension points: whatever a module wants saved goes in an element of its own, written at the end of
     // buildSession() and read back (before the hotkeys are rebuilt) by loadFrom()
     std::vector<std::function<void (juce::XmlElement&)>> sessionWriters;
+    // UI panels in call-outs can outlive the engine when VoxDeck quits with one open: they check this first
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
     std::vector<std::function<void (const juce::XmlElement&)>> sessionReaders;
     bool recoveredFromBackup = false;       // load(): session.xml was unreadable, the backup was used
     std::unique_ptr<juce::XmlElement> buildSession();   // everything save() writes (also: export)

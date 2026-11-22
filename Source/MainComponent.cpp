@@ -728,8 +728,9 @@ namespace
             setSize (jmax (260, sz.x), sz.y + 34);
             repaint();
         }
-        void timerCallback() override { update(); }
+        void timerCallback() override { if (! *engineAlive) { stopTimer(); return; } update(); }
         Engine& engine;
+        std::shared_ptr<bool> engineAlive = engine.alive;
         TextButton reset { "RESET" };
         String text;
     };
@@ -5541,6 +5542,7 @@ namespace
         }
         void paint (Graphics& g) override
         {
+            if (! *engineAlive) return;
             auto r = getLocalBounds().reduced (12);
             Style::engraved (g, "AUTO-DUCK", r.removeFromTop (20), Justification::centredLeft, 13.0f, Theme::text);
             g.setColour (Theme::dim);
@@ -5591,8 +5593,9 @@ namespace
             s.onValueChange = [this, &s, fn] { fn (s.getValue()); engine.markDirty(); };
             addAndMakeVisible (s);
         }
-        void timerCallback() override { repaint (grArea); }
+        void timerCallback() override { if (! *engineAlive) { stopTimer(); return; } repaint (grArea); }
         Engine& engine;
+        std::shared_ptr<bool> engineAlive = engine.alive;   // after engine: initialised from it
         TextButton on { "ON" };
         Slider depth, thr, att, rel;
         OwnedArray<TextButton> targets;
@@ -5854,7 +5857,7 @@ bool ChainComp::openFirstBuiltInEditor()
     if (chain == nullptr) return false;
     for (int i = 0; i < chain->size(); ++i)
         if (auto s = chain->get (i))
-            if ((s->kind == "effector" || s->kind == "voicefx" || s->kind == "gain") && s->isLoaded()) { openEditor (i); return true; }
+            if ((s->kind == "effector" || s->kind == "voicefx" || s->kind == "gain" || s->kind.startsWith ("vx.")) && s->isLoaded()) { openEditor (i); return true; }
     return false;
 }
 
@@ -5882,8 +5885,51 @@ String MainComponent::fuzzStep (Random& r, const Array<int>& only)
         return fs;
     };
     auto& arr = engine.arrangement;
-    switch (only.isEmpty() ? r.nextInt (32) : only[r.nextInt (only.size())])
+    switch (only.isEmpty() ? r.nextInt (38) : only[r.nextInt (only.size())])
     {
+        case 32:
+        {
+            const int k = r.nextInt (3);
+            if (k == 0) { clipThat(); return "clip that"; }
+            if (k == 1) { openClipPanel (*this); return "clip panel"; }
+            openScenes (*this); return "scenes panel";
+        }
+        case 33:
+        {
+            if (! engine.scenes.scenes.empty() && r.nextBool())
+            {
+                const auto& sc = engine.scenes.scenes[(size_t) r.nextInt ((int) engine.scenes.scenes.size())];
+                engine.scenes.recall (sc.id);
+                return "recall scene " + sc.name;
+            }
+            AppCap::openMixerPanel (engine.appMixer, [this] { engine.markDirty(); }, *this);
+            return "apps mixer";
+        }
+        case 34:
+        {
+            // a VX effect on the MIC insert (at most a few), then its editor
+            auto& ch = engine.micChain;
+            const auto& cat = vx::catalogue();
+            if (ch.size() < 16 && ! cat.empty())
+                if (auto s = ch.makeVxSlot (cat[(size_t) r.nextInt ((int) cat.size())].id)) { ch.add (s); chain.rebuild(); }
+            return chain.openFirstBuiltInEditor() ? String ("vx editor") : String ("vx added");
+        }
+        case 35: showPluginManager (getTopLevelComponent()); return "plugin manager";
+        case 36:
+        {
+            const int k = r.nextInt (3);
+            if (k == 0) { Guide::openWizard (*this); return "setup wizard"; }
+            if (k == 1) { Guide::openTour (*this); return "tour"; }
+            Guide::closeTour(); return "tour closed";
+        }
+        case 37:
+        {
+            auto& sb = engine.soundboard;
+            sb.normOn = ! sb.normOn.load();
+            sb.refreshNormalize();
+            board.updateNormBar (true);
+            return String ("normalize ") + (sb.normOn.load() ? "on" : "off");
+        }
         case 30:
         {
             auto& t = Tips::get();

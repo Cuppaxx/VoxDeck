@@ -65,6 +65,7 @@ Engine::Engine()
 
 Engine::~Engine()
 {
+    *alive = false;
     midi.shutdown();
     remote.stop();
     stopTimer();

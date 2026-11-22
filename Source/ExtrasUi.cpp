@@ -86,6 +86,7 @@ void CoachChip::paint (Graphics& g)
 ClipPanel::ClipPanel (Engine& e, std::function<void()> clipNowFn, std::function<void()> folderFn)
     : engine (e), clipNow (std::move (clipNowFn)), openFolder (std::move (folderFn))
 {
+    engineAlive = e.alive;
     auto& c = engine.clip;
     on.setClickingTogglesState (true);
     on.setToggleState (c.on.load(), dontSendNotification);
