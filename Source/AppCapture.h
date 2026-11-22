@@ -45,6 +45,7 @@ namespace AppCap
     std::vector<SessionInfo> listSessions();         // all active render endpoints, one entry per process
     juce::Image iconFor (const juce::String& exePath, int size = 32);
     unsigned long selfPid();
+    juce::String processImagePath (unsigned long pid);   // "" if it can't be opened
 
     // Which processes a source should capture right now (pure, so the tests can check it on real data).
     struct Selection

@@ -188,6 +188,7 @@ juce::String Target::describe() const
 }
 
 unsigned long selfPid() { return (unsigned long) GetCurrentProcessId(); }
+juce::String processImagePath (unsigned long pid) { return processPath ((DWORD) pid); }
 
 bool isSupported()
 {

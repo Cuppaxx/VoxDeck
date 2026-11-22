@@ -10,6 +10,7 @@
 #include "SoundFx.h"
 #include "Metronome.h"
 #include "AppCapture.h"
+#include "AppMixer.h"
 #include <atomic>
 
 // APP strips capture what an app plays into its own (otherwise unused) playback device, Voicemeeter-style.
@@ -108,6 +109,7 @@ public:
     void updateAppSources();                          // new targets / exclusions to the running app sources, live
     AppCap::Config appConfig (int app);
     juce::String appSourceLine (int app, juce::String* tooltip = nullptr);   // the strip's device line
+    AppCap::Mixer appMixer;                           // APP VOLUME MIXER: Windows session volumes (AppMixer.cpp); pins saved in the session
 
     StripState strips[NumStrips];
     BusState buses[NumBuses];
@@ -202,6 +204,8 @@ private:
     bool pullAppStrip (int app, juce::AudioBuffer<float>& d, int n, double sr);
     void saveAppSource (int app, juce::XmlElement&) const;
     void loadAppSource (int app, const juce::XmlElement&);
+    void saveAppVolumes (juce::XmlElement& root) const;   // the pinned app volumes
+    void loadAppVolumes (const juce::XmlElement& root);
 
     SecondaryOutput outA1, outA2, outB1, outB2;   // outB1 is only used in ASIO mode
     SecondaryInput auxIn;

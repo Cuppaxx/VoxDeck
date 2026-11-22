@@ -23,6 +23,7 @@ target_sources(VoxDeck PRIVATE
     Source/AppCapture.cpp
     Source/AppCaptureTest.cpp
     Source/AppPicker.cpp
+    Source/AppMixer.cpp
     Source/EngineApps.cpp
     Source/FxChain.cpp
     Source/EffectorLite.cpp

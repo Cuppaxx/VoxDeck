@@ -903,6 +903,7 @@ void Engine::save (bool synchronous)
     k->setAttribute ("micMute", micMuteKey.serialise());
     k->setAttribute ("stopAll", stopAllKey.serialise());
 
+    saveAppVolumes (x);
     x.addChildElement (micChain.toXml ("MicChain").release());
     x.addChildElement (soundsChain.toXml ("SoundsChain").release());
     x.addChildElement (soundboard.toXml().release());
@@ -962,6 +963,7 @@ bool Engine::load()
             devices.apps[0] = { "DESKTOP", d->getStringAttribute ("desktop"), true };
     }
     for (int a = 0; a < NumApps; ++a) strips[StripApp1 + a].label = devices.apps[a].label;
+    loadAppVolumes (*x);
     if (auto* snd = x->getChildByName ("Sound"))   // newer sessions only; older ones keep everything off
     {
         playlist.highQuality = snd->getStringAttribute ("resampler") == "sinc";

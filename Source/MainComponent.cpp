@@ -1150,7 +1150,9 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     }
     latency.setColour (Label::textColourId, Theme::accent.withAlpha (0.9f));
     latency.setTooltip ("Estimated delay from your mic to B1 (what Discord hears) and to A1 (what you hear), and how much the FX chain adds (lookahead).");
-    for (Component* c : { (Component*) &micMute, (Component*) &stopAll, (Component*) &status, (Component*) &latency, (Component*) &spectrum, (Component*) &sound, (Component*) &drops }) addAndMakeVisible (c);
+    for (Component* c : { (Component*) &micMute, (Component*) &stopAll, (Component*) &status, (Component*) &latency, (Component*) &spectrum, (Component*) &sound, (Component*) &drops, (Component*) &apps }) addAndMakeVisible (c);
+    apps.setTooltip ("APP VOLUMES: every app with a Windows audio session, with its Windows volume, mute and level (same as the Volume Mixer)");
+    apps.onClick = [this] { AppCap::openMixerPanel (engine.appMixer, [this] { engine.markDirty(); }, apps); };
     drops.setFont (uiFont (11.0f, true));
     drops.setTooltip ("Dropouts since start, per source. ASIO / Main = the interface itself (or the processing ran over time); A1 / B1 / B2 / APPS = the bridges to other devices. If one keeps climbing while gaming, use BUFFER > Gaming / safe.");
     sound.setTooltip ("Sound settings: mic rumble filter / gate, bus tone, mono, crossfeed, limiter, sample rate, recording format");
@@ -1308,6 +1310,8 @@ void HwOutComp::resized()
     r.removeFromBottom (6);
     auto btnRow = r.removeFromTop (jmin (getHeight() < 300 ? 32 : 40, r.getHeight()));
     sound.setBounds (btnRow.removeFromRight (jmin (90, btnRow.getWidth() / 4)));
+    btnRow.removeFromRight (4);
+    apps.setBounds (btnRow.removeFromRight (jmin (60, btnRow.getWidth() / 5)));
     btnRow.removeFromRight (6);
     micMute.setBounds (btnRow.removeFromLeft (btnRow.getWidth() / 2 - 3));
     btnRow.removeFromLeft (6);

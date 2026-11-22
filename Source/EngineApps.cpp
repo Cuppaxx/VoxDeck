@@ -115,6 +115,32 @@ void Engine::saveAppSource (int a, juce::XmlElement& e) const
     }
 }
 
+void Engine::saveAppVolumes (juce::XmlElement& root) const
+{
+    const auto locks = appMixer.getLocks();
+    if (locks.empty()) return;   // nothing pinned: nothing saved (Windows owns the volumes)
+    auto* e = root.createNewChildElement ("AppVolumes");
+    for (auto& l : locks)
+    {
+        auto* x = e->createNewChildElement ("Pin");
+        x->setAttribute ("exe", l.target.exe);
+        if (l.target.path.isNotEmpty()) x->setAttribute ("path", l.target.path);
+        x->setAttribute ("volume", (double) l.volume);
+        x->setAttribute ("mute", l.mute);
+    }
+}
+
+void Engine::loadAppVolumes (const juce::XmlElement& root)
+{
+    std::vector<AppCap::VolumeLock> locks;
+    if (auto* e = root.getChildByName ("AppVolumes"))
+        for (auto* x : e->getChildWithTagNameIterator ("Pin"))
+            if (x->getStringAttribute ("exe").isNotEmpty())
+                locks.push_back ({ { x->getStringAttribute ("exe"), x->getStringAttribute ("path") },
+                                   (float) x->getDoubleAttribute ("volume", 1.0), x->getBoolAttribute ("mute") });
+    appMixer.setLocks (std::move (locks));
+}
+
 void Engine::loadAppSource (int a, const juce::XmlElement& e)
 {
     auto& s = devices.apps[a];
