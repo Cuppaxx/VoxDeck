@@ -56,6 +56,7 @@ public:
     int getTarget() const { return lastTarget.load(); }   // frames the consumer aims to keep queued
     int getFill() const   { return fifo.getNumReady(); }
     int getUnderruns() const { return underruns.load(); }
+    int getSplices() const { return splices.load(); }
 
 private:
     juce::AbstractFifo fifo;
@@ -86,7 +87,7 @@ public:
     float* scratch (int n) { if (monoScratchSize < n) { monoScratch.realloc ((size_t) n); monoScratchSize = n; } return monoScratch.get(); }
 private:
     bool everRan = false;
-    std::atomic<int> lastTarget { 0 }, underruns { 0 };
+    std::atomic<int> lastTarget { 0 }, underruns { 0 }, splices { 0 };   // splices: soft skip-aheads after a stall
 };
 
 // A device that only plays (A1/A2/B2 buses). Pulls from a DriftFifo.

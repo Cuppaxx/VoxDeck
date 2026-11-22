@@ -432,6 +432,13 @@ void Engine::writeStatus (bool force)
         auto* sp = new juce::DynamicObject();
         sp->setProperty ("minMs", st.minMs); sp->setProperty ("avgMs", st.avgMs); sp->setProperty ("maxMs", st.maxMs); sp->setProperty ("p99Ms", st.p99Ms);
         d->setProperty ("callbackSpacing", juce::var (sp));
+        // soft skip-aheads (a bridge's buffer over-filled while the main callback stalled): heard as a tiny dip
+        auto* sl = new juce::DynamicObject();
+        sl->setProperty ("B1", outB1.isOpen() ? outB1.getFifo().getSplices() : 0);
+        sl->setProperty ("B2", outB2.isOpen() ? outB2.getFifo().getSplices() : 0);
+        sl->setProperty ("AUX", auxIn.isOpen() ? auxIn.getFifo().getSplices() : 0);
+        for (int a = 0; a < 3; ++a) sl->setProperty ("APP" + juce::String (a), appCapture[a].isRunning() ? appCapture[a].getFifo().getSplices() : 0);
+        d->setProperty ("splices", juce::var (sl));
         o->setProperty ("dropouts", juce::var (d));
     }
     {

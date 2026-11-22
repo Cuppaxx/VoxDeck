@@ -1,3 +1,4 @@
+#include "DeviceIO.h"
 #include "Playlist.h"
 #include "ClipThat.h"
 #include "Storage.h"
@@ -455,8 +456,70 @@ static int runPlaylistToolsTest (const File& logFile)
 }
 int runMashupSelfTest (const File& logFile);   // MashupTest.cpp
 
+// VoxDeck.exe --selftest fifo-splice <log>
+// A bridge FIFO (app capture / B1 / B2) carrying a steady 440 Hz tone; the reading side stalls for 200 ms like
+// a CPU hiccup, the buffer over-fills and the reader skips ahead. A hard jump there was a pop; the splice must be
+// no bigger a step than the tone's own, and the tone must come back.
+static int runFifoSpliceTest (const File& logFile)
+{
+    StringArray log;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    DriftFifo f (48000);
+    f.setProducerRate (48000.0);
+    f.setProducerBlock (480);
+    const int pb = 480, cb = 256;
+    double ph = 0.0;
+    const double w = MathConstants<double>::twoPi * 440.0 / 48000.0;
+    std::vector<float> pl (pb), pr (pb), cl (cb), cr (cb);
+    auto produce = [&]
+    {
+        for (int i = 0; i < pb; ++i) { pl[i] = pr[i] = (float) (0.5 * std::sin (ph)); ph += w; }
+        f.push (pl.data(), pr.data(), pb);
+    };
+    // the clean tone's largest step between samples
+    const float cleanStep = (float) (0.5 * 2.0 * std::sin (w / 2.0));
+    double produced = 0.0, consumed = 0.0;
+    float last = 0.0f, worstStep = 0.0f, worstAtSplice = 0.0f;
+    int spliceBlock = -1, blocks = 0;
+    bool stalled = false;
+    for (int k = 0; k < 4000; ++k)
+    {
+        // keep both clocks in step: 480-frame pushes against 256-frame pulls
+        while (produced <= consumed + 2000) { produce(); produced += pb; }
+        if (k == 1500 && ! stalled)
+        {
+            // stall: the producer keeps delivering 200 ms while the consumer doesn't pull
+            for (int i = 0; i < 20; ++i) { produce(); produced += pb; }
+            stalled = true;
+        }
+        const int before = f.getSplices();
+        const bool ok = f.pull (cl.data(), cr.data(), cb, 48000.0);
+        consumed += cb;
+        if (! ok) { last = cl[cb - 1]; continue; }
+        ++blocks;
+        const bool spliceNow = f.getSplices() != before;
+        if (spliceNow) spliceBlock = k;
+        for (int i = 0; i < cb; ++i)
+        {
+            const float step = std::abs (cl[i] - last);
+            if (k > 50) worstStep = jmax (worstStep, step);
+            if (spliceNow) worstAtSplice = jmax (worstAtSplice, step);
+            last = cl[i];
+        }
+    }
+    const bool spliced = f.getSplices() > 0;
+    const bool smooth = worstAtSplice <= cleanStep * 1.6f && worstStep <= cleanStep * 1.6f;
+    out ("Clean tone step " + String (cleanStep, 4) + ", worst step anywhere " + String (worstStep, 4) + " (" + String (worstStep / cleanStep, 2)
+         + "x), at the splice " + String (worstAtSplice, 4) + " (" + String (worstAtSplice / cleanStep, 2) + "x)");
+    out ("Splices " + String (f.getSplices()) + " (block " + String (spliceBlock) + "), underruns " + String (f.getUnderruns()) + ", blocks out " + String (blocks));
+    const bool okAll = spliced && smooth;
+    out (okAll ? "FIFO SPLICE: ALL OK" : "FIFO SPLICE: FAIL");
+    return okAll ? 0 : 1;
+}
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
+    if (flpPath == "fifo-splice") return runFifoSpliceTest (logFile);
     if (flpPath == "playlist-stream") return runPlaylistStreamTest (logFile);
     if (flpPath == "playlist-tools") return runPlaylistToolsTest (logFile);
     if (flpPath == "mashup") return runMashupSelfTest (logFile);   // tempo detection, time-stretch, mashup render

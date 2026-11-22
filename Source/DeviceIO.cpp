@@ -184,9 +184,15 @@ bool DriftFifo::pull (float* l, float* r, int n, double consumerRate)
         smoothedErr = 0.0;
     }
 
-    // way too much latency built up (e.g. consumer stalled): skip ahead
+    // way too much latency built up (e.g. the consumer stalled under CPU load): skip ahead, but as a soft
+    // splice - the old signal's last sample decays out while the new position fades in (a hard jump was a pop)
+    bool spliced = false;
     if (avail > target * 4)
+    {
         fifo.finishedRead (avail - target);
+        interpL.reset(); interpR.reset();
+        spliced = true;
+    }
 
     // PI control of the resampling ratio keeps the fill on target, so no steady extra latency builds up
     const double err = (double) (fifo.getNumReady() - target) / (double) target;
@@ -228,6 +234,17 @@ bool DriftFifo::pull (float* l, float* r, int n, double consumerRate)
     const int used = interpL.process (ratio, tmpL.get(), l, n);
     interpR.process (ratio, tmpR.get(), r, n);
     fifo.finishedRead (juce::jmin (used, n1 + n2));
+    if (spliced)
+    {
+        const int f = juce::jmin (n, 128);
+        for (int i = 0; i < f; ++i)
+        {
+            const float x = (float) i / (float) f, gIn = x * x * (3.0f - 2.0f * x);   // smoothstep
+            l[i] = l[i] * gIn + lastL * (1.0f - gIn);
+            r[i] = r[i] * gIn + lastR * (1.0f - gIn);
+        }
+        ++splices;
+    }
     if (fadeIn > 0)
     {
         const int f = juce::jmin (n, fadeIn);

@@ -670,6 +670,13 @@ juce::StringArray Source::capturedNames() const
     return v;
 }
 
+int Source::getSplices() const
+{
+    int k = 0;
+    for (auto& s : slots) if (s.active.load()) k += s.cap->getFifo().getSplices();
+    return k;
+}
+
 int Source::getUnderruns() const
 {
     std::lock_guard<std::mutex> g (cfgLock);

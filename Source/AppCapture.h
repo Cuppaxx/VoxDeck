@@ -110,6 +110,7 @@ namespace AppCap
         juce::String getStatus() const;
         std::vector<unsigned long> capturedPids() const;
         juce::StringArray capturedNames() const;
+        int getSplices() const;
         int getUnderruns() const;
         int getTarget() const;          // deepest bridge target (frames)
         void pollNow();                 // wake the poll thread now (e.g. after setConfig)
