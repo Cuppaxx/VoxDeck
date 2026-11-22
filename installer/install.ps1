@@ -27,7 +27,9 @@ try {
     }
 
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    foreach ($f in 'VoxDeck.exe', 'README-VoxDeck.txt', 'VoxDeck-Setup-Guide.html', 'VoxDeck-source.zip', 'uninstall.ps1') {
+    # the plugin bridge helpers may be running too (a 32-bit plugin open): close them with VoxDeck
+    Get-Process VoxDeckBridge32, VoxDeckBridge64 -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" } | ForEach-Object { $_.Kill() }
+    foreach ($f in 'VoxDeck.exe', 'VoxDeckBridge32.exe', 'VoxDeckBridge64.exe', 'README-VoxDeck.txt', 'VoxDeck-Setup-Guide.html', 'VoxDeck-source.zip', 'uninstall.ps1') {
         Copy-Item (Join-Path $here $f) (Join-Path $dest $f) -Force
     }
 
@@ -55,7 +57,7 @@ try {
     $key = $UninstKey
     New-Item -Path $key -Force | Out-Null
     $props = @{
-        DisplayName = 'VoxDeck'; DisplayVersion = '1.0'; Publisher = 'VoxDeck'
+        DisplayName = 'VoxDeck'; DisplayVersion = '1.1.0'; Publisher = 'Cuppax'
         InstallLocation = $dest; DisplayIcon = (Join-Path $dest 'VoxDeck.exe')
         UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $dest 'uninstall.ps1')`""
     }
@@ -72,25 +74,20 @@ try {
 
     $notes = @()
     if (-not $hasCable) {
-        $notes += 'VB-CABLE is NOT installed. VoxDeck uses it as your Discord mic (B1).'
-        if ((Ask "VoxDeck needs the free VB-CABLE driver for its Discord mic (B1), and it isn't installed on this PC.`n`nOpen the official VB-Audio download page now? (Install it, then restart the PC.)" 'VoxDeck Setup' 'YesNo' 'Warning') -eq 'Yes') {
-            Start-Process 'https://vb-audio.com/Cable/'
-        }
+        # VB-CABLE is never bundled: the wizard's "Discord mic" page offers to fetch it from vb-audio.com (it asks first)
+        $notes += 'VB-CABLE (the free virtual cable VoxDeck uses as your Discord mic) is not installed yet. The setup wizard can get it for you from vb-audio.com (it asks first), or download it yourself: https://vb-audio.com/Cable/'
     }
-    if (-not $hasVM) { $notes += 'Voicemeeter devices not found: the DESKTOP / DISCORD / SPOTIFY channels will use fallback devices (pick them in VoxDeck).' }
+    # no Voicemeeter needed: the APP channels capture programs straight from Windows (standalone mode)
 
     $msg = "VoxDeck is installed (Desktop + Start menu shortcuts).`n`n" +
-           "Quick setup:`n" +
-           " 1. Quit Voicemeeter (its VAIO devices keep working for VoxDeck's 3 channels).`n" +
-           " 2. In VoxDeck, click the MIC strip's device name and pick your microphone.`n" +
-           " 3. In Discord set Input Device = CABLE Output.`n" +
-           " 4. Games / Chrome mic = Microphone (Steam Streaming Microphone), if you have Steam.`n" +
-           " 5. IMPORT FL PROJECT if you have an FL mic preset.`n`n" +
-           "The full setup + routing guide opens in your browser now (Start menu: VoxDeck Setup Guide)."
+           "When it starts, the SETUP WIZARD walks you through everything: your mic (any interface), headphones, " +
+           "the Discord mic, which apps get their own channel, and the look. A short guided tour follows.`n`n" +
+           "You can run them again any time: Menu > Run setup again / Help > Take the tour.`n" +
+           "The setup guide (Start menu: VoxDeck Setup Guide) is the reference if you want the details."
+    if ($hasVM) { $msg += "`n`nVoicemeeter is installed: VoxDeck doesn't need it running. Quit it (and its Run-on-startup) so audio isn't doubled." }
     if ($notes.Count) { $msg += "`n`nHeads up:`n - " + ($notes -join "`n - ") }
-    if (-not $TestRoot) { Start-Process (Join-Path $dest 'VoxDeck-Setup-Guide.html') } else { Add-Content (Join-Path $TestRoot 'dialogs.txt') 'OPEN GUIDE' }
-    $msg += "`n`nStart VoxDeck now?"
-    if ((Ask $msg 'VoxDeck installed' 'YesNo' 'Information') -eq 'Yes') { Start-Process (Join-Path $dest 'VoxDeck.exe') }
+    $msg += "`n`nStart VoxDeck (and the setup wizard) now?"
+    if ((Ask $msg 'VoxDeck installed' 'YesNo' 'Information') -eq 'Yes') { Start-Process (Join-Path $dest 'VoxDeck.exe') -ArgumentList '--setup-wizard' }
 }
 catch {
     Ask ("VoxDeck setup failed:`n" + $_.Exception.Message) 'VoxDeck Setup' 'OK' 'Error' | Out-Null

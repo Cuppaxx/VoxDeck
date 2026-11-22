@@ -21,6 +21,9 @@ if ((Ask "Uninstall VoxDeck?" 'VoxDeck' 'OKCancel' 'Question') -ne 'OK') { exit 
 Get-Process VoxDeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" } | ForEach-Object {
     $null = $_.CloseMainWindow(); if (-not $_.WaitForExit(10000)) { $_.Kill() }
 }
+# the plugin bridge helpers (VoxDeckBridge32 / 64) end with VoxDeck; any left over would keep their exe locked
+Get-Process VoxDeckBridge32, VoxDeckBridge64 -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" } | ForEach-Object { $_.Kill() }
+foreach ($b in 'VoxDeckBridge32.exe', 'VoxDeckBridge64.exe') { Remove-Item (Join-Path $dest $b) -Force -ErrorAction SilentlyContinue }
 
 Remove-Item (Join-Path $Desktop 'VoxDeck.lnk') -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $Programs 'VoxDeck.lnk') -ErrorAction SilentlyContinue
@@ -29,6 +32,7 @@ Remove-Item $UninstKey -Recurse -ErrorAction SilentlyContinue
 if (-not $TestRoot) { Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'VoxDeck' -ErrorAction SilentlyContinue }
 
 $settings = Join-Path $env:APPDATA 'VoxDeck'
+if ($TestRoot) { $settings = Join-Path $TestRoot 'AppData\VoxDeck' }   # a test never even looks at the real settings
 if ((Test-Path $settings) -and ((Ask "Also delete your VoxDeck settings (mixer, plugin settings, soundboard pads)?`n$settings" 'VoxDeck' 'YesNo' 'Question') -eq 'Yes')) {
     Remove-Item $settings -Recurse -Force -ErrorAction SilentlyContinue
 }

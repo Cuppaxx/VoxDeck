@@ -4,7 +4,7 @@ param([string]$Exe = '')
 $ErrorActionPreference = 'Stop'
 $inst = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $inst
-if (-not $Exe) { $Exe = Get-ChildItem (Join-Path $root 'dist') -Filter 'VoxDeck*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName }
+if (-not $Exe) { $Exe = Join-Path $root 'dist\VoxDeck-release.exe' }
 if (-not (Test-Path $Exe)) { throw "VoxDeck exe not found: $Exe" }
 
 $stage = Join-Path $inst 'stage'
@@ -13,6 +13,12 @@ Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage, $out | Out-Null
 
 Copy-Item $Exe (Join-Path $stage 'VoxDeck.exe')
+# the plugin bridge helpers (32-bit plugins; 64-bit sandbox) sit next to VoxDeck.exe
+foreach ($b in 'VoxDeckBridge32.exe', 'VoxDeckBridge64.exe') {
+    $p = Join-Path (Split-Path -Parent $Exe) $b
+    if (-not (Test-Path $p)) { throw "$b not found next to $Exe" }
+    Copy-Item $p (Join-Path $stage $b)
+}
 Copy-Item (Join-Path $inst 'install.ps1'), (Join-Path $inst 'uninstall.ps1'), (Join-Path $inst 'README-VoxDeck.txt'), (Join-Path $inst 'VoxDeck-Setup-Guide.html') $stage
 
 # source bundle (AGPL/GPL: give recipients the source). JUCE itself is public: JUCE 8.0.4 from github.com/juce-framework/JUCE
@@ -25,6 +31,23 @@ New-Item -ItemType Directory -Force (Join-Path $src 'libs') | Out-Null
 Copy-Item (Join-Path $root 'libs\FST') (Join-Path $src 'libs\FST') -Recurse
 Copy-Item (Join-Path $root 'libs\vst2compat') (Join-Path $src 'libs\vst2compat') -Recurse
 if (Test-Path (Join-Path $root 'libs\asiosdk')) { Copy-Item (Join-Path $root 'libs\asiosdk') (Join-Path $src 'libs\asiosdk') -Recurse }
+if (Test-Path (Join-Path $root 'libs\rnnoise')) { Copy-Item (Join-Path $root 'libs\rnnoise') (Join-Path $src 'libs\rnnoise') -Recurse }
+# what the build needs besides the code: icons, the easter egg, the mic starter presets, the Stream Deck plugin, docs
+foreach ($d in 'Resources', 'docs', 'integrations') { if (Test-Path (Join-Path $root $d)) { Copy-Item (Join-Path $root $d) (Join-Path $src $d) -Recurse } }
+@"
+VoxDeck - (c) Cuppax. Licences of what's inside:
+
+- JUCE 8 (Raw Material Software): AGPLv3 or the commercial JUCE 8 licence. Not bundled here:
+  git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git libs/JUCE
+- FST (Free Studio Technology, IOhannes m zmoelnig): GNU GPL v3 - libs/FST/LICENSE
+- Steinberg ASIO SDK 2.3.4: dual-licensed, Steinberg ASIO licence or GNU GPL v3 - libs/asiosdk/common/LICENSE.txt.
+  ASIO and VST are trademarks of Steinberg Media Technologies GmbH.
+- RNNoise 0.2 (Xiph.Org / Jean-Marc Valin): BSD 3-clause - libs/rnnoise/COPYING
+- Fonts: VoxDeck uses fonts that come with Windows; none are bundled.
+
+Because JUCE (AGPLv3) and FST (GPLv3) are used under their open-source licences, this source code is offered with
+every copy of VoxDeck.
+"@ | Set-Content (Join-Path $src 'LICENSES.txt') -Encoding UTF8
 Set-Content (Join-Path $src 'libs\JUCE-GOES-HERE.txt') 'Put JUCE 8.0.4 here (git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git libs/JUCE). libs/FST/fst/fst.h is patched: speakers[8] and events[2] to match the VST2 SDK layout.'
 Compress-Archive -Path (Join-Path $src '*') -DestinationPath (Join-Path $stage 'VoxDeck-source.zip') -Force
 Remove-Item $src -Recurse -Force
