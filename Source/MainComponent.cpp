@@ -2927,12 +2927,13 @@ MainComponent::MainComponent()
     loadUiState();
     startTimerHz (30);
 
+    const bool wizardShowing = Guide::attach (*this, hadSession);   // SetupWizard.cpp: first-run wizard (or --setup-wizard) + missing tooltips
     if (! hadSession)
     {
         engine.monitorMode = 1;   // new users: hear yourself through the zero-latency part of the chain
-        MessageManager::callAsync ([this] { firstRunSetup(); });
+        if (! wizardShowing) MessageManager::callAsync ([this] { firstRunSetup(); });   // the wizard does this job when it's up
     }
-    else if (! problems.isEmpty())
+    else if (! problems.isEmpty() && ! wizardShowing)
         MessageManager::callAsync ([this, problems] { showReport ("Audio device problems", problems); });
 }
 
@@ -3235,6 +3236,13 @@ void MainComponent::showMenu()
     m.addItem (4, "Save now  (Ctrl+S)");
     m.addSeparator();
     m.addItem (5, "Keyboard shortcuts");
+    m.addItem (20, "Run setup again...");
+    {
+        PopupMenu help;
+        help.addItem (21, "Take the tour");
+        help.addItem (22, "Open the setup guide");
+        m.addSubMenu ("Help", help);
+    }
     m.addSeparator();
     m.addItem (6, "Show intro on startup", true, engine.showIntro);
     m.addItem (7, "Reduce animations", true, engine.reduceAnimations);
@@ -3252,6 +3260,9 @@ void MainComponent::showMenu()
         else if (r == 8) showAbout();
         else if (r == 9) openSoundSettings();
         else if (r == 11) { engine.minimiseToTray = ! engine.minimiseToTray; saveUiState(); engine.markDirty(); }
+        else if (r == 20) Guide::openWizard (*this);
+        else if (r == 21) Guide::openTour (*this);
+        else if (r == 22) Guide::openGuideFile();
         else if (r == 5)
             showReport ("Keyboard shortcuts", { "Space        play / stop the playlist",
                                                 "F5           Playlist",
@@ -3612,6 +3623,7 @@ void MainComponent::saveUiState()
     x->setAttribute ("metroAccent", engine.metro.accent.load());
     x->setAttribute ("metroCountIn", engine.metroCountIn.load());
     x->setAttribute ("metroOnlyRec", engine.metroOnlyRec.load());
+    Guide::writeUiState (*x);   // wizardDone / tourDone
     engine.uiState = std::move (x);
 }
 

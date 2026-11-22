@@ -3,6 +3,7 @@
 #include "SelfTest.h"
 #include "Style.h"
 #include "Anim.h"
+#include "SetupWizard.h"
 
 //==============================================================================
 // Intro splash: animated logo, what's loading, "Developed by Cuppax". Click or any key skips it.
@@ -248,7 +249,7 @@ public:
     {
         // test modes run headless next to a normal running copy
         const auto cmd = getCommandLineParameters();
-        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest");
+        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--snapshot-guide");
     }
 
     void initialise (const juce::String& cmd) override
@@ -315,6 +316,15 @@ public:
                 window.reset();
                 quit();
             });
+            return;
+        }
+        if (cmd.contains ("--snapshot-guide"))
+        {
+            // every setup wizard page + three tour steps, offscreen, throwaway session: --snapshot-guide <folder> [--size WxH]
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            args.trim(); args.removeEmptyStrings();
+            for (auto& a : args) a = a.unquoted();
+            Guide::runSnapshots (args, [this] { quit(); });
             return;
         }
         if (cmd.contains ("--snapshot-splash"))
@@ -478,6 +488,7 @@ public:
             return;
         }
         const bool minimized = cmd.contains ("--minimized");
+        Guide::openWizardOnStart = cmd.contains ("--setup-wizard");   // the installer runs this; MainComponent's constructor opens it
         if (! minimized && introEnabled())
         {
             splash = std::make_unique<Splash>();
@@ -505,7 +516,11 @@ public:
     std::unique_ptr<MainComponent> offscreen;
     void shutdown() override { splash.reset(); tray.reset(); offscreen.reset(); window.reset(); Animator::get().shutdown(); }
     void systemRequestedQuit() override { quit(); }
-    void anotherInstanceStarted (const juce::String&) override { showWindow(); }
+    void anotherInstanceStarted (const juce::String& cmd) override
+    {
+        showWindow();
+        if (cmd.contains ("--setup-wizard")) if (auto* mc = main()) Guide::openWizard (*mc);   // installer finished while VoxDeck was already running
+    }
 
     void showWindow()
     {

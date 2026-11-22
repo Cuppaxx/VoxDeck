@@ -4,6 +4,7 @@
 #include "PlayArea.h"
 #include "Style.h"
 #include "FlUi.h"
+#include "SetupWizard.h"
 
 class VoxLookAndFeel : public juce::LookAndFeel_V4
 {
