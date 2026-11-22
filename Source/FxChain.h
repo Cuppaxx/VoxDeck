@@ -27,7 +27,7 @@ private:
 
 struct FxSlot
 {
-    juce::String kind;               // "plugin" or "effector"
+    juce::String kind;               // "plugin", "effector", "gain", "voicefx" or "flnative" (an FL Studio native plugin placeholder)
     juce::String name;
     juce::PluginDescription desc;    // for plugins
     std::unique_ptr<juce::AudioProcessor> proc;
@@ -52,11 +52,32 @@ struct FxSlot
     bool sleeping = false;   // a switched-off plugin, unloaded to save memory (state kept in savedState)
     std::map<int, float> llSaved;   // parameters LOW LAT changed (index -> original value), restored when it's switched off
 
+    // FL Studio native plugin data from an imported .flp (event 213), kept byte-for-byte so the slot can come back
+    // exactly once VoxDeck can host FL's own plugins. A "flnative" slot is only this: bypassed, nothing loaded.
+    // The Effector import keeps it next to its EffectorLite stand-in.
+    juce::String flName;             // FL's internal plugin name, e.g. "Fruity Parametric EQ 2"
+    juce::MemoryBlock flState;
+    juce::String flHash;   // FlBlobs: the sidecar hash of flState (computed once)
+    bool flEnabled = true;           // the slot's on / off in FL (a placeholder itself always stays bypassed)
+
     bool isLoaded() const { return proc != nullptr; }
 private:
     struct Watcher;
     std::unique_ptr<Watcher> watcher;
 };
+
+// FL's own data for placeholder slots can be big (Edison keeps its recorded audio: 2.9 MB). Re-encoding that as base64
+// on every autosave cost time on the message thread and grew session.xml to megabytes. Blobs >= 64 KB are written once
+// to a content-addressed sidecar file next to the session (<session dir>/session-blobs/<hash>.bin) and the session only
+// keeps the hash; the hash is cached per blob, so an autosave doesn't even re-hash. Small blobs stay inline, and
+// exports (.voxdeck) always inline everything so they stay self-contained.
+namespace FlBlobs
+{
+    inline juce::File folder;                    // set by the engine (next to its session file); empty = always inline
+    inline thread_local bool inlineAll = false;  // export: keep everything inside the document
+    void write (juce::XmlElement& e, const juce::MemoryBlock&, juce::String& cachedHash);   // cachedHash lives with the blob's owner
+    juce::MemoryBlock read (const juce::XmlElement& e, juce::String& hashOut);
+}
 
 class FxChain
 {
@@ -87,6 +108,8 @@ public:
     std::shared_ptr<FxSlot> makeGainSlot (float db);   // simple volume stage (e.g. an FL insert fader)
     std::shared_ptr<FxSlot> makeVoiceFxSlot (int preset);   // built-in voice preset (Studio / Radio / Phone ...)
     std::shared_ptr<FxSlot> makeVxSlot (const juce::String& vxId);   // VoxDeck FX suite ("eq", "comp", ...); kind "vx.<id>"
+    // "needs FL Studio: <name>": an FL native plugin VoxDeck can't host, kept bypassed with its FL state
+    static std::shared_ptr<FxSlot> makeFlNativeSlot (const juce::String& flName, const juce::MemoryBlock& flState, bool flEnabled);
     std::shared_ptr<FxSlot> findKind (const juce::String& kind) const;
     void preparePlugin (FxSlot&);
     // switching a plugin off unloads it (its state is kept); switching it on loads it again

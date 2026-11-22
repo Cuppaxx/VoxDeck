@@ -692,6 +692,39 @@ int runSelfTest (const String& flpPath, const File& logFile)
         const bool safeOk = sc.size() == 1 && sc.get (0)->proc == nullptr && ! sc.get (0)->enabled.load() && bs != nullptr && bs->getBoolAttribute ("enabled");
         res.add (String ("safe start ") + (safeOk ? "ok" : "FAIL")); ok &= safeOk;
 
+        // FL Studio's own plugins: an imported one becomes a bypassed "needs FL Studio" slot that keeps its FL state
+        // byte-for-byte through save / load, can't be switched on, and passes audio untouched
+        {
+            MemoryBlock blob;
+            Random br (7);
+            for (int i = 0; i < 1500; ++i) { const auto b = (uint8) br.nextInt (256); blob.append (&b, 1); }
+            FlpImport::Slot fs; fs.internalName = "Soundgoodizer"; fs.nativeData = blob; fs.enabled = true; fs.mix = 0.6f;
+            FlpImport::Slot fe; fe.internalName = "Effector"; fe.nativeData = blob; fe.enabled = false;
+            FxChain fc;
+            fc.prepare (48000.0, 480);
+            StringArray fn;
+            if (auto a = engine.slotFromFl (fs, fc, fn)) fc.add (a);
+            if (auto b = engine.slotFromFl (fe, fc, fn)) fc.add (b);
+            if (auto p0 = fc.get (0)) fc.setPowered (p0, true);
+            AudioBuffer<float> fb (2, 480), ref (2, 480);
+            for (int i = 0; i < 480; ++i) fb.setSample (0, i, std::sin (i * 0.05f) * 0.5f), fb.setSample (1, i, std::cos (i * 0.03f) * 0.5f);
+            ref.makeCopyOf (fb);
+            fc.process (fb, 480);
+            bool same = true;
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < 480; ++i) same &= fb.getSample (c, i) == ref.getSample (c, i);
+            auto fx = fc.toXml ("MicChain");
+            FxChain fc2;
+            fc2.prepare (48000.0, 480);
+            fc2.fromXml (*fx);
+            auto g0 = fc2.get (0), g1 = fc2.get (1);
+            const bool flOk = fc.size() == 2 && same && ! fc.get (0)->enabled.load()
+                && g0 != nullptr && g0->kind == "flnative" && g0->proc == nullptr && ! g0->enabled.load() && g0->flEnabled
+                && g0->flName == "Soundgoodizer" && g0->flState == blob && std::abs (g0->mix.load() - 0.6f) < 0.001f
+                && g0->name == "needs FL Studio: Soundgoodizer"
+                && g1 != nullptr && g1->kind == "effector" && g1->flName == "Effector" && g1->flState == blob && ! g1->flEnabled;
+            res.add (String ("fl placeholders ") + (flOk ? "ok" : "FAIL")); ok &= flOk;
+        }
+
         out ("Extras: " + res.joinIntoString (", ") + (ok ? "  ok" : "  FAIL"));
         if (! ok) bad = true;
     }
@@ -782,6 +815,35 @@ int runSelfTest (const String& flpPath, const File& logFile)
         t.fromXml (saved.get());
         out (String ("Tips: master / safety / dismiss / persistence ") + (ok ? "ok" : "FAIL"));
         if (! ok) bad = true;
+    }
+    {
+        // FL placeholder blobs: big ones go to a sidecar once, the session keeps a hash; exports stay self-contained
+        const auto savedFolder = FlBlobs::folder;
+        FlBlobs::folder = logFile.getParentDirectory().getChildFile ("blob-test");
+        FlBlobs::folder.deleteRecursively();
+        MemoryBlock big (2900000);
+        for (size_t i = 0; i < big.getSize(); ++i) big[i] = (char) ((i * 2654435761u) >> 13);
+        String hash;
+        XmlElement a ("FlNative");
+        FlBlobs::write (a, big, hash);
+        const bool side = a.hasAttribute ("blob") && a.getAllSubText().isEmpty() && FlBlobs::folder.getChildFile (hash + ".bin").getSize() == (int64) big.getSize();
+        String h2; const auto back = FlBlobs::read (a, h2);
+        const bool same = back == big && h2 == hash;
+        const double t0 = Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < 50; ++i) { XmlElement e ("FlNative"); FlBlobs::write (e, big, hash); }
+        const double perSave = (Time::getMillisecondCounterHiRes() - t0) / 50.0;
+        FlBlobs::inlineAll = true;
+        XmlElement ex ("FlNative"); String h3; FlBlobs::write (ex, big, h3);
+        FlBlobs::inlineAll = false;
+        String h4; const bool exportInline = ! ex.hasAttribute ("blob") && FlBlobs::read (ex, h4) == big;
+        MemoryBlock small (1000, true); XmlElement s ("FlNative"); String h5; FlBlobs::write (s, small, h5);
+        const bool smallInline = ! s.hasAttribute ("blob");
+        const bool ok = side && same && perSave < 2.0 && exportInline && smallInline;
+        out ("FL blobs: sidecar " + String (side ? "ok" : "FAIL") + ", round trip " + (same ? "ok" : "FAIL") + ", per autosave " + String (perSave, 3)
+             + " ms (was a 3.9 MB base64 re-encode), export inline " + (exportInline ? "ok" : "FAIL") + ", small inline " + (smallInline ? "ok" : "FAIL") + (ok ? "  ok" : "  FAIL"));
+        if (! ok) bad = true;
+        FlBlobs::folder.deleteRecursively();
+        FlBlobs::folder = savedFolder;
     }
     if (! runExtrasSelfTest (engine, out)) bad = true;   // pad normalize, clip that, scenes, mic safety
     out ("Control (registry, MIDI, local API):");

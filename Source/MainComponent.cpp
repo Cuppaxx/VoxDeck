@@ -5773,7 +5773,9 @@ void MainComponent::exportSettings()
         sp->saveUiState();
         for (auto* ch : { &sp->engine.micChain, &sp->engine.soundsChain })
             for (int i = 0; i < ch->size(); ++i) if (auto s = ch->get (i)) s->stateDirty = true;   // fresh plugin states
+        FlBlobs::inlineAll = true;   // an export carries everything inside it
         auto x = sp->engine.buildSession();
+        FlBlobs::inlineAll = false;
         x->setAttribute ("exported", Time::getCurrentTime().toISO8601 (true));
         x->setAttribute ("version", JUCEApplication::getInstance()->getApplicationVersion());
         if (auto* rem = x->getChildByName ("Remote")) { rem->removeAttribute ("token"); rem->setAttribute ("enabled", false); }   // the token is a password: never in a file you might share

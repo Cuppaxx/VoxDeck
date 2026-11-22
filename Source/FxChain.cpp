@@ -345,6 +345,7 @@ void FxChain::setPowered (const std::shared_ptr<FxSlot>& s, bool on)
 {
     if (s == nullptr) return;
     s->heldBySafeStart = false;   // the user decided
+    if (s->kind == "flnative") { s->enabled = false; return; }   // nothing to switch on: it stays bypassed, state kept
     if (! on)
     {
         s->enabled = false;
@@ -522,6 +523,21 @@ std::shared_ptr<FxSlot> FxChain::makeVxSlot (const juce::String& vxId)
     return s;
 }
 
+std::shared_ptr<FxSlot> FxChain::makeFlNativeSlot (const juce::String& flName, const juce::MemoryBlock& flState, bool flEnabled)
+{
+    auto s = std::make_shared<FxSlot>();
+    s->kind = "flnative";
+    s->flName = flName.isNotEmpty() ? flName : juce::String ("FL plugin");
+    s->flState = flState;
+    s->flEnabled = flEnabled;
+    s->name = "needs FL Studio: " + s->flName;
+    s->loadError = s->flName + " is one of FL Studio's own plugins, which VoxDeck can't run. Its settings from FL ("
+                   + juce::String ((int) flState.getSize()) + " bytes, " + (flEnabled ? "on" : "off")
+                   + " in FL) are kept in this bypassed slot and saved with the chain, so nothing is lost.";
+    s->enabled = false;
+    return s;
+}
+
 std::shared_ptr<FxSlot> FxChain::findKind (const juce::String& kind) const
 {
     const juce::ScopedLock sl (lock);
@@ -559,6 +575,13 @@ std::unique_ptr<juce::XmlElement> FxChain::slotsToXml (const std::vector<std::sh
         if (s->kind == "plugin")
             e->addChildElement (s->desc.createXml().release());
         if (s->sandbox) e->setAttribute ("sandbox", true);
+        if (s->flName.isNotEmpty())
+        {
+            auto* fl = e->createNewChildElement ("FlNative");
+            fl->setAttribute ("plugin", s->flName);
+            fl->setAttribute ("enabled", s->flEnabled);
+            if (s->flState.getSize() > 0) FlBlobs::write (*fl, s->flState, s->flHash);   // big ones live in a sidecar file, see FlBlobs
+        }
 
         juce::MemoryBlock state;
         if (s->proc != nullptr)
@@ -578,7 +601,18 @@ std::shared_ptr<FxSlot> FxChain::slotFromXml (const juce::XmlElement& xmlSlot)
     const auto* e = &xmlSlot;
     std::shared_ptr<FxSlot> s;
     const auto kind = e->getStringAttribute ("kind");
-    if (kind == "effector")
+    juce::String flName, flHash; juce::MemoryBlock flState; bool flEnabled = true;
+    if (auto* fl = e->getChildByName ("FlNative"))
+    {
+        flName = fl->getStringAttribute ("plugin");
+        flEnabled = fl->getBoolAttribute ("enabled", true);
+        flState = FlBlobs::read (*fl, flHash);
+    }
+    if (kind == "flnative")
+    {
+        s = makeFlNativeSlot (flName, flState, flEnabled);
+    }
+    else if (kind == "effector")
     {
         s = makeEffectorSlot();
     }
@@ -617,7 +651,9 @@ std::shared_ptr<FxSlot> FxChain::slotFromXml (const juce::XmlElement& xmlSlot)
         }
     }
     s->name = e->getStringAttribute ("name", s->name);
-    s->enabled = e->getBoolAttribute ("enabled", true);
+    s->enabled = kind != "flnative" && e->getBoolAttribute ("enabled", true);
+    if (kind != "flnative" && flName.isNotEmpty()) { s->flName = flName; s->flState = flState; s->flEnabled = flEnabled; }
+    if (flName.isNotEmpty()) s->flHash = flHash;
     if (safeStart && s->kind == "plugin" && s->enabled.load()) { s->enabled = false; s->heldBySafeStart = true; }
     s->mix = (float) e->getDoubleAttribute ("mix", 1.0);
     for (auto& kv : juce::StringArray::fromTokens (e->getStringAttribute ("llSaved"), ";", {}))
@@ -730,4 +766,40 @@ auto PluginWindow::findControlAtPoint (juce::Point<float> p) const -> WindowCont
 {
     if (auto k = Style::frameKeyAt (*this, p)) return *k;
     return DocumentWindow::findControlAtPoint (p);
+}
+
+//==============================================================================
+namespace FlBlobs
+{
+    static constexpr size_t kInlineMax = 64 * 1024;
+
+    void write (juce::XmlElement& e, const juce::MemoryBlock& mb, juce::String& hash)
+    {
+        if (inlineAll || folder == juce::File() || mb.getSize() < kInlineMax) { e.addTextElement (mb.toBase64Encoding()); return; }
+        if (hash.isEmpty())   // once per blob: the slot keeps it. 64-bit FNV-1a + the size names the file
+        {
+            juce::uint64 h = 14695981039346656037ull;
+            auto* p = static_cast<const juce::uint8*> (mb.getData());
+            for (size_t i = 0; i < mb.getSize(); ++i) { h ^= p[i]; h *= 1099511628211ull; }
+            hash = juce::String::toHexString ((juce::int64) h).paddedLeft ('0', 16) + "-" + juce::String ((juce::int64) mb.getSize());
+        }
+        const auto f = folder.getChildFile (hash + ".bin");
+        if (! f.existsAsFile() || f.getSize() != (juce::int64) mb.getSize())
+        {
+            folder.createDirectory();
+            if (! f.replaceWithData (mb.getData(), mb.getSize())) { e.addTextElement (mb.toBase64Encoding()); return; }   // can't write: inline
+        }
+        e.setAttribute ("blob", hash);
+        e.setAttribute ("size", (int) mb.getSize());
+    }
+
+    juce::MemoryBlock read (const juce::XmlElement& e, juce::String& hashOut)
+    {
+        juce::MemoryBlock mb;
+        const auto hash = e.getStringAttribute ("blob");
+        hashOut = hash;
+        if (hash.isEmpty()) { mb.fromBase64Encoding (e.getAllSubText()); return mb; }
+        if (folder != juce::File()) folder.getChildFile (hash + ".bin").loadFileAsData (mb);
+        return mb;   // a missing sidecar loses only FL's opaque data; the slot itself still loads
+    }
 }

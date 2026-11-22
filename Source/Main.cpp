@@ -643,6 +643,7 @@ public:
             const int i = args.indexOf (dt ? "--devtest" : lt ? "--loadtest" : "--selftest");
             const juce::String flp = args[i + 1];
             const juce::File log (args[i + 2].isNotEmpty() ? args[i + 2] : juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("voxdeck-selftest.txt").getFullPathName());
+            Engine::sessionOverride = log.withFileExtension ("session.xml");   // a test's Engine never autosaves over the real session
             setApplicationReturnValue (dt ? runDeviceTest (flp, log) : lt ? runLoadTest (flp, log) : runSelfTest (flp, log));
             quit();
             return;
