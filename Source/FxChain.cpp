@@ -525,10 +525,15 @@ std::shared_ptr<FxSlot> FxChain::makeEffectorSlot()
 
 std::unique_ptr<juce::XmlElement> FxChain::toXml (const juce::String& tag) const
 {
-    auto xml = std::make_unique<juce::XmlElement> (tag);
-    if (lowLatency) xml->setAttribute ("lowLatency", true);
     const juce::ScopedLock sl (lock);
-    for (auto& s : slots)
+    return slotsToXml (slots, tag, lowLatency);
+}
+
+std::unique_ptr<juce::XmlElement> FxChain::slotsToXml (const std::vector<std::shared_ptr<FxSlot>>& list, const juce::String& tag, bool lowLat)
+{
+    auto xml = std::make_unique<juce::XmlElement> (tag);
+    if (lowLat) xml->setAttribute ("lowLatency", true);
+    for (auto& s : list)
     {
         auto* e = xml->createNewChildElement ("Slot");
         e->setAttribute ("kind", s->kind);
@@ -553,60 +558,97 @@ std::unique_ptr<juce::XmlElement> FxChain::toXml (const juce::String& tag) const
     return xml;
 }
 
+std::shared_ptr<FxSlot> FxChain::slotFromXml (const juce::XmlElement& xmlSlot)
+{
+    const auto* e = &xmlSlot;
+    std::shared_ptr<FxSlot> s;
+    const auto kind = e->getStringAttribute ("kind");
+    if (kind == "effector")
+    {
+        s = makeEffectorSlot();
+    }
+    else if (kind == "voicefx")
+    {
+        s = makeVoiceFxSlot (0);   // saved state below restores the real preset
+    }
+    else if (kind == "gain")
+    {
+        s = makeGainSlot (0.0f);   // real value comes from the saved state below
+    }
+    else
+    {
+        juce::PluginDescription d;
+        if (auto* pd = e->getChildByName ("PLUGIN")) d.loadFromXml (*pd);
+        if (! e->getBoolAttribute ("enabled", true) || safeStart)
+        {
+            // off: keep the description + state, load it only when it's switched on (saves memory and startup time)
+            s = std::make_shared<FxSlot>();
+            s->kind = "plugin"; s->desc = d; s->name = d.name; s->sleeping = true;
+            s->sandbox = e->getBoolAttribute ("sandbox", false);
+        }
+        else
+        {
+            juce::String err;
+            s = makePluginSlot (d, err, e->getBoolAttribute ("sandbox", false));
+        }
+    }
+    s->name = e->getStringAttribute ("name", s->name);
+    s->enabled = e->getBoolAttribute ("enabled", true);
+    if (safeStart && s->kind == "plugin" && s->enabled.load()) { s->enabled = false; s->heldBySafeStart = true; }
+    s->mix = (float) e->getDoubleAttribute ("mix", 1.0);
+    for (auto& kv : juce::StringArray::fromTokens (e->getStringAttribute ("llSaved"), ";", {}))
+        if (kv.contains ("=")) s->llSaved[kv.upToFirstOccurrenceOf ("=", false, false).getIntValue()] = kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
+    if (auto* st = e->getChildByName ("State"))
+    {
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding (st->getAllSubText()))
+        {
+            if (s->proc != nullptr) s->proc->setStateInformation (mb.getData(), (int) mb.getSize());
+            else s->savedState = mb;
+        }
+    }
+    return s;
+}
+
+std::vector<std::shared_ptr<FxSlot>> FxChain::slotsFromXml (const juce::XmlElement& xml)
+{
+    std::vector<std::shared_ptr<FxSlot>> out;
+    for (auto* e : xml.getChildWithTagNameIterator ("Slot"))
+        out.push_back (slotFromXml (*e));
+    return out;
+}
+
 void FxChain::fromXml (const juce::XmlElement& xml)
 {
     clear();
     lowLatency = xml.getBoolAttribute ("lowLatency", false);
     for (auto* e : xml.getChildWithTagNameIterator ("Slot"))
+        add (slotFromXml (*e));
+}
+
+std::vector<std::shared_ptr<FxSlot>> FxChain::replaceAll (std::vector<std::shared_ptr<FxSlot>> next, int lowLat)
+{
+    for (auto& s : next)
     {
-        std::shared_ptr<FxSlot> s;
-        const auto kind = e->getStringAttribute ("kind");
-        if (kind == "effector")
-        {
-            s = makeEffectorSlot();
-        }
-        else if (kind == "voicefx")
-        {
-            s = makeVoiceFxSlot (0);   // saved state below restores the real preset
-        }
-        else if (kind == "gain")
-        {
-            s = makeGainSlot (0.0f);   // real value comes from the saved state below
-        }
-        else
-        {
-            juce::PluginDescription d;
-            if (auto* pd = e->getChildByName ("PLUGIN")) d.loadFromXml (*pd);
-            if (! e->getBoolAttribute ("enabled", true) || safeStart)
-            {
-                // off: keep the description + state, load it only when it's switched on (saves memory and startup time)
-                s = std::make_shared<FxSlot>();
-                s->kind = "plugin"; s->desc = d; s->name = d.name; s->sleeping = true;
-                s->sandbox = e->getBoolAttribute ("sandbox", false);
-            }
-            else
-            {
-                juce::String err;
-                s = makePluginSlot (d, err, e->getBoolAttribute ("sandbox", false));
-            }
-        }
-        s->name = e->getStringAttribute ("name", s->name);
-        s->enabled = e->getBoolAttribute ("enabled", true);
-        if (safeStart && s->kind == "plugin" && s->enabled.load()) { s->enabled = false; s->heldBySafeStart = true; }
-        s->mix = (float) e->getDoubleAttribute ("mix", 1.0);
-        for (auto& kv : juce::StringArray::fromTokens (e->getStringAttribute ("llSaved"), ";", {}))
-            if (kv.contains ("=")) s->llSaved[kv.upToFirstOccurrenceOf ("=", false, false).getIntValue()] = kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
-        if (auto* st = e->getChildByName ("State"))
-        {
-            juce::MemoryBlock mb;
-            if (mb.fromBase64Encoding (st->getAllSubText()))
-            {
-                if (s->proc != nullptr) s->proc->setStateInformation (mb.getData(), (int) mb.getSize());
-                else s->savedState = mb;
-            }
-        }
-        add (s);
+        if (s == nullptr) continue;
+        s->watch();
+        preparePlugin (*s);   // heavy work happens here, before the lock
     }
+    std::vector<std::shared_ptr<FxSlot>> old;
+    {
+        const juce::ScopedLock sl (lock);
+        old.swap (slots);
+        slots = std::move (next);
+        if (lowLat >= 0) lowLatency = lowLat != 0;
+    }
+    if (onChange) onChange();
+    return old;
+}
+
+std::vector<std::shared_ptr<FxSlot>> FxChain::getSlots() const
+{
+    const juce::ScopedLock sl (lock);
+    return slots;
 }
 
 //==============================================================================

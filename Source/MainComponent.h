@@ -5,6 +5,7 @@
 #include "PlayArea.h"
 #include "Style.h"
 #include "FlUi.h"
+#include "MicPresets.h"
 
 class VoxLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -169,7 +170,7 @@ private:
     int tickCount = 0;
 };
 
-class ChainComp : public juce::Component
+class ChainComp : public juce::Component, public juce::FileDragAndDropTarget
 {
 public:
     explicit ChainComp (Engine&);
@@ -183,7 +184,31 @@ public:
     void closeWindowsFor (FxSlot*);
     void closeAllWindows();
     bool openFirstBuiltInEditor();   // --uifuzz: the window of a VoxDeck effect (never a third-party plugin)
+
+    // MIC PRESETS (MicPresetsUi.cpp): the PRESETS dropdown, import, save / rename / delete, revert, report
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override { dropHover = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dropHover = false; repaint(); }
+    void importPresetFiles (const juce::StringArray& paths);   // .fst / .flp / .voxpreset: build, swap in, keep a copy in the library
+    void showPresetsMenu();
+    void revertPreset();
+    bool canRevertPreset() const { return presetUndo.valid(); }
 private:
+    void initPresetsUi();
+    void paintPresetsOverlay (juce::Graphics&);
+    void loadPresetEntry (const MicPresets::Entry&);
+    void swapInPreset (MicPresets::Built&, bool showDialog);
+    void savePresetAs();
+    void renamePreset (const juce::File&);
+    void deletePreset (const juce::File&);
+    void chooseAndImportPreset();
+    void showPresetReport (const MicPresets::Report&);
+    void toast (const juce::String&);
+    juce::TextButton presetsBtn { "PRESETS" };
+    MicPresets::Undo presetUndo;
+    bool dropHover = false;
+    std::shared_ptr<juce::FileChooser> presetChooser;
     struct Row : public juce::Component, public juce::SettableTooltipClient
     {
         Row (ChainComp&, int index);
@@ -384,6 +409,7 @@ public:
     static inline juce::String startupNotice;   // shown as a toast once the window is up (safe mode, crash recovery)
     static inline int startupNoticeKind = 0;
     BoardComp& getBoard() { return board; }
+    ChainComp& getChain() { return chain; }
     void openSoundSettings();
     void openBufferTuner();
     void openLatencyMeter();

@@ -96,6 +96,16 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::String& tag) const;
     void fromXml (const juce::XmlElement&);
 
+    // Whole-chain swap (mic presets). Build the new slots first (slotFromXml / makePluginSlot ... on the message thread, nothing
+    // touches the audio thread), then replaceAll() prepares them and swaps the list in one locked step: the audio thread hears
+    // the old chain or the new one, never half of each. The old slots come back so the caller can drop them outside the lock.
+    std::shared_ptr<FxSlot> slotFromXml (const juce::XmlElement& slotElement);       // one <Slot> element, not added to the chain
+    std::vector<std::shared_ptr<FxSlot>> slotsFromXml (const juce::XmlElement& chainElement);
+    std::vector<std::shared_ptr<FxSlot>> replaceAll (std::vector<std::shared_ptr<FxSlot>> next, int lowLatency = -1);   // -1 keeps the flag
+    std::vector<std::shared_ptr<FxSlot>> getSlots() const;
+    // The same XML toXml() writes, for a list of slots that is not (or no longer) in the chain - nothing touches the audio lock.
+    static std::unique_ptr<juce::XmlElement> slotsToXml (const std::vector<std::shared_ptr<FxSlot>>&, const juce::String& tag, bool lowLatency = false);
+
     std::function<void()> onChange;
 
     // for the FX panel: peak in / out since the UI last looked, and how many slots actually do something

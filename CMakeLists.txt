@@ -73,6 +73,10 @@ target_sources(VoxDeck PRIVATE
     Source/EffectorLite.cpp
     Source/Soundboard.cpp
     Source/FlpImport.cpp
+    Source/FstImport.cpp
+    Source/MicPresets.cpp
+    Source/MicPresetsUi.cpp
+    Source/PresetTest.cpp
     Source/Hotkeys.cpp
     Source/Lab.cpp
     Source/Playlist.cpp

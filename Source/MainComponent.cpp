@@ -1837,6 +1837,7 @@ ChainComp::ChainComp (Engine& e) : engine (e)
     view.setViewedComponent (&holder, false);
     view.setScrollBarsShown (true, false);
     addAndMakeVisible (view);
+    initPresetsUi();
 }
 
 ChainComp::~ChainComp() { windows.clear(); }
@@ -1849,6 +1850,7 @@ void ChainComp::setChain (FxChain* c, const String& t)
     inLvl = outLvl = 0.0f;
     micSel.setToggleState (c == &engine.micChain, dontSendNotification);
     soundsSel.setToggleState (c == &engine.soundsChain, dontSendNotification);
+    presetsBtn.setVisible (c == &engine.micChain);   // mic presets only
     rebuild();
 }
 
@@ -1928,6 +1930,7 @@ void ChainComp::paint (Graphics& g)
     g.setColour (Theme::text);
     g.setFont (uiFont (14.0f, true));
     g.drawText (title, getLocalBounds().reduced (14, 8).removeFromTop (22), Justification::centredLeft);
+    paintPresetsOverlay (g);
     if (chain != nullptr && chain->size() == 0)
     {
         g.setColour (Theme::dim);
@@ -1947,8 +1950,9 @@ void ChainComp::resized()
     r.removeFromTop (4);
     auto sel = r.removeFromTop (26);
     micSel.setBounds (sel.removeFromLeft (64)); sel.removeFromLeft (2);
-    soundsSel.setBounds (sel.removeFromLeft (84));
-    closeAllBtn.setBounds (sel.removeFromRight (jmin (130, sel.getWidth() - 6)));
+    soundsSel.setBounds (sel.removeFromLeft (84)); sel.removeFromLeft (6);
+    presetsBtn.setBounds (sel.removeFromLeft (84)); sel.removeFromLeft (6);
+    closeAllBtn.setBounds (sel.removeFromRight (jmin (130, sel.getWidth())));
     r.removeFromTop (6);
     statusArea = r.removeFromTop (34);
     r.removeFromTop (6);

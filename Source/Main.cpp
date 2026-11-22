@@ -354,7 +354,7 @@ public:
         // a second normal launch hands over to the running copy (JUCE messages it, anotherInstanceStarted brings the window
         // forward). We're the foreground process here, so let the running copy take the focus (ASFW_ANY).
         AllowSetForegroundWindow ((unsigned long) -1);
-        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest");
+        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest");
     }
 
     void initialise (const juce::String& cmd) override
@@ -534,6 +534,18 @@ public:
             quit();
             return;
         }
+        if (cmd.contains ("--presettest"))
+        {
+            // FL .fst import + mic preset library (headless, read-only on FL's own files)
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            args.trim(); args.removeEmptyStrings();
+            for (auto& a : args) a = a.unquoted();
+            const int i = args.indexOf ("--presettest");
+            const juce::File flDir = args.contains ("--fl-dir") ? juce::File (args[args.indexOf ("--fl-dir") + 1]) : juce::File();
+            setApplicationReturnValue (runPresetTest (juce::File (args[i + 1]), flDir));
+            quit();
+            return;
+        }
         if (cmd.contains ("--stresstest"))
         {
             auto args = juce::StringArray::fromTokens (cmd, true);
@@ -579,6 +591,8 @@ public:
             Engine::noInputs = true;
             MainComponent::headless = true;
             if (args.contains ("--skin") && args[args.indexOf ("--skin") + 1] == "classic") Theme::setSkin (1);
+            if (args.contains ("--import-fst"))   // --import-fst <file>: import an FL preset into the MIC chain (the library goes next to the snapshot, never to Documents)
+                MicPresets::libraryOverride = snapshotFile.getSiblingFile ("preset-library");
             offscreen = std::make_unique<MainComponent>();
             {
                 const auto sz = args[args.indexOf ("--size") + 1];   // e.g. --size 1180x720
@@ -652,6 +666,8 @@ public:
                 });
             juce::Timer::callAfterDelay (9000, [this, args]
             {
+                if (args.contains ("--import-fst"))
+                    offscreen->getChain().importPresetFiles (juce::StringArray (args[args.indexOf ("--import-fst") + 1]));
                 if (args.contains ("--clip-window") && ! offscreen->engine.arrangement.clips.empty())
                 {
                     auto& cl = offscreen->engine.arrangement.clips.front();
