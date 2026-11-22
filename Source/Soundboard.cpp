@@ -157,7 +157,7 @@ void Soundboard::trigger (int uid, float gainMul)
     const double srcRate = r->sampleRate;
     auto v = std::make_shared<Voice>();
     v->uid = uid;
-    v->gain = p->gain;
+    v->gain = effectiveGain (*p);
     v->pan = p->pan;
     v->gainMul = gainMul;
     v->fx = ! p->bypassFx;
@@ -176,7 +176,7 @@ void Soundboard::setLiveGain (int uid)
     auto* p = find (uid);
     if (p == nullptr) return;
     const juce::SpinLock::ScopedLockType sl (voiceLock);
-    for (auto& v : voices) if (v->uid == uid) { v->gain = p->gain; v->pan = p->pan; }
+    for (auto& v : voices) if (v->uid == uid) { v->gain = effectiveGain (*p); v->pan = p->pan; }
 }
 
 void Soundboard::preview (const juce::File& f)
@@ -241,8 +241,32 @@ void Soundboard::stopAll()
     for (auto& v : voices) v->stopRequested = true;
 }
 
+float Soundboard::normGainDb (const Pad& p)
+{
+    if (! normOn.load() || p.excludeNorm || ! p.file.existsAsFile()) return 0.0f;
+    PadNormalizer::Entry e;
+    if (! normalizer.lookup (p.file, e) || e.lufs < -60.0f) return 0.0f;
+    return Loudness::gainDb (e.lufs, e.tp, normTargetLufs.load(), normCeilingDb);
+}
+
+void Soundboard::refreshNormalize()
+{
+    std::vector<juce::File> files;
+    files.reserve (pads.size());
+    for (auto& p : pads) if (! p.excludeNorm) files.push_back (p.file);
+    normalizer.setWanted (files, normOn.load());
+    for (auto& v : voices)   // pads that are playing right now follow the new target / switch
+        if (auto* p = find (v->uid)) v->gain = effectiveGain (*p);
+}
+
 void Soundboard::timerCallback()
 {
+    if (const int g = normalizer.generation.load(); g != normSeenGeneration)
+    {
+        normSeenGeneration = g;
+        if (normOn.load()) for (auto& v : voices) if (auto* p = find (v->uid)) v->gain = effectiveGain (*p);
+        if (onNormalizeChanged) onNormalizeChanged();
+    }
     std::vector<std::shared_ptr<Voice>> dead;
     {
         const juce::SpinLock::ScopedLockType sl (voiceLock);
@@ -271,10 +295,14 @@ std::unique_ptr<juce::XmlElement> Soundboard::toXml() const
         e->setAttribute ("fx", ! p.bypassFx);   // older builds read this; true = through the insert
         if (p.bypassFx) e->setAttribute ("bypassFx", true);
         e->setAttribute ("loop", p.loop);
+        if (p.excludeNorm) e->setAttribute ("noNorm", true);
         e->setAttribute ("hotkey", p.hotkey.serialise());
         e->setAttribute ("colour", p.colour.toString());
         e->setAttribute ("group", p.group);
     }
+    if (normOn.load()) x->setAttribute ("normalize", true);
+    x->setAttribute ("normTarget", (double) normTargetLufs.load());
+    x->addChildElement (normalizer.toXml().release());   // analysis cache: path + size + mtime -> LUFS / true peak
     return x;
 }
 
@@ -282,6 +310,9 @@ void Soundboard::fromXml (const juce::XmlElement& x)
 {
     stopAll();
     pads.clear();
+    normOn = x.getBoolAttribute ("normalize", false);
+    normTargetLufs = (float) juce::jlimit (-40.0, -6.0, x.getDoubleAttribute ("normTarget", -18.0));
+    normalizer.fromXml (x.getChildByName ("LoudnessCache"));
     for (auto* e : x.getChildWithTagNameIterator ("Pad"))
     {
         Pad p;
@@ -294,11 +325,13 @@ void Soundboard::fromXml (const juce::XmlElement& x)
         // older sessions' per-pad "fx" flag no longer decides anything: the whole strip goes through Sounds FX
         p.bypassFx = e->getBoolAttribute ("bypassFx", false);
         p.loop = e->getBoolAttribute ("loop");
+        p.excludeNorm = e->getBoolAttribute ("noNorm", false);
         p.hotkey = Hotkey::parse (e->getStringAttribute ("hotkey"));
         p.colour = juce::Colour::fromString (e->getStringAttribute ("colour", "ff3a4252"));
         p.group = e->getStringAttribute ("group");
         p.uid = nextUid++;
         pads.push_back (p);
     }
+    refreshNormalize();
     if (onChange) onChange();
 }

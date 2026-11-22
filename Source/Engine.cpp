@@ -46,6 +46,9 @@ Engine::Engine()
     micChain.onChange = [this] { markDirty(); };
     soundsChain.onChange = [this] { markDirty(); };
     soundboard.onChange = [this] { markDirty(); rebuildHotkeys(); };
+    soundboard.onNormalizeChanged = [this] { markDirty(); };   // a loudness analysis result arrived: save the cache
+    clip.key = Hotkey::parse ("67:1:1:0");                      // Ctrl+Shift+C: CLIP THAT
+    for (int s = 0; s < NumStrips; ++s) for (int b = 0; b < NumBuses; ++b) routeSmooth[s][b] = strips[s].route[b].load() ? 1.0f : 0.0f;
 
     deviceManager.initialise (0, 0, nullptr, false);
     deviceManager.addAudioCallback (this);
@@ -256,6 +259,16 @@ void Engine::prepareAll (double sr, int bs)
         kShelf[ch].setCoefficients (juce::IIRCoefficients::makeHighShelf (sr, 1681.97, 0.7071, juce::Decibels::decibelsToGain (4.0f)));
         kHigh[ch].setCoefficients (juce::IIRCoefficients::makeHighPass (sr, 38.13, 0.5));
         kShelf[ch].reset(); kHigh[ch].reset();
+    }
+    safety.prepare (sr);
+    autoGainPrev = 1.0f;
+    for (int s = 0; s < NumStrips; ++s) for (int b = 0; b < NumBuses; ++b) routeSmooth[s][b] = strips[s].route[b].load() ? 1.0f : 0.0f;
+    {
+        juce::StringArray labels;
+        for (int a = 0; a < NumApps; ++a) labels.add (strips[StripApp1 + a].label);
+        clip.resolveFriends (labels, StripApp1);
+        clip.format = recorder.format.load();
+        clip.configure (sr);
     }
     lufsBlockLen = juce::jmax (64, (int) (sr * 0.1));
     lastCbTicks = 0;
@@ -546,11 +559,14 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
             case 3:  if (i0) { b.copyFrom (0, 0, i0, n, 0.5f); b.addFrom (0, 0, i1, n, 0.5f); b.copyFrom (1, 0, b, 0, 0, n); } else b.clear (0, n); break;
             default: if (i0) { b.copyFrom (0, 0, i0, n); b.copyFrom (1, 0, i0, n); } else b.clear (0, n); break;
         }
+        const float rawPeak = juce::jmax (b.getMagnitude (0, 0, n), b.getMagnitude (1, 0, n));   // before anything touches it (MIC SAFETY)
         micPrep.process (b, n);
         const int mon = monitorMode.load();
         if (micFxBypass.load()) { if (mon != 0) for (int c = 0; c < 2; ++c) micMon.copyFrom (c, 0, b, c, 0, n); }
         else if (mon != 0) micChain.process (b, n, micMon, mon);   // A1 monitor tapped before the lookahead (or dry)
         else micChain.process (b, n);
+        safety.feedMic (rawPeak, juce::jmax (b.getMagnitude (0, 0, n), b.getMagnitude (1, 0, n)), n, sr,
+                        strips[StripMic].mute.load() || buses[BusB1].mute.load() || micGated.load());
         lab.captureMic (b, n);   // rolling 60 s buffer for "grab" / "rec mic" in the Play Area
         if (recorder.isRecording()) for (int c = 0; c < 2; ++c) recMic.copyFrom (c, 0, b, c, 0, n);   // REC taps (mixed below)
     }
@@ -626,18 +642,30 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
         if (s == StripMic) duckLin = updateDuck (stripBuf[StripMic], n);
     }
 
+    // AUTO-LEVEL: measures the mic strip (post fader) and levels only the mic's send to B1 (what Discord hears)
+    const float autoGain = safety.level.process (stripBuf[StripMic].getReadPointer (0), stripBuf[StripMic].getReadPointer (1), n);
+
     // ---- buses
     for (int b = 0; b < NumBuses; ++b)
     {
         auto& bb = busBuf[b];
         bb.clear (0, n);
         for (int s = 0; s < NumStrips; ++s)
-            if (strips[s].route[b].load())
+        {
+            // a send that switches on / off (route key, scene recall) ramps over this block instead of clicking
+            const float tgt = strips[s].route[b].load() ? 1.0f : 0.0f;
+            const bool lvl = s == StripMic && b == BusB1;
+            const float g0 = routeSmooth[s][b] * (lvl ? autoGainPrev : 1.0f), g1 = tgt * (lvl ? autoGain : 1.0f);
+            routeSmooth[s][b] = tgt;
+            if (g0 == 0.0f && g1 == 0.0f) continue;
+            // A1 hears the low-latency monitor of the mic; everything else hears the full chain
+            const auto& srcBuf = (s == StripMic && b == BusA1 && monitorMode.load() != 0) ? micMon : stripBuf[s];
+            for (int c = 0; c < 2; ++c)
             {
-                // A1 hears the low-latency monitor of the mic; everything else hears the full chain
-                const auto& srcBuf = (s == StripMic && b == BusA1 && monitorMode.load() != 0) ? micMon : stripBuf[s];
-                for (int c = 0; c < 2; ++c) bb.addFrom (c, 0, srcBuf, c, 0, n);
+                if (g0 == 1.0f && g1 == 1.0f) bb.addFrom (c, 0, srcBuf, c, 0, n);
+                else bb.addFromWithRamp (c, 0, srcBuf.getReadPointer (c), n, g0, g1);
             }
+        }
         if (labPreview && b == BusA1)
             for (int c = 0; c < 2; ++c) bb.addFrom (c, 0, labBuf, c, 0, n);
         if (b == BusA1)   // browser previews: only you hear them
@@ -649,7 +677,16 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
         bs.meter.feed (bb, n);
     }
 
+    autoGainPrev = autoGain;
     measureLoudness (busBuf[BusB1], n);
+
+    // ---- CLIP THAT: B1 (you, as Discord hears it) and your Discord strip (friends) into the replay rings. A memcpy, nothing else.
+    {
+        const int fs = clip.friendsResolved.load();
+        const bool friends = fs >= 0 && fs < NumStrips && ! strips[fs].route[BusB1].load();   // already in B1 if it's routed there
+        clip.push (busBuf[BusB1].getReadPointer (0), busBuf[BusB1].getReadPointer (1),
+                   friends ? stripBuf[fs].getReadPointer (0) : nullptr, friends ? stripBuf[fs].getReadPointer (1) : nullptr, n);
+    }
 
     // ---- toolbar REC: the chosen source, written on the recorder's own thread
     if (recorder.isRecording())
@@ -739,7 +776,23 @@ void Engine::rebuildHotkeys()
     hotkeys.addHold (pttKey, [this] (bool d) { pttDown = d; updateMicGate(); if (onHotkeyAction) onHotkeyAction(); });
     hotkeys.addHold (ptmKey, [this] (bool d) { ptmDown = d; updateMicGate(); if (onHotkeyAction) onHotkeyAction(); });
     hotkeys.add (panicKey, [this] { if (onPanic) onPanic(); else panic(); });
+    hotkeys.add (clip.key, [this] { clipNow(); });
+    for (auto& sc : scenes.scenes) { const int id = sc.id; hotkeys.add (sc.key, [this, id] { scenes.recall (id); }); }
     updateMicGate();
+}
+
+void Engine::clipNow()
+{
+    if (onClipRequest) { onClipRequest(); return; }
+    clip.saveAsync (Playlist::recordingsFolder(), {});
+}
+
+void Engine::stealHotkey (const Hotkey& k)
+{
+    if (! k.isSet()) return;
+    for (auto& p : soundboard.pads) if (p.hotkey == k) p.hotkey = {};
+    for (auto* h : { &micMuteKey, &stopAllKey, &pttKey, &ptmKey, &panicKey, &clip.key }) if (*h == k) *h = {};
+    for (auto& sc : scenes.scenes) if (sc.key == k) sc.key = {};
 }
 
 void Engine::panic()
@@ -1079,6 +1132,9 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
         snd->addChildElement (micPrep.toXml().release());
         for (int b = 0; b < NumBuses; ++b) snd->addChildElement (busSound[b].toXml (b).release());
     }
+    x.addChildElement (clip.toXml().release());
+    x.addChildElement (scenes.toXml().release());
+    x.addChildElement (safety.toXml().release());
     if (uiState != nullptr) x.addChildElement (new juce::XmlElement (*uiState));
     return xp;
 }
@@ -1192,6 +1248,9 @@ bool Engine::loadFrom (const juce::XmlElement& root)
     if (auto* c = x->getChildByName ("SoundsChain")) soundsChain.fromXml (*c);
     if (auto* sb = x->getChildByName ("Soundboard")) soundboard.fromXml (*sb);
     if (auto* pl = x->getChildByName ("Playlist")) { arrangement.fromXml (*pl); playlist.sync (arrangement); }
+    clip.fromXml (x->getChildByName ("Clip"));
+    safety.fromXml (x->getChildByName ("Safety"));
+    scenes.fromXml (x->getChildByName ("Scenes"));
     if (auto* ui = x->getChildByName ("UI")) uiState = std::make_unique<juce::XmlElement> (*ui);
     rebuildHotkeys();
     dirty = false;

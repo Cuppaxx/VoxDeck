@@ -349,7 +349,7 @@ public:
     {
         // test modes run headless next to a normal running copy
         const auto cmd = getCommandLineParameters();
-        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest");
+        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--extrastest");
     }
 
     void initialise (const juce::String& cmd) override
@@ -514,6 +514,15 @@ public:
             o.rt = ! args.contains ("--no-rt");
             o.oldBridges = args.contains ("--old-bridges");
             setApplicationReturnValue (runStressTest (args[i + 1], juce::File (args[i + 2]), o));
+            quit();
+            return;
+        }
+        if (cmd.contains ("--extrastest"))   // pad normalize, clip that, scenes, mic safety: no FL project, no plugins
+        {
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            args.trim(); args.removeEmptyStrings();
+            for (auto& a : args) a = a.unquoted();
+            setApplicationReturnValue (runExtrasTest (juce::File (args[args.indexOf ("--extrastest") + 1])));
             quit();
             return;
         }

@@ -50,7 +50,12 @@ target_sources(VoxDeck PRIVATE
     Source/Metronome.cpp
     Source/MainComponent.cpp
     Source/SelfTest.cpp
-    Source/CrashHandler.cpp)
+    Source/CrashHandler.cpp
+    Source/Normalize.cpp
+    Source/ClipThat.cpp
+    Source/Scenes.cpp
+    Source/MicSafety.cpp
+    Source/ExtrasTest.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 
