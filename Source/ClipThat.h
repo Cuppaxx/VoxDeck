@@ -20,7 +20,7 @@ public:
     std::atomic<int> friendsStrip { -1 };      // -1 auto (the app strip named like DISCORD), -2 none, else a strip index
     std::atomic<int> friendsResolved { -1 };   // what the audio thread mixes in: a strip index or -1
     Hotkey key;                                // global hotkey (Engine sets Ctrl+Shift+C as the default)
-    int format = 1;                            // 0 WAV 16, 1 WAV 24, 2 WAV 32f, 3 FLAC 24 (follows the recorder format)
+    int format = 3;                            // Playlist::RecFormat (follows the recorder format; FLAC by default)
 
     static constexpr int kMaxSeconds = 120;
 
@@ -53,9 +53,11 @@ public:
     void fromXml (const juce::XmlElement*);
 
 private:
+    // RAM only, nothing touches the disk until CLIP is pressed. Stored as 16-bit (96 dB of range, plenty for a clip of a
+    // Discord call): half the memory of float. 60 s with friends at 48 kHz = about 23 MB.
     struct Rings
     {
-        juce::AudioBuffer<float> you, friends;
+        juce::HeapBlock<juce::int16> you[2], friends[2];
         int len = 0;
         bool hasFriends = false;
         std::atomic<juce::int64> written { 0 };

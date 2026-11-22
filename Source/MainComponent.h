@@ -419,6 +419,9 @@ public:
     // Every part of the app (wizard, tour, mic coach, plugin notices...) shows its tips through this.
     bool tip (const juce::String& id, Tips::Category, const juce::String& text, int kind = 0, double seconds = 5.0);
     void openTipsSettings (int highlightCategory = -1);
+    void openStorage();                       // Settings > Storage (StorageUi.cpp)
+    void storageTick();                       // runaway-recording protection, every frame while REC runs
+    juce::StringArray filesInUse() const;     // pads and playlist clips: never moved by keep-under
     static void installWizardHooks();
     juce::Image renderTipsSettings (int highlightCategory);   // snapshots
     static inline juce::String startupNoticeId;
@@ -511,6 +514,8 @@ public:
 private:
     bool browserOn = true, fxOn = true, mixerOn = true;
     bool recArmed = false;
+    bool recSilenceWarned = false, recDiskWarned = false;
+    juce::uint32 lastDiskCheckMs = 0;
     double recStartBeat = 0.0;
     juce::Rectangle<int> hwInSection, virtInSection, masterSection;   // painted section frames
     int fxStrip = StripMic;

@@ -68,7 +68,7 @@ private:
 
 // FL's own data for placeholder slots can be big (Edison keeps its recorded audio: 2.9 MB). Re-encoding that as base64
 // on every autosave cost time on the message thread and grew session.xml to megabytes. Blobs >= 64 KB are written once
-// to a content-addressed sidecar file next to the session (<session dir>/session-blobs/<hash>.bin) and the session only
+// to a content-addressed, zlib-compressed sidecar (%APPDATA%\VoxDeck\blobs\<hash>.bin, deduplicated) and the session only
 // keeps the hash; the hash is cached per blob, so an autosave doesn't even re-hash. Small blobs stay inline, and
 // exports (.voxdeck) always inline everything so they stay self-contained.
 namespace FlBlobs
@@ -77,6 +77,8 @@ namespace FlBlobs
     inline thread_local bool inlineAll = false;  // export: keep everything inside the document
     void write (juce::XmlElement& e, const juce::MemoryBlock&, juce::String& cachedHash);   // cachedHash lives with the blob's owner
     juce::MemoryBlock read (const juce::XmlElement& e, juce::String& hashOut);
+    void beginSession();                                                // before a session build: start the referenced-set
+    int collectGarbage (const juce::Array<juce::File>& alsoKeepFrom);   // delete blobs nobody references (returns how many)
 }
 
 class FxChain

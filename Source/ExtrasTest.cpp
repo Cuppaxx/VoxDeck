@@ -1,3 +1,4 @@
+#include "Playlist.h"
 // Selftests for: pad loudness normalize, CLIP THAT, scenes, mic safety (talking while muted, level coach, AUTO-LEVEL).
 // Called from runSelfTest (SelfTest.cpp) with one line; headless, uses temp files only.
 #include "Engine.h"
@@ -147,7 +148,7 @@ bool runExtrasSelfTest (Engine& engine, const std::function<void (const String&)
         check ("friends = the DISCORD strip", ct.friendsResolved.load() == StripApp2);
         ct.configure (sr);
         const double mb = ct.megabytes();
-        check ("memory shown", std::abs (mb - ClipThat::estimateMb (60, sr, true)) < 0.01 && mb > 40.0 && mb < 50.0, String (mb, 1) + " MB for 60 s with friends");
+        check ("memory shown", std::abs (mb - ClipThat::estimateMb (60, sr, true)) < 0.01 && mb > 20.0 && mb < 26.0, String (mb, 1) + " MB for 60 s with friends (16-bit rings)");
         // 70 s through a 60 s buffer: a counter in the left channel shows nothing is lost or reordered across the wrap
         const int blk = 480; const juce::int64 total = (juce::int64) (70 * sr);
         std::vector<float> yl (blk), yr (blk), fl (blk), fr (blk);
@@ -168,8 +169,8 @@ bool runExtrasSelfTest (Engine& engine, const std::function<void (const String&)
         for (int i = 0; content && i < want; i += 7)
         {
             const float expectL = (float) ((total - want + i) % 1000) / 1000.0f;
-            content = std::abs (c.you.getSample (0, i) - expectL) < 1.0e-6f && std::abs (c.mix.getSample (0, i) - (expectL + 0.1f)) < 1.0e-5f
-                      && std::abs (c.mix.getSample (1, i) - 0.15f) < 1.0e-5f && std::abs (c.friends.getSample (1, i) + 0.1f) < 1.0e-6f;
+            content = std::abs (c.you.getSample (0, i) - expectL) < 1.0e-4f && std::abs (c.mix.getSample (0, i) - (expectL + 0.1f)) < 1.0e-4f
+                      && std::abs (c.mix.getSample (1, i) - 0.15f) < 1.0e-4f && std::abs (c.friends.getSample (1, i) + 0.1f) < 1.0e-4f;   // 16-bit rings
         }
         check ("last 60 s, intact across the wrap", content, String (got ? c.seconds : 0.0, 2) + " s");
         ct.stems = true;
@@ -183,10 +184,10 @@ bool runExtrasSelfTest (Engine& engine, const std::function<void (const String&)
             AudioBuffer<float> back (2, 4800);
             rd->read (&back, 0, 4800, 100000, true, true);
             const float expectL = (float) ((total - want + 100000) % 1000) / 1000.0f;
-            check ("file content = you + friends", std::abs (back.getSample (0, 0) - (expectL + 0.1f)) < 1.0e-5f && std::abs (back.getSample (1, 10) - 0.15f) < 1.0e-5f);
+            check ("file content = you + friends", std::abs (back.getSample (0, 0) - (expectL + 0.1f)) < 1.0e-4f && std::abs (back.getSample (1, 10) - 0.15f) < 1.0e-4f);
         }
-        check ("stems folder", tmp.getChildFile (f.getFileNameWithoutExtension() + " stems").getChildFile ("friends.wav").existsAsFile()
-                               && tmp.getChildFile (f.getFileNameWithoutExtension() + " stems").getChildFile ("you (B1).wav").existsAsFile());
+        check ("stems folder", tmp.getChildFile (f.getFileNameWithoutExtension() + " stems").getChildFile ("friends" + Playlist::extensionFor (ct.format)).existsAsFile()
+                               && tmp.getChildFile (f.getFileNameWithoutExtension() + " stems").getChildFile ("you (B1)" + Playlist::extensionFor (ct.format)).existsAsFile());
         ClipThat::Clip c30;
         check ("30 s option", ct.grab (30, c30) && std::abs (c30.seconds - 30.0) < 0.01);
         ClipThat empty; empty.configure (sr);
@@ -212,7 +213,7 @@ bool runExtrasSelfTest (Engine& engine, const std::function<void (const String&)
         ClipThat::Clip viaMixer;
         const bool gotMixer = engine.clip.grab (30, viaMixer);
         const float last = gotMixer ? viaMixer.mix.getSample (0, viaMixer.mix.getNumSamples() - 1) : 0.0f;
-        check ("B1 reaches the buffer this block", gotMixer && std::abs (viaMixer.seconds - 4.0) < 0.01 && std::abs (last - o0[479]) < 1.0e-6f && viaMixer.mix.getMagnitude (0, 0, viaMixer.mix.getNumSamples()) > 0.25f,
+        check ("B1 reaches the buffer this block", gotMixer && std::abs (viaMixer.seconds - 4.0) < 0.01 && std::abs (last - o0[479]) < 1.0e-4f && viaMixer.mix.getMagnitude (0, 0, viaMixer.mix.getNumSamples()) > 0.25f,
                String (viaMixer.seconds, 2) + " s buffered");
         engine.clip.seconds = 60; engine.clip.friendsStrip = -1; engine.micFxBypass = false;
         report ("Clip That", res, ok);

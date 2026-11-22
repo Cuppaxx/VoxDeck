@@ -772,6 +772,11 @@ auto PluginWindow::findControlAtPoint (juce::Point<float> p) const -> WindowCont
 namespace FlBlobs
 {
     static constexpr size_t kInlineMax = 64 * 1024;
+    static std::set<juce::String> referenced;   // hashes written by the current session build (for GC)
+
+    static juce::File fileFor (const juce::String& hash) { return folder.getChildFile (hash + ".bin"); }
+
+    void beginSession() { referenced.clear(); }
 
     void write (juce::XmlElement& e, const juce::MemoryBlock& mb, juce::String& hash)
     {
@@ -783,11 +788,17 @@ namespace FlBlobs
             for (size_t i = 0; i < mb.getSize(); ++i) { h ^= p[i]; h *= 1099511628211ull; }
             hash = juce::String::toHexString ((juce::int64) h).paddedLeft ('0', 16) + "-" + juce::String ((juce::int64) mb.getSize());
         }
-        const auto f = folder.getChildFile (hash + ".bin");
-        if (! f.existsAsFile() || f.getSize() != (juce::int64) mb.getSize())
+        referenced.insert (hash);
+        const auto f = fileFor (hash);
+        if (! f.existsAsFile())   // content-addressed: same hash = same data, written once (deduplicated)
         {
             folder.createDirectory();
-            if (! f.replaceWithData (mb.getData(), mb.getSize())) { e.addTextElement (mb.toBase64Encoding()); return; }   // can't write: inline
+            juce::MemoryOutputStream zipped;
+            {
+                juce::GZIPCompressorOutputStream gz (zipped, 6);
+                gz.write (mb.getData(), mb.getSize());
+            }
+            if (! f.replaceWithData (zipped.getData(), zipped.getDataSize())) { e.addTextElement (mb.toBase64Encoding()); return; }   // can't write: inline
         }
         e.setAttribute ("blob", hash);
         e.setAttribute ("size", (int) mb.getSize());
@@ -799,7 +810,32 @@ namespace FlBlobs
         const auto hash = e.getStringAttribute ("blob");
         hashOut = hash;
         if (hash.isEmpty()) { mb.fromBase64Encoding (e.getAllSubText()); return mb; }
-        if (folder != juce::File()) folder.getChildFile (hash + ".bin").loadFileAsData (mb);
-        return mb;   // a missing sidecar loses only FL's opaque data; the slot itself still loads
+        if (folder == juce::File()) return mb;
+        juce::MemoryBlock packed;
+        if (! fileFor (hash).loadFileAsData (packed)) return mb;   // a missing sidecar loses only FL's opaque data; the slot still loads
+        juce::MemoryInputStream in (packed, false);
+        juce::GZIPDecompressorInputStream gz (in);
+        juce::MemoryOutputStream out;
+        out.writeFromInputStream (gz, -1);
+        if ((int) out.getDataSize() == e.getIntAttribute ("size", (int) out.getDataSize())) mb = out.getMemoryBlock();
+        else mb = packed;   // an uncompressed sidecar from an earlier build
+        return mb;
+    }
+
+    int collectGarbage (const juce::Array<juce::File>& alsoKeepFrom)
+    {
+        // a blob stays while the session or any of its backups (session.bak / session.before-*.xml) still points at it
+        if (folder == juce::File() || ! folder.isDirectory()) return 0;
+        std::set<juce::String> keep = referenced;
+        for (auto& xmlFile : alsoKeepFrom)
+        {
+            const auto text = xmlFile.loadFileAsString();
+            for (int p = text.indexOf ("blob=\""); p >= 0; p = text.indexOf (p + 1, "blob=\""))
+                keep.insert (text.substring (p + 6, text.indexOfChar (p + 6, '"')));
+        }
+        int removed = 0;
+        for (auto& f : folder.findChildFiles (juce::File::findFiles, false, "*.bin"))
+            if (keep.count (f.getFileNameWithoutExtension()) == 0 && f.deleteFile()) ++removed;
+        return removed;
     }
 }

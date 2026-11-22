@@ -45,7 +45,7 @@ namespace
           "DUCK lowers the music or game while you talk. The mic key says ON AIR / OFF AIR when you use push-to-talk (set the key in Settings). "
           "CLIP saves the last minute of what you and your friends heard, SCENES recalls whole mixer setups, APPS is a per-app volume mixer." },
         { "MIC FX",
-          "Your mic's insert chain, top to bottom. + ADD PLUGIN loads VST / VST3 plugins, + EFFECTOR adds VoxDeck's own effects, INSERT ON switches "
+          "Your mic's insert chain, top to bottom. + ADD PLUGIN finds and loads VST / VST3 plugins, + VOXDECK FX adds VoxDeck's own effects (EQ, comp, denoise, tune...) and mic starter presets, PRESETS loads FL / saved chains, INSERT ON switches "
           "the whole chain for quick A/B. MIC / SOUNDS picks which insert you're editing." },
         { "Channel Rack / Pads",
           "Every sound you add lives here, as FL-style rack rows or big pads. Click a pad now to play it - right-click one for a hotkey, volume, "

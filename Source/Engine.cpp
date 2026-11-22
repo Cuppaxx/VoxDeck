@@ -1,3 +1,4 @@
+#include "Storage.h"
 #include "Tips.h"
 #include "Engine.h"
 #include "VxCarriers.h"
@@ -24,6 +25,9 @@ Engine::Engine()
     const char* bl[] = { "A1", "A2", "B1", "B2" };
     for (int i = 0; i < NumStrips; ++i) { strips[i].label = sl[i]; stripBuf[i].setSize (2, kMaxBlock); }
     for (int i = 0; i < NumBuses; ++i)  { buses[i].label = bl[i]; busBuf[i].setSize (2, kMaxBlock); }
+    // disk footprint settings (max take length, silence stop, keep-under, starred takes) ride in the session
+    sessionWriters.push_back ([] (juce::XmlElement& x) { x.addChildElement (Storage::toXml().release()); });
+    sessionReaders.push_back ([] (const juce::XmlElement& x) { Storage::fromXml (x.getChildByName ("Storage")); });
     fxBus.setSize (2, kMaxBlock);
     for (auto* rb : { &recMic, &recSounds, &recMix, &micMon }) rb->setSize (2, kMaxBlock);
     labBuf.setSize (2, kMaxBlock);
@@ -1221,6 +1225,15 @@ void Engine::save (bool synchronous)
     auto xp = buildSession();
     auto f = sessionFile();
     dirty = false;
+    // blobs nobody points at any more (a placeholder removed, a chain replaced) go, at most every 10 minutes
+    if (synchronous || juce::Time::getMillisecondCounter() - lastBlobGcMs > 10u * 60u * 1000u)
+    {
+        lastBlobGcMs = juce::Time::getMillisecondCounter();
+        juce::Array<juce::File> backups;
+        backups.add (f.getSiblingFile ("session.bak.xml"));
+        for (auto& b : f.getParentDirectory().findChildFiles (juce::File::findFiles, false, "session.before-*.xml")) backups.add (b);
+        FlBlobs::collectGarbage (backups);
+    }
     auto write = [f, text = xp->toString()]
     {
         f.getParentDirectory().createDirectory();
@@ -1237,7 +1250,9 @@ void Engine::save (bool synchronous)
 
 std::unique_ptr<juce::XmlElement> Engine::buildSession()
 {
-    FlBlobs::folder = sessionFile().getSiblingFile ("session-blobs");
+    FlBlobs::folder = sessionFile().getSiblingFile ("blobs");
+    FlBlobs::beginSession();
+    Storage::setSessionDir (sessionFile().getParentDirectory());
     auto xp = std::make_unique<juce::XmlElement> ("VoxDeck");
     auto& x = *xp;
     x.setAttribute ("layout", 2);   // 2 = MIC, SOUNDS, APP1-3, AUX strip ids
@@ -1311,6 +1326,7 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
         auto* snd = x.createNewChildElement ("Sound");
         snd->setAttribute ("resampler", playlist.highQuality.load() ? "sinc" : "standard");
         snd->setAttribute ("recFormat", recorder.format.load());
+        snd->setAttribute ("recFormatV", 2);   // 2 = the format was saved knowing FLAC is the default
         snd->addChildElement (micPrep.toXml().release());
         for (int b = 0; b < NumBuses; ++b) snd->addChildElement (busSound[b].toXml (b).release());
     }
@@ -1340,7 +1356,8 @@ bool Engine::load()
 
 bool Engine::loadFrom (const juce::XmlElement& root)
 {
-    FlBlobs::folder = sessionFile().getSiblingFile ("session-blobs");
+    FlBlobs::folder = sessionFile().getSiblingFile ("blobs");
+    Storage::setSessionDir (sessionFile().getParentDirectory());
     const auto* x = &root;
     if (auto* d = x->getChildByName ("Devices"))
     {
@@ -1379,7 +1396,9 @@ bool Engine::loadFrom (const juce::XmlElement& root)
     if (auto* snd = x->getChildByName ("Sound"))   // newer sessions only; older ones keep everything off
     {
         playlist.highQuality = snd->getStringAttribute ("resampler") == "sinc";
-        recorder.format = juce::jlimit (0, 3, snd->getIntAttribute ("recFormat", 1));
+        // sessions from before FLAC was the default saved WAV 24-bit (1) without anyone choosing it: they move to FLAC
+        const int savedFmt = juce::jlimit (0, 4, snd->getIntAttribute ("recFormat", Playlist::kDefaultRecFormat));
+        recorder.format = (snd->getIntAttribute ("recFormatV", 1) < 2 && savedFmt == Playlist::RecWav24) ? Playlist::kDefaultRecFormat : savedFmt;
         micPrep.fromXml (snd->getChildByName ("MicPrep"));
         for (auto* e : snd->getChildWithTagNameIterator ("BusSound"))
         {

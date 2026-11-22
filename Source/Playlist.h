@@ -125,18 +125,30 @@ namespace Playlist
     // Writes a finished take (Play Area recordings / grabs) in the chosen format: 0 WAV16, 1 WAV24, 2 WAV32f, 3 FLAC24.
     juce::File writeTake (const juce::String& baseName, const juce::AudioBuffer<float>&, double sampleRate, int format);
 
+// Recording formats, one place for every writer (REC, pad recordings, Play Area renders, CLIP THAT).
+// The numbers are what sessions store (older sessions: 0-3).
+enum RecFormat { RecWav16 = 0, RecWav24 = 1, RecWav32f = 2, RecFlac24 = 3, RecOgg = 4 };
+inline constexpr int kDefaultRecFormat = RecFlac24;   // lossless, about half the size of WAV
+juce::String extensionFor (int format);               // ".flac" / ".wav" / ".ogg"
+juce::String formatName (int format);
+// A writer for `os` (taken over on success). channels 1 or 2.
+std::unique_ptr<juce::AudioFormatWriter> createWriter (std::unique_ptr<juce::OutputStream>& os, double sampleRate, int channels, int format);
+// 1 when both channels carry the same signal (a mono mic duplicated to stereo): written as mono, half the size
+int channelsWorthWriting (const juce::AudioBuffer<float>&);
+
     // Records the (processed) mic into a WAV on a background thread while the transport runs.
     class Recorder
     {
     public:
         Recorder();
         ~Recorder();
-        bool start (const juce::File&, double sampleRate);
+        bool start (const juce::File&, double sampleRate, int channels = 2);   // 1 = a mono source (the mic), written mono
         void write (const juce::AudioBuffer<float>&, int n);   // audio thread
         juce::File stop();                                     // returns the finished file
         bool isRecording() const { return active.load(); }
-        std::atomic<int> format { 1 };   // 0 WAV 16-bit, 1 WAV 24-bit, 2 WAV 32-bit float, 3 FLAC 24-bit
-        juce::String extension() const { return format.load() == 3 ? ".flac" : ".wav"; }
+        std::atomic<int> format { kDefaultRecFormat };   // RecFormat (FLAC 24-bit by default)
+        juce::String extension() const { return extensionFor (format.load()); }
+        std::atomic<double> lastSoundMs { 0.0 };   // the last block that wasn't digital silence (auto-stop)
         double seconds() const { return active.load() ? (juce::Time::getMillisecondCounterHiRes() - startedMs) / 1000.0 : 0.0; }
     private:
         juce::TimeSliceThread thread { "VoxDeck recorder" };

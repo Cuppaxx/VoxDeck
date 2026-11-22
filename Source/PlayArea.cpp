@@ -547,7 +547,7 @@ File PlayAreaComp::renderResult (String& err)
 {
     auto cur = lab.getSample();
     const String base = (cur != nullptr && cur->name.isNotEmpty() ? cur->name : String ("Play Area")) + " (edit) " + Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
-    auto f = lab.renderToWav (Playlist::recordingsFolder(), err, base);
+    auto f = lab.renderToWav (Playlist::recordingsFolder(), err, base, engine.recorder.format.load());
     if (f != File() && onRecordingSaved) onRecordingSaved (f);
     return f;
 }
@@ -603,7 +603,7 @@ void PlayAreaComp::saveAsPad()
     // pad saves live in Recordings too (older ones stay in Documents\VoxDeck\Lab, where their pads point)
     auto cur = lab.getSample();
     const String base = (cur != nullptr && cur->name.isNotEmpty() ? cur->name : String ("Play Area")) + " (pad) " + Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
-    auto f = lab.renderToWav (Playlist::recordingsFolder(), err, base);
+    auto f = lab.renderToWav (Playlist::recordingsFolder(), err, base, engine.recorder.format.load());
     if (f == File()) { setStatus (err, true); return; }
     Pad pad;
     pad.name = f.getFileNameWithoutExtension();

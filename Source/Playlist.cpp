@@ -424,18 +424,54 @@ juce::String takeName (const juce::String& prefix)
     return prefix + " " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
 }
 
+juce::String extensionFor (int format) { return format == RecFlac24 ? ".flac" : format == RecOgg ? ".ogg" : ".wav"; }
+
+juce::String formatName (int format)
+{
+    switch (format)
+    {
+        case RecWav16:  return "WAV 16-bit";
+        case RecWav24:  return "WAV 24-bit";
+        case RecWav32f: return "WAV 32-bit float";
+        case RecOgg:    return "OGG Vorbis (small)";
+        default:        return "FLAC 24-bit (lossless)";
+    }
+}
+
+std::unique_ptr<juce::AudioFormatWriter> createWriter (std::unique_ptr<juce::OutputStream>& os, double sr, int channels, int format)
+{
+    if (os == nullptr) return {};
+    const auto ch = (unsigned) juce::jlimit (1, 2, channels);
+    std::unique_ptr<juce::AudioFormatWriter> w;
+    if (format == RecFlac24)  { juce::FlacAudioFormat flac; w.reset (flac.createWriterFor (os.get(), sr, ch, 24, {}, 0)); }
+    else if (format == RecOgg)
+    {
+        juce::OggVorbisAudioFormat ogg;
+        const auto q = ogg.getQualityOptions();
+        int qi = q.indexOf ("160 kbps"); if (qi < 0) qi = juce::jmax (0, q.size() / 2);
+        w.reset (ogg.createWriterFor (os.get(), sr, ch, 16, {}, qi));
+    }
+    else { juce::WavAudioFormat wav; w.reset (wav.createWriterFor (os.get(), sr, ch, format == RecWav16 ? 16 : format == RecWav32f ? 32 : 24, {}, 0)); }
+    if (w != nullptr) os.release();
+    return w;
+}
+
+int channelsWorthWriting (const juce::AudioBuffer<float>& b)
+{
+    if (b.getNumChannels() < 2) return 1;
+    const float* l = b.getReadPointer (0);
+    const float* r = b.getReadPointer (1);
+    for (int i = 0; i < b.getNumSamples(); ++i) if (std::abs (l[i] - r[i]) > 1.0e-7f) return 2;
+    return 1;
+}
+
 juce::File writeTake (const juce::String& baseName, const juce::AudioBuffer<float>& b, double sr, int format)
 {
-    auto f = recordingsFolder().getNonexistentChildFile (juce::File::createLegalFileName (baseName), format == 3 ? ".flac" : ".wav", false);
+    auto f = recordingsFolder().getNonexistentChildFile (juce::File::createLegalFileName (baseName), extensionFor (format), false);
     std::unique_ptr<juce::OutputStream> os (f.createOutputStream());
     if (os == nullptr) return {};
-    juce::WavAudioFormat wav;
-    juce::FlacAudioFormat flac;
-    const int ch = juce::jmax (1, juce::jmin (2, b.getNumChannels()));
-    std::unique_ptr<juce::AudioFormatWriter> w (format == 3 ? flac.createWriterFor (os.get(), sr, (unsigned) ch, 24, {}, 0)
-                                                            : wav.createWriterFor (os.get(), sr, (unsigned) ch, format == 0 ? 16 : format == 2 ? 32 : 24, {}, 0));
+    auto w = createWriter (os, sr, channelsWorthWriting (b), format);
     if (w == nullptr) { os.reset(); f.deleteFile(); return {}; }
-    os.release();
     w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
     return f;
 }
@@ -444,19 +480,15 @@ juce::File writeTake (const juce::String& baseName, const juce::AudioBuffer<floa
 Recorder::Recorder() { thread.startThread(); }
 Recorder::~Recorder() { stop(); thread.stopThread (2000); }
 
-bool Recorder::start (const juce::File& f, double sampleRate)
+bool Recorder::start (const juce::File& f, double sampleRate, int channels)
 {
     stop();
     f.getParentDirectory().createDirectory();
     std::unique_ptr<juce::OutputStream> os (f.createOutputStream());
     if (os == nullptr) return false;
-    const int fmt = format.load();
-    juce::WavAudioFormat wav;
-    juce::FlacAudioFormat flac;
-    std::unique_ptr<juce::AudioFormatWriter> w (fmt == 3 ? flac.createWriterFor (os.get(), sampleRate, 2, 24, {}, 0)
-                                                         : wav.createWriterFor (os.get(), sampleRate, 2, fmt == 0 ? 16 : fmt == 2 ? 32 : 24, {}, 0));
-    if (w == nullptr) return false;
-    os.release();
+    auto w = createWriter (os, sampleRate, channels, format.load());
+    if (w == nullptr) { os.reset(); f.deleteFile(); return false; }
+    lastSoundMs = juce::Time::getMillisecondCounterHiRes();
     const juce::ScopedLock sl (writerLock);
     writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (w.release(), thread, 65536);
     file = f;
@@ -470,6 +502,8 @@ void Recorder::write (const juce::AudioBuffer<float>& b, int n)
     if (! active.load()) return;
     const juce::ScopedTryLock sl (writerLock);
     if (sl.isLocked() && writer != nullptr) writer->write (b.getArrayOfReadPointers(), n);
+    // runaway protection: when did this take last have anything but digital silence?
+    if (b.getMagnitude (0, 0, n) > 1.0e-5f || (b.getNumChannels() > 1 && b.getMagnitude (1, 0, n) > 1.0e-5f)) lastSoundMs = juce::Time::getMillisecondCounterHiRes();
 }
 
 juce::File Recorder::stop()

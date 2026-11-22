@@ -1,6 +1,16 @@
+#include "Playlist.h"
 #include "ClipThat.h"
 
 ClipThat::ClipThat() = default;
+
+static inline void toInt16 (juce::int16* d, const float* s, int n)
+{
+    for (int i = 0; i < n; ++i) d[i] = (juce::int16) juce::roundToInt (juce::jlimit (-1.0f, 32767.0f / 32768.0f, s[i]) * 32768.0f);
+}
+static inline void toFloat (float* d, const juce::int16* s, int n)
+{
+    for (int i = 0; i < n; ++i) d[i] = (float) s[i] * (1.0f / 32768.0f);
+}
 
 ClipThat::~ClipThat()
 {
@@ -11,7 +21,7 @@ ClipThat::~ClipThat()
 double ClipThat::estimateMb (int secs, double sr, bool withFriends)
 {
     const double frames = (secs + 2.0) * sr;
-    return frames * 2.0 * sizeof (float) * (withFriends ? 2.0 : 1.0) / (1024.0 * 1024.0);
+    return frames * 2.0 * sizeof (juce::int16) * (withFriends ? 2.0 : 1.0) / (1024.0 * 1024.0);
 }
 
 void ClipThat::configure (double sr)
@@ -21,8 +31,11 @@ void ClipThat::configure (double sr)
     auto r = std::make_shared<Rings>();
     r->len = (int) ((seconds.load() + 2.0) * sr);   // 2 s of slack so a grab never reads what the audio thread is overwriting
     r->hasFriends = friendsResolved.load() >= 0;
-    r->you.setSize (2, r->len); r->you.clear();
-    if (r->hasFriends) { r->friends.setSize (2, r->len); r->friends.clear(); }
+    for (int c = 0; c < 2; ++c)
+    {
+        r->you[c].calloc ((size_t) r->len);
+        if (r->hasFriends) r->friends[c].calloc ((size_t) r->len);
+    }
     std::shared_ptr<Rings> old;
     {
         const juce::SpinLock::ScopedLockType sl (lock);
@@ -37,7 +50,7 @@ double ClipThat::megabytes() const
     std::shared_ptr<Rings> r;
     { const juce::SpinLock::ScopedLockType sl (lock); r = rings; }
     if (r == nullptr) return 0.0;
-    return (double) r->len * 2.0 * sizeof (float) * (r->hasFriends ? 2.0 : 1.0) / (1024.0 * 1024.0);
+    return (double) r->len * 2.0 * sizeof (juce::int16) * (r->hasFriends ? 2.0 : 1.0) / (1024.0 * 1024.0);
 }
 
 double ClipThat::bufferedSeconds() const
@@ -71,20 +84,12 @@ void ClipThat::push (const float* yl, const float* yr, const float* fl, const fl
     while (left > 0)
     {
         const int k = juce::jmin (left, r.len - pos);
-        juce::FloatVectorOperations::copy (r.you.getWritePointer (0) + pos, yl + done, k);
-        juce::FloatVectorOperations::copy (r.you.getWritePointer (1) + pos, yr + done, k);
+        toInt16 (r.you[0].get() + pos, yl + done, k);
+        toInt16 (r.you[1].get() + pos, yr + done, k);
         if (r.hasFriends)
         {
-            if (fl != nullptr)
-            {
-                juce::FloatVectorOperations::copy (r.friends.getWritePointer (0) + pos, fl + done, k);
-                juce::FloatVectorOperations::copy (r.friends.getWritePointer (1) + pos, fr + done, k);
-            }
-            else
-            {
-                juce::FloatVectorOperations::clear (r.friends.getWritePointer (0) + pos, k);
-                juce::FloatVectorOperations::clear (r.friends.getWritePointer (1) + pos, k);
-            }
+            if (fl != nullptr) { toInt16 (r.friends[0].get() + pos, fl + done, k); toInt16 (r.friends[1].get() + pos, fr + done, k); }
+            else { std::memset (r.friends[0].get() + pos, 0, sizeof (juce::int16) * (size_t) k); std::memset (r.friends[1].get() + pos, 0, sizeof (juce::int16) * (size_t) k); }
         }
         pos = (pos + k) % r.len; done += k; left -= k;
     }
@@ -111,12 +116,12 @@ bool ClipThat::grab (int wantSeconds, Clip& out) const
         const int k = juce::jmin (left, r->len - pos);
         for (int c = 0; c < 2; ++c)
         {
-            out.you.copyFrom (c, done, r->you, c, pos, k);
-            out.mix.copyFrom (c, done, r->you, c, pos, k);
+            toFloat (out.you.getWritePointer (c) + done, r->you[c].get() + pos, k);
+            out.mix.copyFrom (c, done, out.you, c, done, k);
             if (r->hasFriends)
             {
-                out.friends.copyFrom (c, done, r->friends, c, pos, k);
-                out.mix.addFrom (c, done, r->friends, c, pos, k);
+                toFloat (out.friends.getWritePointer (c) + done, r->friends[c].get() + pos, k);
+                out.mix.addFrom (c, done, out.friends, c, done, k);
             }
         }
         pos = (pos + k) % r->len; done += k; left -= k;
@@ -130,10 +135,7 @@ static bool writeAudio (const juce::File& f, const juce::AudioBuffer<float>& b, 
 {
     std::unique_ptr<juce::OutputStream> os (f.createOutputStream());
     if (os == nullptr) return false;
-    juce::WavAudioFormat wav;
-    juce::FlacAudioFormat flac;
-    std::unique_ptr<juce::AudioFormatWriter> w (format == 3 ? flac.createWriterFor (os.get(), sr, 2, 24, {}, 0)
-                                                            : wav.createWriterFor (os.get(), sr, 2, format == 0 ? 16 : format == 2 ? 32 : 24, {}, 0));
+    auto w = Playlist::createWriter (os, sr, Playlist::channelsWorthWriting (b), format);
     if (w == nullptr) { os.reset(); f.deleteFile(); return false; }
     os.release();
     const bool ok = w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
@@ -146,7 +148,7 @@ juce::File ClipThat::save (const Clip& c, const juce::File& folder, const juce::
     if (c.mix.getNumSamples() <= 0) return {};
     folder.createDirectory();
     const auto base = juce::File::createLegalFileName (baseName.isNotEmpty() ? baseName : clipName());
-    const juce::String ext = format == 3 ? ".flac" : ".wav";
+    const juce::String ext = Playlist::extensionFor (format);
     auto f = folder.getNonexistentChildFile (base, ext, false);
     if (! writeAudio (f, c.mix, c.rate, format)) return {};
     if (stems.load())

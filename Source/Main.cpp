@@ -5,6 +5,7 @@
 #include "Style.h"
 #include "Anim.h"
 #include "CrashHandler.h"
+#include "Storage.h"
 std::size_t processPrivateBytes();   // ProcStats.cpp
 extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow (unsigned long processId);   // user32
 #include "SetupWizard.h"
@@ -900,6 +901,9 @@ public:
     void markRunning()
     {
         if (runFlag != juce::File()) runFlag.replaceWithText ("running");
+        // bounded footprint: dump / backup / log caps, and (only if the user switched it on) keep-under for Recordings
+        Storage::housekeeping();
+        if (auto* m = main()) if (Storage::settings().keepUnderOn) Storage::enforceKeepUnder (m->filesInUse());
         if (auto* mc = main())
             if (mc->engine.recoveredFromBackup)
             {
@@ -966,7 +970,7 @@ public:
     void shutdown() override
     {
         splash.reset(); tray.reset(); offscreen.reset(); window.reset(); Animator::get().shutdown();
-        if (runFlag != juce::File()) runFlag.deleteFile();   // a clean exit
+        if (runFlag != juce::File()) { runFlag.deleteFile(); Storage::clearTempOnExit(); }   // a clean exit
     }
     void systemRequestedQuit() override { quit(); }
     void anotherInstanceStarted (const juce::String& cmd) override

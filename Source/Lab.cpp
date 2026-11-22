@@ -1,4 +1,5 @@
 #include "Lab.h"
+#include "Playlist.h"
 
 void LabParams::reset()
 {
@@ -396,7 +397,7 @@ bool Lab::loadFile (const juce::File& f, juce::AudioFormatManager& fm, juce::Str
 
 void Lab::getPlayheads (std::vector<float>& out) const { proc.getPlayheads (nullptr, out); }
 
-juce::File Lab::renderToWav (const juce::File& folder, juce::String& err, const juce::String& fileBase)
+juce::File Lab::renderToWav (const juce::File& folder, juce::String& err, const juce::String& fileBase, int format)
 {
     auto s = getSample();
     if (s == nullptr) { err = "Nothing loaded"; return {}; }
@@ -442,13 +443,11 @@ juce::File Lab::renderToWav (const juce::File& folder, juce::String& err, const 
 
     folder.createDirectory();
     auto name = juce::File::createLegalFileName (s->name.isEmpty() ? juce::String ("lab") : s->name);
-    auto file = folder.getNonexistentChildFile (fileBase.isNotEmpty() ? juce::File::createLegalFileName (fileBase) : name + " (lab)", ".wav", false);
-    juce::WavAudioFormat wav;
+    auto file = folder.getNonexistentChildFile (fileBase.isNotEmpty() ? juce::File::createLegalFileName (fileBase) : name + " (lab)", Playlist::extensionFor (format), false);
     std::unique_ptr<juce::OutputStream> os (file.createOutputStream());
     if (os == nullptr) { err = "Can't write " + file.getFullPathName(); return {}; }
-    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, 24, {}, 0));
-    if (w == nullptr) { err = "WAV writer failed"; return {}; }
-    os.release();
+    auto w = Playlist::createWriter (os, sr, Playlist::channelsWorthWriting (tmp.buf), format);
+    if (w == nullptr) { os.reset(); file.deleteFile(); err = "Couldn't create the file writer"; return {}; }
     w->writeFromAudioSampleBuffer (tmp.buf, 0, tmp.buf.getNumSamples());
     return file;
 }

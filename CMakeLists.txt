@@ -111,6 +111,8 @@ target_sources(VoxDeck PRIVATE
     Source/ControlTest.cpp
     Source/SetupWizard.cpp
     Source/Tour.cpp
+    Source/Storage.cpp
+    Source/StorageUi.cpp
     Source/VxCore.cpp
     Source/VxUi.cpp
     Source/VxEq.cpp

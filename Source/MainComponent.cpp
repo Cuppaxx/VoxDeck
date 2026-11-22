@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "Storage.h"
 #include "Bridge.h"
 #include "PluginManager.h"
 #include "MicStartersUi.h"
@@ -3928,8 +3929,19 @@ void MainComponent::startPlayback()
         const char* prefixes[] = { "Mic take", "Sounds take", "Mic+Sounds take", "B1 take", "Play Area take" };
         auto f = dir.getNonexistentChildFile (Playlist::takeName (prefixes[jlimit (0, 4, engine.recordSource.load())]), engine.recorder.extension(), false);
         recStartBeat = pl.positionBeats();
-        if (! engine.recorder.start (f, engine.currentRate()))
+        // the mic on its own is mono unless you picked a stereo pair: then the take is mono too (half the size)
+        const bool micOnly = engine.recordSource.load() == 0;
+        const int channels = micOnly && engine.devices.micChannels != 2 ? 1 : 2;
+        // runaway protection: don't even start with under 1 GB free
+        if (Storage::freeBytes (dir) < Storage::kStopBelow)
+        {
+            tip ("disk-full", Tips::RoutingWarnings, "Not recording: less than 1 GB free on " + dir.getVolumeLabel() + " (" + dir.getFullPathName().substring (0, 2) + ")", 3, 6.0);
+            recArmed = false;
+        }
+        else if (! engine.recorder.start (f, engine.currentRate(), channels))
             toolbar.setHint ("Couldn't start recording to " + f.getFullPathName());
+        else
+            recSilenceWarned = recDiskWarned = false;
     }
     pl.play();
 }
@@ -4030,6 +4042,7 @@ void MainComponent::showMenu()
     m.addItem (12, "Intro tick sound (quiet, A1 only)", engine.showIntro, engine.introTick);
     m.addItem (13, "Playful sounds", true, engine.funSounds);
     m.addItem (18, "Tips & hints...");
+    m.addItem (43, "Storage...  (disk space, clean up)");
     m.addItem (7, "Reduce animations", true, engine.reduceAnimations);
     m.addItem (11, "Minimise to tray", true, engine.minimiseToTray);
     m.addSeparator();
@@ -4046,6 +4059,7 @@ void MainComponent::showMenu()
         else if (r == 21 || r == 22) setSkin (r - 21);
         else if (r == 14) panic();
         else if (r == 18) openTipsSettings();
+        else if (r == 43) openStorage();
         else if (r == 15) exportSettings();
         else if (r == 16) importSettings();
         else if (r == 9) openSoundSettings();
@@ -4489,9 +4503,15 @@ namespace
             resampler.setSelectedId (engine.playlist.highQuality.load() ? 2 : 1, dontSendNotification);
             resampler.setTooltip ("How playlist clips are resampled when their rate or pitch differs from the device. Sinc is cleaner and uses a little more CPU.");
             resampler.onChange = [this] { engine.playlist.highQuality = resampler.getSelectedId() == 2; engine.markDirty(); };
-            recFmt.addItemList ({ "WAV 16-bit", "WAV 24-bit", "WAV 32-bit float", "FLAC 24-bit (lossless)" }, 1);
-            recFmt.setSelectedId (engine.recorder.format.load() + 1, dontSendNotification);
-            recFmt.setTooltip ("File format for REC in the toolbar");
+            // FLAC (default), WAV 24-bit, OGG Vorbis; the older WAV 16 / 32-bit float only show when a session uses them
+            {
+                const int cur = engine.recorder.format.load();
+                for (int f : { (int) Playlist::RecFlac24, (int) Playlist::RecWav24, (int) Playlist::RecOgg })
+                    recFmt.addItem (Playlist::formatName (f), f + 1);
+                if (cur == Playlist::RecWav16 || cur == Playlist::RecWav32f) recFmt.addItem (Playlist::formatName (cur), cur + 1);
+                recFmt.setSelectedId (cur + 1, dontSendNotification);
+            }
+            recFmt.setTooltip ("# RECORDING FORMAT\nFor REC takes, pad recordings, Play Area renders and CLIP THAT.\n@g|FLAC 24-bit (lossless)|about 6 MB / min mono\n@d|WAV 24-bit|8.2 MB / min mono\n@d|OGG Vorbis 160 kbps|about 1.2 MB / min\n~Mono sources (your mic) are written mono.");
             recFmt.onChange = [this] { engine.recorder.format = recFmt.getSelectedId() - 1; engine.markDirty(); };
             for (auto* c : { &rate, &resampler, &recFmt }) addAndMakeVisible (c);
 
@@ -5133,6 +5153,7 @@ void MainComponent::timerCallback()
         return;
     }
     toastComp.tick();
+    storageTick();
     coachChip.tick();
     {
         // interfaces come and go (unplugged, driver restarted, rate changed in its own panel): say so, keep running
@@ -5885,8 +5906,9 @@ String MainComponent::fuzzStep (Random& r, const Array<int>& only)
         return fs;
     };
     auto& arr = engine.arrangement;
-    switch (only.isEmpty() ? r.nextInt (38) : only[r.nextInt (only.size())])
+    switch (only.isEmpty() ? r.nextInt (39) : only[r.nextInt (only.size())])
     {
+        case 38: openStorage(); return "storage page";
         case 32:
         {
             const int k = r.nextInt (3);

@@ -1,3 +1,6 @@
+#include "Playlist.h"
+#include "ClipThat.h"
+#include "Storage.h"
 #include "Tips.h"
 #include "Metronome.h"
 #include "EffectorLite.h"
@@ -826,7 +829,8 @@ int runSelfTest (const String& flpPath, const File& logFile)
         String hash;
         XmlElement a ("FlNative");
         FlBlobs::write (a, big, hash);
-        const bool side = a.hasAttribute ("blob") && a.getAllSubText().isEmpty() && FlBlobs::folder.getChildFile (hash + ".bin").getSize() == (int64) big.getSize();
+        const auto sideFile = FlBlobs::folder.getChildFile (hash + ".bin");   // zlib-compressed in the store
+        const bool side = a.hasAttribute ("blob") && a.getAllSubText().isEmpty() && sideFile.existsAsFile() && sideFile.getSize() < (int64) big.getSize();
         String h2; const auto back = FlBlobs::read (a, h2);
         const bool same = back == big && h2 == hash;
         const double t0 = Time::getMillisecondCounterHiRes();
@@ -848,6 +852,91 @@ int runSelfTest (const String& flpPath, const File& logFile)
     if (! runExtrasSelfTest (engine, out)) bad = true;   // pad normalize, clip that, scenes, mic safety
     out ("Control (registry, MIDI, local API):");
     if (! runControlChecks (out)) bad = true;
+    {
+        // disk footprint: MB per minute for each format and source, Clip That RAM, session size with the FL chain, housekeeping caps
+        StringArray res; bool ok = true;
+        const auto dir = logFile.getParentDirectory().getChildFile ("storage-test");
+        dir.deleteRecursively(); dir.createDirectory();
+        const double sr = 48000.0; const int len = (int) (sr * 20.0);
+        // a voice-like test signal: band-limited noise in syllables with pauses (a mic take), and a stereo music-like one
+        AudioBuffer<float> voice (2, len), music (2, len);
+        Random rnd (7); float lp = 0.0f, lp2 = 0.0f;
+        for (int i = 0; i < len; ++i)
+        {
+            const double t = i / sr;
+            const float env = (float) (std::fmod (t, 0.6) < 0.35 && std::fmod (t, 5.0) < 3.8 ? 0.25 * std::sin (MathConstants<double>::pi * std::fmod (t, 0.6) / 0.35) : 0.0);
+            lp += 0.25f * ((rnd.nextFloat() * 2.0f - 1.0f) - lp);
+            const float v = env * (lp + 0.6f * (float) std::sin (MathConstants<double>::twoPi * 140.0 * t));
+            voice.setSample (0, i, v); voice.setSample (1, i, v);
+            lp2 += 0.1f * ((rnd.nextFloat() * 2.0f - 1.0f) - lp2);
+            music.setSample (0, i, 0.3f * (float) std::sin (MathConstants<double>::twoPi * 220.0 * t) + 0.2f * lp2);
+            music.setSample (1, i, 0.3f * (float) std::sin (MathConstants<double>::twoPi * 330.0 * t) + 0.2f * lp2);
+        }
+        auto mbPerMin = [&] (const AudioBuffer<float>& b, int fmt, int& chOut) -> double
+        {
+            auto f = dir.getChildFile ("t" + String (fmt) + String (b.getNumChannels()) + Playlist::extensionFor (fmt));
+            f.deleteFile();
+            std::unique_ptr<OutputStream> os (f.createOutputStream());
+            chOut = Playlist::channelsWorthWriting (b);
+            auto w = Playlist::createWriter (os, sr, chOut, fmt);
+            if (w == nullptr) return -1.0;
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            w.reset();
+            return (double) f.getSize() / (1024.0 * 1024.0) * (60.0 / 20.0);
+        };
+        for (int fmt : { (int) Playlist::RecFlac24, (int) Playlist::RecWav24, (int) Playlist::RecOgg })
+        {
+            int chV = 0, chM = 0;
+            const double v = mbPerMin (voice, fmt, chV), m = mbPerMin (music, fmt, chM);
+            res.add (Playlist::formatName (fmt) + ": mic " + String (v, 2) + " MB/min (" + String (chV) + " ch), stereo " + String (m, 2) + " MB/min");
+            ok &= v > 0.0 && m > 0.0 && chV == 1 && chM == 2;
+        }
+        res.add ("CLIP THAT RAM (16-bit, you + friends): 30 s " + String (ClipThat::estimateMb (30, sr, true), 1) + " MB, 60 s " + String (ClipThat::estimateMb (60, sr, true), 1)
+                 + " MB, 120 s " + String (ClipThat::estimateMb (120, sr, true), 1) + " MB (you only: " + String (ClipThat::estimateMb (60, sr, false), 1) + " MB at 60 s)");
+        ok &= ClipThat::estimateMb (60, sr, true) < 30.0;
+
+        // the session with this run's FL chain: blobs in the sidecar vs everything inline
+        {
+            const auto saved = FlBlobs::folder;
+            FlBlobs::folder = dir.getChildFile ("blobs");
+            auto side = engine.buildSession();
+            const auto sideKb = side->toString().getNumBytesAsUTF8() / 1024;
+            FlBlobs::inlineAll = true;
+            auto inl = engine.buildSession();
+            FlBlobs::inlineAll = false;
+            const auto inlKb = inl->toString().getNumBytesAsUTF8() / 1024;
+            res.add ("session.xml with the FL chain: " + String ((int) sideKb) + " KB (blobs in the store, zlib), " + String ((int) inlKb) + " KB inline");
+            ok &= sideKb <= inlKb;
+            FlBlobs::folder = saved;
+        }
+
+        // housekeeping caps on a scratch "app data" folder
+        {
+            const auto app = dir.getChildFile ("appdata");
+            app.getChildFile ("crashes").createDirectory();
+            for (int i = 0; i < 8; ++i)
+            {
+                auto d = app.getChildFile ("crashes").getChildFile ("VoxDeck-" + String (i) + ".dmp"); d.replaceWithText ("x");
+                d.setLastModificationTime (Time::getCurrentTime() - RelativeTime::hours (i)); d.withFileExtension ("txt").replaceWithText ("x");
+            }
+            for (int i = 0; i < 13; ++i) { auto b = app.getChildFile ("session.before-" + String (i) + ".xml"); b.replaceWithText ("x"); b.setLastModificationTime (Time::getCurrentTime() - RelativeTime::hours (i)); }
+            { MemoryBlock big (6 * 1024 * 1024, true); app.getChildFile ("voxdeck.log").replaceWithData (big.getData(), big.getSize()); }
+            Storage::setSessionDir (app);
+            Storage::housekeeping();
+            const int dumps = app.getChildFile ("crashes").findChildFiles (File::findFiles, false, "*.dmp").size();
+            const int befores = app.findChildFiles (File::findFiles, false, "session.before-*.xml").size();
+            const bool rotated = app.getChildFile ("voxdeck.log.1").existsAsFile() && ! app.getChildFile ("voxdeck.log").existsAsFile();
+            const bool newestKept = app.getChildFile ("crashes").getChildFile ("VoxDeck-0.dmp").existsAsFile();
+            res.add ("housekeeping: dumps 8 -> " + String (dumps) + ", session.before 13 -> " + String (befores) + ", 6 MB log rotated " + (rotated ? "yes" : "no"));
+            ok &= dumps == 5 && befores == 10 && rotated && newestKept;
+            Storage::setSessionDir (engine.sessionFile().getParentDirectory());
+        }
+        dir.deleteRecursively();
+        out ("Storage:");
+        for (auto& l : res) out ("  " + l);
+        out (String ("Storage: ") + (ok ? "ok" : "FAIL"));
+        if (! ok) bad = true;
+    }
     out ("ASIO drivers: " + Engine::asioDriverNames().joinIntoString (" | "));
     out ("Formats: " + [&] { String s; for (auto* f : PluginHost::get().formats.getFormats()) s << f->getName() << " "; return s; }());
     engine.micChain.clear();

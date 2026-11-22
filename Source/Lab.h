@@ -112,7 +112,7 @@ public:
     double recordingSeconds() const;
 
     // Render the region with current settings and write a WAV. Returns the file or {} on failure.
-    juce::File renderToWav (const juce::File& folder, juce::String& err, const juce::String& fileBase = {});
+    juce::File renderToWav (const juce::File& folder, juce::String& err, const juce::String& fileBase = {}, int format = 1);   // Playlist::RecFormat
 
 private:
     struct Ring
