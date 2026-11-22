@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "MainComponent.h"
 #include "SelfTest.h"
+#include "PluginManager.h"
 #include "Style.h"
 #include "Anim.h"
 
@@ -348,11 +349,22 @@ public:
     {
         // test modes run headless next to a normal running copy
         const auto cmd = getCommandLineParameters();
-        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest");
+        return cmd.contains ("--scan-plugin") || cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest");
     }
 
     void initialise (const juce::String& cmd) override
     {
+        if (cmd.contains ("--scan-plugin"))
+        {
+            // child process of the plugin scanner: describe one file, write the result, exit (a crash only ends this process)
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            args.trim(); args.removeEmptyStrings();
+            for (auto& a : args) a = a.unquoted();
+            const int i = args.indexOf ("--scan-plugin");
+            setApplicationReturnValue (PluginManager::runScanChild (args[i + 1], juce::File (args[i + 2])));
+            quit();
+            return;
+        }
         if (cmd.contains ("--make-icons"))
         {
             auto args = juce::StringArray::fromTokens (cmd, true);

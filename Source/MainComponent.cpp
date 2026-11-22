@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "PluginManager.h"
 #include "Anim.h"
 #include "VoiceFx.h"
 
@@ -1730,9 +1731,28 @@ void ChainComp::Row::resized()
 
 ChainComp::ChainComp (Engine& e) : engine (e)
 {
-    add.onClick = [this] { showAddMenu(); };
-    addFx.setTooltip ("VoxDeck's rebuild of FL's Effector (distort, lo-fi, flanger, vox, grain...)");
-    addFx.onClick = [this] { if (chain) { chain->add (chain->makeEffectorSlot()); rebuild(); } };
+    {
+        // + ADD PLUGIN: the searchable picker (scanned plugins, favourites first, VX effects too); + VOXDECK FX: the built-in suite
+        Component::SafePointer<ChainComp> sp (this);
+        auto addVx = [sp] (const String& id)
+        {
+            if (sp == nullptr || sp->chain == nullptr) return;
+            if (auto s = sp->chain->makeVxSlot (id)) { sp->chain->add (s); sp->rebuild(); sp->openEditor (sp->chain->size() - 1); }
+        };
+        auto addDesc = [sp] (const PluginDescription& d)
+        {
+            if (sp == nullptr || sp->chain == nullptr) return;
+            String err;
+            auto slot = sp->chain->makePluginSlot (d, err);
+            sp->chain->add (slot);
+            sp->rebuild();
+            sp->openEditor (sp->chain->size() - 1);
+        };
+        add.setTooltip ("Add a VST / VST3 plugin: type to search, favourites first. FIND PLUGINS... scans your folders.");
+        add.onClick = [this, addDesc, addVx] { if (chain) showPluginPicker (add, addDesc, addVx); };
+        addFx.setTooltip ("VoxDeck's own effects: EQ, compressor, gate, de-esser, limiter, reverb, echo, saturation, voice changer and tuner. No plugins needed.");
+        addFx.onClick = [this, addVx] { if (chain) showVxMenu (addFx, addVx, [this] { if (chain) { chain->add (chain->makeEffectorSlot()); rebuild(); } }); };
+    }
     power.setClickingTogglesState (true);
     power.setToggleState (true, dontSendNotification);
     power.setColour (TextButton::buttonOnColourId, Theme::good.darker (0.15f));
@@ -3527,6 +3547,7 @@ void MainComponent::showMenu()
     m.addItem (1, "Import FL project...");
     m.addItem (2, "Audio devices & hotkeys...");
     m.addItem (9, "Sound settings...");
+    m.addItem (14, "Find plugins...  (plugin manager)");
     m.addSeparator();
     m.addItem (3, "Close all plugin windows");
     m.addItem (4, "Save now  (Ctrl+S)");
@@ -3557,6 +3578,7 @@ void MainComponent::showMenu()
         else if (r == 8) showAbout();
         else if (r == 21 || r == 22) setSkin (r - 21);
         else if (r == 9) openSoundSettings();
+        else if (r == 14) showPluginManager (getTopLevelComponent());
         else if (r == 12) { engine.introTick = ! engine.introTick; saveUiState(); engine.markDirty(); }
         else if (r == 13) { engine.funSounds = ! engine.funSounds; saveUiState(); engine.markDirty(); }
         else if (r == 11) { engine.minimiseToTray = ! engine.minimiseToTray; saveUiState(); engine.markDirty(); }

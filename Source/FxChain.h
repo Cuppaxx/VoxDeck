@@ -79,6 +79,7 @@ public:
     std::shared_ptr<FxSlot> makeEffectorSlot();
     std::shared_ptr<FxSlot> makeGainSlot (float db);   // simple volume stage (e.g. an FL insert fader)
     std::shared_ptr<FxSlot> makeVoiceFxSlot (int preset);   // built-in voice preset (Studio / Radio / Phone ...)
+    std::shared_ptr<FxSlot> makeVxSlot (const juce::String& vxId);   // VoxDeck FX suite ("eq", "comp", ...); kind "vx.<id>"
     std::shared_ptr<FxSlot> findKind (const juce::String& kind) const;
     void preparePlugin (FxSlot&);
     // switching a plugin off unloads it (its state is kept); switching it on loads it again

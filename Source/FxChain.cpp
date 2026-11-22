@@ -1,6 +1,7 @@
 #include "FxChain.h"
 #include "EffectorLite.h"
 #include "VoiceFx.h"
+#include "VxCore.h"
 #include "Style.h"
 
 PluginHost& PluginHost::get()
@@ -424,6 +425,17 @@ std::shared_ptr<FxSlot> FxChain::makeVoiceFxSlot (int preset)
     return s;
 }
 
+std::shared_ptr<FxSlot> FxChain::makeVxSlot (const juce::String& vxId)
+{
+    auto proc = vx::create (vxId);
+    if (proc == nullptr) return nullptr;
+    auto s = std::make_shared<FxSlot>();
+    s->kind = "vx." + vxId;
+    s->name = proc->getName();
+    s->proc = std::move (proc);
+    return s;
+}
+
 std::shared_ptr<FxSlot> FxChain::findKind (const juce::String& kind) const
 {
     const juce::ScopedLock sl (lock);
@@ -488,6 +500,15 @@ void FxChain::fromXml (const juce::XmlElement& xml)
         else if (kind == "gain")
         {
             s = makeGainSlot (0.0f);   // real value comes from the saved state below
+        }
+        else if (kind.startsWith ("vx."))
+        {
+            s = makeVxSlot (kind.substring (3));
+            if (s == nullptr)   // a session from a newer build: keep the slot and its state, pass audio through
+            {
+                s = std::make_shared<FxSlot>();
+                s->kind = kind; s->name = kind; s->loadError = "This VoxDeck effect isn't in this version";
+            }
         }
         else
         {

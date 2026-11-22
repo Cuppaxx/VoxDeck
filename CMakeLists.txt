@@ -38,7 +38,16 @@ target_sources(VoxDeck PRIVATE
     Source/ProcStats.cpp
     Source/Metronome.cpp
     Source/MainComponent.cpp
-    Source/SelfTest.cpp)
+    Source/SelfTest.cpp
+    Source/VxCore.cpp
+    Source/VxUi.cpp
+    Source/VxEq.cpp
+    Source/VxDynamics.cpp
+    Source/VxSpace.cpp
+    Source/VxSaturate.cpp
+    Source/VxPitch.cpp
+    Source/VxSelfTest.cpp
+    Source/PluginManager.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 

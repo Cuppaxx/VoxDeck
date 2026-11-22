@@ -57,6 +57,9 @@ bool padWavesSelfCheck (const File&, String&);   // MainComponent.cpp
 
 int runSelfTest (const String& flpPath, const File& logFile)
 {
+    if (flpPath == "vx") return runVxSelfTest (logFile);
+    if (flpPath == "vxsnap") return runVxSnapshots (logFile);
+    if (flpPath == "plugins") return runPluginScanTest (logFile);
     StringArray log;
     auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
 

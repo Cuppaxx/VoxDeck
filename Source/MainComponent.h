@@ -199,7 +199,7 @@ private:
     FxChain* chain = nullptr;
     juce::String title;
     juce::OwnedArray<Row> rows;
-    juce::TextButton add { "+ ADD PLUGIN" }, addFx { "+ EFFECTOR" };
+    juce::TextButton add { "+ ADD PLUGIN" }, addFx { "+ VOXDECK FX" };
     juce::TextButton power { "INSERT ON" };   // the insert's on/off key (off = everything passes dry)
     juce::TextButton lowLat { "LOW LAT" };      // plugin lookahead / oversampling off
     juce::String flash; juce::uint32 flashUntil = 0;   // a short message in the status line
