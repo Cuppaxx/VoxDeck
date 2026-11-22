@@ -6,3 +6,4 @@ installer/obj/
 *.exe
 build.log
 *.user
+build-dbg/
