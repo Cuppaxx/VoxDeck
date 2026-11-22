@@ -318,6 +318,12 @@ VoxDeck isn't tied to one interface (AudioBox, Apollo, Focusrite, RME, MOTU...):
 - **AUTO-DUCK** (the DUCK key in HARDWARE OUT): while you talk, the strips you pick (music, game, Discord...) drop by the depth you set. You set the threshold, attack and release, and a meter shows the reduction. The key shows the reduction live.
 - **Keyboard shortcuts:** press **?** or **F1** for the overlay.
 - **Toasts:** anything that just happened (saved, exported, panic) shows once at the bottom centre.
+- **Tips & hints (Menu > Tips & hints...):**
+  - Every tip, hint, coaching line and toast can be switched off.
+  - There's a master switch, plus a switch per category: Tour & first-run, Mic coaching, Mic safety, Plugin notices, Routing warnings, Toasts and Hover tooltips. Hover tooltips also have a delay setting.
+  - Each tip has its own HIDE THIS (don't show again) and a TIPS... link to its category. Reset dismissed tips brings them all back.
+  - The safety warnings (talking while muted, feedback loops, a lost interface) stay on unless you switch them off themselves, and the page says so in red when they're off.
+  - Switching a tip off never switches its feature off.
 - **Safe mode:** hold **Shift** while VoxDeck starts (or run it with `--safe`). Plugins that were on stay unloaded, but they're still saved as on. Switch one on to load it.
 - **Crash recovery:**
   - If VoxDeck didn't close properly, it tells you at the next start; your setup is the last autosave.

@@ -1,4 +1,5 @@
 #pragma once
+#include "Tips.h"
 #include <JuceHeader.h>
 #include "Engine.h"
 #include "PlayArea.h"
@@ -316,14 +317,21 @@ private:
 class ToastComp : public juce::Component
 {
 public:
-    ToastComp() { setInterceptsMouseClicks (false, false); }
-    void show (const juce::String& text, int kind, double seconds);   // kind: 0 info, 1 ok, 2 warning, 3 alarm
+    ToastComp() { setInterceptsMouseClicks (true, false); }
+    // kind: 0 info, 1 ok, 2 warning, 3 alarm. id: the tip's own "Don't show again"; category: its TIPS link
+    void show (const juce::String& text, int kind, double seconds, const juce::String& id = {}, int category = Tips::Toasts);
     void tick();
     void paint (juce::Graphics&) override;
+    bool hitTest (int x, int y) override { return hideRect.contains (x, y) || tipsRect.contains (x, y); }   // the rest clicks through
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    std::function<void (int category)> onOpenTips;
 private:
-    juce::String text;
-    int kind = 0;
+    juce::String text, id;
+    int kind = 0, category = Tips::Toasts;
     double shownAt = 0.0, hold = 2.6;
+    juce::Rectangle<int> hideRect, tipsRect;
 };
 
 // Keyboard shortcuts overlay (? / F1).
@@ -356,7 +364,14 @@ public:
     static inline std::function<void (const juce::String&)> loadStep;   // the intro splash shows these while we load
     void showAbout();
     void setSkin (int skin);   // 0 Studio, 1 Classic: live, everything repaints
-    void toast (const juce::String& text, int kind = 0, double seconds = 2.6);
+    // Feedback for something that just happened. Goes through Tips (Toasts); essential = errors from what you just did, always shown.
+    void toast (const juce::String& text, int kind = 0, double seconds = 2.6, bool essential = false);
+    // A tip / hint / warning: shown only if Tips allows its category and id; it gets "Don't show again" + a TIPS link.
+    // Every part of the app (wizard, tour, mic coach, plugin notices...) shows its tips through this.
+    bool tip (const juce::String& id, Tips::Category, const juce::String& text, int kind = 0, double seconds = 5.0);
+    void openTipsSettings (int highlightCategory = -1);
+    juce::Image renderTipsSettings (int highlightCategory);   // snapshots
+    static inline juce::String startupNoticeId;
     void showShortcuts();
     void panic();   // stop the transport, every sound and preview; mute the mic
     void openDuck (juce::Component& from);
@@ -442,5 +457,11 @@ private:
     ToastComp toastComp;
     ShortcutOverlay shortcuts { engine };
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
-    juce::TooltipWindow tips { this, 600 };
+    // hover tooltips: Settings > Tips & hints decides the delay, or turns them off
+    struct VoxTooltipWindow : juce::TooltipWindow
+    {
+        using juce::TooltipWindow::TooltipWindow;
+        juce::String getTipFor (juce::Component& c) override { return Tips::get().allowed (Tips::HoverTooltips) ? juce::TooltipWindow::getTipFor (c) : juce::String(); }
+    };
+    VoxTooltipWindow tips { this, 600 };
 };

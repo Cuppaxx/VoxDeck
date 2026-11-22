@@ -1,3 +1,4 @@
+#include "Tips.h"
 #include "Metronome.h"
 #include "EffectorLite.h"
 #include "SoundFx.h"
@@ -746,6 +747,31 @@ int runSelfTest (const String& flpPath, const File& logFile)
             res.add ("192k 40 kHz alias " + String (Decibels::gainToDecibels (lv / 0.5), 0) + " dB " + (aaOk ? "ok" : "FAIL")); ok &= aaOk;
         }
         out ("Interfaces: " + res.joinIntoString (", ") + (ok ? "  ok" : "  FAIL"));
+        if (! ok) bad = true;
+    }
+    {
+        // Tips: master vs safety, per-id dismissal, persistence (and nothing changes for older sessions)
+        auto& t = Tips::get();
+        auto saved = t.toXml();
+        bool ok = true;
+        t.fromXml (nullptr);
+        ok &= t.allowed (Tips::MicCoaching, "x") && t.allowed (Tips::MicSafety);
+        t.setAll (false);
+        ok &= ! t.allowed (Tips::MicCoaching) && ! t.allowed (Tips::Toasts) && t.allowed (Tips::MicSafety) && t.allowed (Tips::RoutingWarnings);   // safety keeps going
+        t.setCategory (Tips::MicSafety, false);
+        ok &= ! t.allowed (Tips::MicSafety);
+        t.setAll (true); t.setCategory (Tips::MicSafety, true);
+        t.dismiss ("yeti-side");
+        ok &= ! t.allowed (Tips::MicCoaching, "yeti-side") && t.allowed (Tips::MicCoaching, "other");
+        t.setCategory (Tips::HoverTooltips, false); t.tooltipDelayMs = 300;
+        auto x = t.toXml();
+        t.fromXml (nullptr);
+        t.fromXml (x.get());
+        ok &= t.isDismissed ("yeti-side") && ! t.on[Tips::HoverTooltips] && t.tooltipDelayMs == 300 && t.all;
+        t.resetDismissed();
+        ok &= t.allowed (Tips::MicCoaching, "yeti-side");
+        t.fromXml (saved.get());
+        out (String ("Tips: master / safety / dismiss / persistence ") + (ok ? "ok" : "FAIL"));
         if (! ok) bad = true;
     }
     out ("ASIO drivers: " + Engine::asioDriverNames().joinIntoString (" | "));

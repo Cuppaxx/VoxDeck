@@ -3166,6 +3166,14 @@ MainComponent::MainComponent()
     hwOut->onDuck = [this] (Component& c) { openDuck (c); };
     engine.onPanic = [this] { panic(); };
     addChildComponent (toastComp);
+    toastComp.onOpenTips = [this] (int cat) { openTipsSettings (cat); };
+    tips.setMillisecondsBeforeTipAppears (Tips::get().tooltipDelayMs);
+    Tips::get().onChange = [this]
+    {
+        tips.setMillisecondsBeforeTipAppears (Tips::get().tooltipDelayMs);
+        if (! Tips::get().allowed (Tips::HoverTooltips)) tips.hideTip();
+        engine.markDirty();
+    };
     addChildComponent (shortcuts);
     hwOut->onTuneBuffer = [this] { openBufferTuner(); };
     hwOut->onMeasureLatency = [this] { openLatencyMeter(); };
@@ -3235,6 +3243,7 @@ MainComponent::MainComponent()
 
 MainComponent::~MainComponent()
 {
+    Tips::get().onChange = nullptr;
     toolWin.reset();
     soundWin.reset();
     stopTimer();
@@ -3276,10 +3285,11 @@ void MainComponent::firstRunSetup()
             chain.setChain (&engine.micChain, "MIC FX CHAIN");
             board.rebuild();
             refreshAll();
-            showReport ("Welcome to VoxDeck - your FL setup was imported", notes);
+            if (Tips::get().allowed (Tips::TourFirstRun, "welcome-report")) showReport ("Welcome to VoxDeck - your FL setup was imported", notes);
             return;
         }
     }
+    if (Tips::get().allowed (Tips::TourFirstRun, "welcome-report"))
     showReport ("Welcome to VoxDeck", { "No FL SETTINGS project was found automatically.", "Use IMPORT FL PROJECT to choose one, and SETTINGS to pick devices." });
 }
 
@@ -3418,7 +3428,7 @@ void MainComponent::setMode (int m)
     if (changed && mode == ToolbarComp::ModeMix && m != ToolbarComp::ModeMix && deckOpen && getHeight() > 0 && getHeight() < 800 && ! headless)
     {
         deckOpen = false;
-        toast ("Mixer folded to give the workspace room - F9 or MIXER brings it back", 0, 3.5);
+        tip ("deck-autofold", Tips::Toasts, "Mixer folded to give the workspace room - F9 or MIXER brings it back", 0, 4.0);
     }
     mode = m;
     applyMode();
@@ -3606,6 +3616,7 @@ void MainComponent::showMenu()
     m.addItem (6, "Show intro on startup", true, engine.showIntro);
     m.addItem (12, "Intro tick sound (quiet, A1 only)", engine.showIntro, engine.introTick);
     m.addItem (13, "Playful sounds", true, engine.funSounds);
+    m.addItem (17, "Tips & hints...");
     m.addItem (7, "Reduce animations", true, engine.reduceAnimations);
     m.addItem (11, "Minimise to tray", true, engine.minimiseToTray);
     m.addSeparator();
@@ -3621,6 +3632,7 @@ void MainComponent::showMenu()
         else if (r == 8) showAbout();
         else if (r == 21 || r == 22) setSkin (r - 21);
         else if (r == 14) panic();
+        else if (r == 17) openTipsSettings();
         else if (r == 15) exportSettings();
         else if (r == 16) importSettings();
         else if (r == 9) openSoundSettings();
@@ -4691,23 +4703,23 @@ void MainComponent::timerCallback()
             if (Time::getMillisecondCounter() - lostShownAt > 6000)
             {
                 lostShownAt = Time::getMillisecondCounter();
-                toast (engine.lostDeviceName + " is gone - VoxDeck keeps running silent and reconnects when it's back", 3, 5.5);
+                tip ("device-lost", Tips::RoutingWarnings, engine.lostDeviceName + " is gone - VoxDeck keeps running silent and reconnects when it's back", 3, 5.5);
             }
         }
         if (engine.deviceReconnects.load() != seenReconnects)
         {
             seenReconnects = engine.deviceReconnects.load();
-            toast (engine.lostDeviceName + " is back", 1);
+            tip ("device-back", Tips::Toasts, engine.lostDeviceName + " is back", 1, 3.0);
             refreshAll();
         }
         if (engine.deviceRestarts.load() != seenRestarts)
         {
             seenRestarts = engine.deviceRestarts.load();
-            toast ("The driver restarted the interface (" + engine.restartInfo + ") - VoxDeck followed", 0, 3.5);
+            tip ("driver-restart", Tips::Toasts, "The driver restarted the interface (" + engine.restartInfo + ") - VoxDeck followed", 0, 4.0);
             if (hwOut) hwOut->refresh();
         }
     }
-    if (startupNotice.isNotEmpty() && frameCount > 20) { toast (startupNotice, startupNoticeKind, 7.0); startupNotice.clear(); }
+    if (startupNotice.isNotEmpty() && frameCount > 20) { tip (startupNoticeId, Tips::TourFirstRun, startupNotice, startupNoticeKind, 8.0); startupNotice.clear(); }
     auto& anim = Animator::get();
     {
         const float target = drawerOn ? 1.0f : 0.0f;
@@ -4894,9 +4906,9 @@ void MainComponent::resized()
 
 //==============================================================================
 // Toasts: one consistent pill at the bottom centre for anything that just happened (saved, imported, panic...).
-void ToastComp::show (const String& t, int k, double seconds)
+void ToastComp::show (const String& t, int k, double seconds, const String& tipId, int cat)
 {
-    text = t; kind = k; hold = seconds;
+    text = t; kind = k; hold = seconds; id = tipId; category = cat;
     shownAt = Time::getMillisecondCounterHiRes();
     setAlpha (1.0f);
     setVisible (true);
@@ -4904,7 +4916,8 @@ void ToastComp::show (const String& t, int k, double seconds)
     if (auto* p = getParentComponent())
     {
         auto f = Style::font (12.5f, true);
-        const int w = jmin (p->getWidth() - 40, (int) GlyphArrangement::getStringWidth (f, text) + 64);
+        const int links = 2 * 58 + 12;   // HIDE  TIPS
+        const int w = jmin (p->getWidth() - 40, (int) GlyphArrangement::getStringWidth (f, text) + 64 + links);
         setBounds (Rectangle<int> (w, 34).withCentre ({ p->getWidth() / 2, p->getHeight() - 42 }));
     }
     if (Animator::get().enabled) Animator::get().fadeIn (*this, 140);
@@ -4915,6 +4928,7 @@ void ToastComp::tick()
 {
     if (! isVisible()) return;
     const double age = (Time::getMillisecondCounterHiRes() - shownAt) / 1000.0;
+    if (isMouseOver (true)) { shownAt = Time::getMillisecondCounterHiRes() - 400.0; setAlpha (1.0f); return; }   // reading / reaching for a link: hold it
     if (age > hold + 0.35) { setVisible (false); return; }
     if (age > hold) setAlpha ((float) jlimit (0.0, 1.0, 1.0 - (age - hold) / 0.35));
 }
@@ -4930,9 +4944,33 @@ void ToastComp::paint (Graphics& g)
     g.setColour (col.withAlpha (0.55f));
     g.drawRoundedRectangle (r.reduced (0.5f), r.getHeight() * 0.5f, 1.0f);
     Style::led (g, Rectangle<float> (9.0f, 9.0f).withCentre ({ r.getX() + 18.0f, r.getCentreY() }), col, 1.0f);
+    // the two quiet links on the right: this tip's "Don't show again", and its category in Settings > Tips & hints
+    auto lr = getLocalBounds().reduced (10, 8);
+    tipsRect = lr.removeFromRight (58);
+    lr.removeFromRight (4);
+    hideRect = id.isNotEmpty() ? lr.removeFromRight (58) : Rectangle<int>();
+    const auto mouse = getMouseXYRelative();
+    auto link = [&] (Rectangle<int> b, const String& t)
+    {
+        if (b.isEmpty()) return;
+        const bool hot = b.contains (mouse) && isMouseOver (true);
+        g.setColour (Colours::white.withAlpha (hot ? 0.14f : 0.06f));
+        g.fillRoundedRectangle (b.toFloat(), 3.0f);
+        g.setColour (hot ? Theme::text : Theme::dim);
+        g.setFont (Style::font (10.5f, true));
+        g.drawText (t, b, Justification::centred);
+    };
+    link (hideRect, "HIDE THIS");
+    link (tipsRect, "TIPS...");
     g.setColour (Theme::text);
     g.setFont (Style::font (12.5f, true));
-    g.drawText (text, r.withTrimmedLeft (32.0f).withTrimmedRight (16.0f), Justification::centredLeft, true);
+    g.drawText (text, r.withTrimmedLeft (32.0f).withRight ((float) (hideRect.isEmpty() ? tipsRect.getX() : hideRect.getX()) - 8.0f), Justification::centredLeft, true);
+}
+
+void ToastComp::mouseDown (const MouseEvent& e)
+{
+    if (hideRect.contains (e.getPosition())) { Tips::get().dismiss (id); setVisible (false); }
+    else if (tipsRect.contains (e.getPosition())) { setVisible (false); if (onOpenTips) onOpenTips (category); }
 }
 
 //==============================================================================
@@ -5121,10 +5159,19 @@ namespace
     };
 }
 
-void MainComponent::toast (const String& text, int kind, double seconds)
+void MainComponent::toast (const String& text, int kind, double seconds, bool essential)
 {
+    if (! essential && ! Tips::get().allowed (Tips::Toasts)) return;
     if (headless) { headlessLog.add ("toast: " + text); }
-    toastComp.show (text, kind, seconds);
+    toastComp.show (text, kind, seconds, {}, Tips::Toasts);
+}
+
+bool MainComponent::tip (const String& id, Tips::Category cat, const String& text, int kind, double seconds)
+{
+    if (! Tips::get().allowed (cat, id)) return false;
+    if (headless) { headlessLog.add ("tip [" + id + "]: " + text); }
+    toastComp.show (text, kind, seconds, id, cat);
+    return true;
 }
 
 void MainComponent::showShortcuts()
@@ -5165,7 +5212,7 @@ void MainComponent::exportSettings()
         x->setAttribute ("exported", Time::getCurrentTime().toISO8601 (true));
         x->setAttribute ("version", JUCEApplication::getInstance()->getApplicationVersion());
         if (f.replaceWithText (x->toString())) sp->toast ("Settings exported to " + f.getFileName(), 1);
-        else sp->toast ("Couldn't write " + f.getFullPathName(), 3, 5.0);
+        else sp->toast ("Couldn't write " + f.getFullPathName(), 3, 5.0, true);
     });
 }
 
@@ -5178,7 +5225,7 @@ void MainComponent::importSettings()
         if (sp == nullptr || fc.getResult() == File()) return;
         const auto f = fc.getResult();
         std::shared_ptr<XmlElement> x (XmlDocument::parse (f).release());
-        if (x == nullptr || ! x->hasTagName ("VoxDeck")) { sp->toast (f.getFileName() + " isn't a VoxDeck settings file", 3, 5.0); return; }
+        if (x == nullptr || ! x->hasTagName ("VoxDeck")) { sp->toast (f.getFileName() + " isn't a VoxDeck settings file", 3, 5.0, true); return; }
         AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "Import settings?",
             "This replaces your devices, mixer, pads, plugins and layout with the ones in " + f.getFileName() + ".\n\n"
             "Your current setup is kept as session.before-import.xml next to the session, so nothing is lost.",
@@ -5222,12 +5269,14 @@ String MainComponent::menuStressStep (int step)
         }
     };
     collect (*this);
-    const int n = poppers.size() + 3;
+    if (toolWin != nullptr) collect (*toolWin);
+    const int n = poppers.size() + 4;
     const int k = (step / 2) % n;
     if (k == 0) { toolbar.menuBtn.triggerClick(); return "menu key"; }
     if (k == 1) { showMenu(); return "main menu"; }
     if (k == 2) { setMode (((step / 2) / n) % ToolbarComp::NumModes); return "mode " + String (mode) + " (" + String (poppers.size()) + " poppers)"; }
-    auto* p = poppers[k - 3];
+    if (k == 3) { if (toolWin != nullptr) { toolWin.reset(); return "tips settings closed"; } openTipsSettings (Tips::MicSafety); return "tips settings"; }
+    auto* p = poppers[k - 4];
     if (auto* cb = dynamic_cast<ComboBox*> (p)) { cb->showPopup(); return "combo " + cb->getText() + " (" + String (cb->getNumItems()) + " items)"; }
     if (auto* sb = dynamic_cast<SourceButton*> (p)) { sb->triggerClick(); return "picker " + sb->getName(); }
     return "?";
@@ -5265,8 +5314,24 @@ String MainComponent::fuzzStep (Random& r, const Array<int>& only)
         return fs;
     };
     auto& arr = engine.arrangement;
-    switch (only.isEmpty() ? r.nextInt (30) : only[r.nextInt (only.size())])
+    switch (only.isEmpty() ? r.nextInt (32) : only[r.nextInt (only.size())])
     {
+        case 30:
+        {
+            auto& t = Tips::get();
+            const int k = r.nextInt (5);
+            if (k == 0) { openTipsSettings (r.nextInt (Tips::NumCategories)); return "tips settings"; }
+            if (k == 1) { t.setCategory ((Tips::Category) r.nextInt (Tips::NumCategories), r.nextBool()); return "tips category"; }
+            if (k == 2) { t.setAll (r.nextBool()); return "tips master"; }
+            if (k == 3) { t.tooltipDelayMs = 100 + r.nextInt (1200); if (t.onChange) t.onChange(); return "tooltip delay"; }
+            t.resetDismissed(); return "tips reset";
+        }
+        case 31:
+        {
+            const auto id = "fuzz-tip-" + String (r.nextInt (6));
+            if (r.nextInt (3) == 0) { Tips::get().dismiss (id); return "dismiss " + id; }
+            return tip (id, (Tips::Category) r.nextInt (Tips::NumCategories), "Fuzz tip " + id, r.nextInt (4)) ? "tip shown" : "tip suppressed";
+        }
         case 0: case 1: return "menu: " + menuStressStep (r.nextInt (60) * 2);
         case 2: PopupMenu::dismissAllActiveMenus(); return "dismiss menus";
         case 3: case 4: { const int m = r.nextInt ((int) ToolbarComp::NumModes); setMode (m); return "mode " + String (m); }
@@ -5381,4 +5446,116 @@ String MainComponent::fuzzStep (Random& r, const Array<int>& only)
             return "duck panel";
         }
     }
+}
+//==============================================================================
+// Settings > Tips & hints: one place for every tip in the app.
+namespace
+{
+    class TipsComp : public Component
+    {
+    public:
+        explicit TipsComp (int highlight) : hi (highlight)
+        {
+            auto& t = Tips::get();
+            master.setButtonText ("Show tips");
+            master.setToggleState (t.all, dontSendNotification);
+            master.onClick = [this] { Tips::get().setAll (master.getToggleState()); refresh(); };
+            addAndMakeVisible (master);
+            for (int c = 0; c < Tips::NumCategories; ++c)
+            {
+                auto* b = cats.add (new ToggleButton (Tips::name ((Tips::Category) c)));
+                b->setToggleState (t.on[c], dontSendNotification);
+                b->setTooltip (Tips::description ((Tips::Category) c));
+                b->onClick = [this, b, c] { Tips::get().setCategory ((Tips::Category) c, b->getToggleState()); refresh(); };
+                addAndMakeVisible (b);
+            }
+            delay.addItemList ({ "Instant (0.1 s)", "Quick (0.3 s)", "Normal (0.6 s)", "Slow (1.2 s)" }, 1);
+            const int ms[] = { 100, 300, 600, 1200 };
+            int sel = 3;
+            for (int i = 0; i < 4; ++i) if (std::abs (t.tooltipDelayMs - ms[i]) < std::abs (t.tooltipDelayMs - ms[sel - 1])) sel = i + 1;
+            delay.setSelectedId (sel, dontSendNotification);
+            delay.onChange = [this] { const int v[] = { 100, 300, 600, 1200 }; Tips::get().tooltipDelayMs = v[jlimit (0, 3, delay.getSelectedId() - 1)]; if (Tips::get().onChange) Tips::get().onChange(); };
+            addAndMakeVisible (delay);
+            reset.onClick = [this] { Tips::get().resetDismissed(); refresh(); };
+            addAndMakeVisible (reset);
+            setSize (560, 470);
+            refresh();
+        }
+        void paint (Graphics& g) override
+        {
+            g.fillAll (Theme::bg);
+            auto r = getLocalBounds().reduced (18, 14);
+            g.setColour (Theme::text); g.setFont (Style::display (15.0f));
+            g.drawText ("TIPS & HINTS", r.removeFromTop (22), Justification::centredLeft);
+            g.setColour (Theme::dim); g.setFont (Style::font (11.5f));
+            g.drawText ("Turning a tip off never turns its feature off: auto-level still levels, only its note is hidden.", r.removeFromTop (16), Justification::centredLeft);
+            auto& t = Tips::get();
+            for (int c = 0; c < Tips::NumCategories; ++c)
+            {
+                auto b = cats[c]->getBounds();
+                auto d = Rectangle<int> (b.getX() + 24, b.getBottom() - 2, getWidth() - b.getX() - 40, 14);
+                const bool safety = Tips::isSafety ((Tips::Category) c);
+                if (c == hi) { g.setColour (Theme::accent.withAlpha (0.12f)); g.fillRoundedRectangle (b.getUnion (d).expanded (6, 3).toFloat(), 3.0f); }
+                g.setColour (Theme::dim.withAlpha (safety || t.all ? 0.9f : 0.45f));
+                g.setFont (Style::font (11.0f));
+                g.drawText (Tips::description ((Tips::Category) c), d, Justification::centredLeft, true);
+                if (safety)
+                {
+                    // safety warnings: their own switch, and impossible to miss when off
+                    auto badge = Rectangle<int> (b.getRight() + 8, b.getY() + 4, t.on[c] ? 74 : 190, b.getHeight() - 8);
+                    g.setColour ((t.on[c] ? Theme::accent2 : Theme::danger).withAlpha (0.2f));
+                    g.fillRoundedRectangle (badge.toFloat(), 3.0f);
+                    g.setColour (t.on[c] ? Theme::accent2 : Theme::danger);
+                    g.setFont (Style::font (10.5f, true));
+                    g.drawText (t.on[c] ? "SAFETY" : "SAFETY WARNING OFF - be careful", badge, Justification::centred);
+                }
+            }
+            g.setColour (Theme::dim); g.setFont (Style::font (11.5f));
+            g.drawText ("Hover delay", delay.getBounds().withX (delay.getX() - 96).withWidth (90), Justification::centredRight);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (18, 14);
+            r.removeFromTop (44);
+            master.setBounds (r.removeFromTop (26).removeFromLeft (200));
+            r.removeFromTop (6);
+            for (auto* b : cats) { b->setBounds (r.removeFromTop (24).removeFromLeft (200)); r.removeFromTop (20); }
+            auto bottom = r.removeFromBottom (28);
+            reset.setBounds (bottom.removeFromLeft (230));
+            delay.setBounds (bottom.removeFromRight (170));
+            // the tooltip delay sits with the Hover tooltips row
+            if (auto* hov = cats[Tips::HoverTooltips]) delay.setBounds (getWidth() - 18 - 170, hov->getY(), 170, 24);
+        }
+    private:
+        void refresh()
+        {
+            auto& t = Tips::get();
+            for (int c = 0; c < Tips::NumCategories; ++c)
+                cats[c]->setAlpha (t.all || Tips::isSafety ((Tips::Category) c) ? 1.0f : 0.5f);   // the master switch leaves safety alone
+            delay.setEnabled (t.allowed (Tips::HoverTooltips));
+            reset.setButtonText ("Reset dismissed tips (" + String (t.numDismissed()) + ")");
+            reset.setEnabled (t.numDismissed() > 0);
+            repaint();
+        }
+        int hi;
+        ToggleButton master;
+        OwnedArray<ToggleButton> cats;
+        ComboBox delay;
+        TextButton reset;
+    };
+}
+
+void MainComponent::openTipsSettings (int highlightCategory)
+{
+    auto sp = Component::SafePointer<MainComponent> (this);
+    toolWin = std::make_unique<ToolWindow> ("Tips & hints", new TipsComp (highlightCategory), *this, [sp] { if (sp != nullptr) sp->toolWin.reset(); });
+}
+Image MainComponent::renderTipsSettings (int highlightCategory)
+{
+    TipsComp comp (highlightCategory);
+    comp.setLookAndFeel (&lnf);
+    comp.resized();
+    auto img = comp.createComponentSnapshot (comp.getLocalBounds());
+    comp.setLookAndFeel (nullptr);
+    return img;
 }

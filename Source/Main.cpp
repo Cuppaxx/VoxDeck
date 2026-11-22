@@ -632,7 +632,7 @@ public:
                     if (view == "playarea" || view == "all") mc.openPane (ToolbarComp::ViewPlayArea);
                     mc.settleLayout();
                     if (showKeys) mc.showShortcuts();
-                    if (showToast) mc.toast ("Settings exported to VoxDeck 2026-11-22.voxdeck", 1, 60.0);
+                    if (showToast) mc.tip ("demo-mic-coach", Tips::MicCoaching, "Speak into the side of the Yeti, not the top", 0, 60.0);
                 });
             }
             if (cmd.contains ("--play-area"))
@@ -688,6 +688,14 @@ public:
                     juce::FileOutputStream tos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-tips.png"));
                     if (tos.openedOk()) { tos.setPosition (0); tos.truncate(); juce::PNGImageFormat().writeImageToStream (img, tos); }
                 }
+                if (args.contains ("--tipspage"))
+                {
+                    Tips::get().setCategory (Tips::RoutingWarnings, false);   // show the safety-off label too
+                    Tips::get().dismiss ("demo-a"); Tips::get().dismiss ("demo-b");
+                    auto ti = offscreen->renderTipsSettings (Tips::MicCoaching);
+                    juce::FileOutputStream tos2 (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-tipspage.png"));
+                    if (tos2.openedOk()) { tos2.setPosition (0); tos2.truncate(); juce::PNGImageFormat().writeImageToStream (ti, tos2); }
+                }
                 if (args.contains ("--about"))
                 {
                     int fi = 0;
@@ -725,6 +733,7 @@ public:
             const bool crashedStarting = last == "starting", crashedRunning = last == "running";
             const bool asked = cmd.contains ("--safe") || juce::ModifierKeys::getCurrentModifiersRealtime().isShiftDown();
             FxChain::safeStart = asked || crashedStarting;   // safe mode: switched-on plugins stay unloaded (and stay saved as on)
+            MainComponent::startupNoticeId = crashedStarting ? "startup-crash-loading" : asked ? "startup-safe-mode" : "startup-crash-recovered";
             if (crashedStarting)
                 MainComponent::startupNotice = "VoxDeck stopped while loading last time, so plugins are held back (safe mode). Switch them on one at a time.";
             else if (asked)
@@ -767,6 +776,7 @@ public:
             if (mc->engine.recoveredFromBackup)
             {
                 MainComponent::startupNotice = "Your session file was damaged - VoxDeck restored the last good backup.";
+                MainComponent::startupNoticeId = "startup-session-restored";
                 MainComponent::startupNoticeKind = 2;
             }
     }

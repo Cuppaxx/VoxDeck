@@ -1,3 +1,4 @@
+#include "Tips.h"
 #include "Engine.h"
 std::size_t processPrivateBytes();   // ProcStats.cpp
 #include "EffectorLite.h"
@@ -1251,6 +1252,7 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
         for (int b = 0; b < NumBuses; ++b) snd->addChildElement (busSound[b].toXml (b).release());
     }
     if (uiState != nullptr) x.addChildElement (new juce::XmlElement (*uiState));
+    x.addChildElement (Tips::get().toXml().release());
     return xp;
 }
 
@@ -1367,6 +1369,7 @@ bool Engine::loadFrom (const juce::XmlElement& root)
     if (auto* sb = x->getChildByName ("Soundboard")) soundboard.fromXml (*sb);
     if (auto* pl = x->getChildByName ("Playlist")) { arrangement.fromXml (*pl); playlist.sync (arrangement); }
     if (auto* ui = x->getChildByName ("UI")) uiState = std::make_unique<juce::XmlElement> (*ui);
+    Tips::get().fromXml (x->getChildByName ("Tips"));
     rebuildHotkeys();
     dirty = false;
     return true;
