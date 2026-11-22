@@ -620,7 +620,8 @@ public:
                     }
                 MainComponent::headlessLog.add ("ui frames: " + juce::String (offscreen->frameCount) + ", animator frames: " + juce::String (Animator::get().ticks) + (Animator::get().busy() ? " (still animating)" : " (settled)"));
                 Animator::get().shutdown();
-                auto img = offscreen->createComponentSnapshot (offscreen->getLocalBounds());
+                const float shotScale = args.contains ("--scale") ? juce::jlimit (1.0f, 3.0f, args[args.indexOf ("--scale") + 1].getFloatValue()) : 1.0f;   // HiDPI check
+                auto img = offscreen->createComponentSnapshot (offscreen->getLocalBounds(), true, shotScale);
                 juce::FileOutputStream os (snapshotFile);
                 if (os.openedOk()) { os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os); }
                 snapshotFile.withFileExtension ("txt").replaceWithText (MainComponent::headlessLog.joinIntoString (juce::newLine) + juce::newLine + "STATUS " + offscreen->engine.statusText());

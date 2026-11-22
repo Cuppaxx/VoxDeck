@@ -3392,6 +3392,12 @@ void MainComponent::setMode (int m)
 {
     m = jlimit (0, (int) ToolbarComp::NumModes - 1, m);
     const bool changed = m != mode;
+    // short window: leaving MIX folds the deck so the workspace gets the room (MIXER / F9 bring it back)
+    if (changed && mode == ToolbarComp::ModeMix && m != ToolbarComp::ModeMix && deckOpen && getHeight() > 0 && getHeight() < 800 && ! headless)
+    {
+        deckOpen = false;
+        toast ("Mixer folded to give the workspace room - F9 or MIXER brings it back", 0, 3.5);
+    }
     mode = m;
     applyMode();
     if (changed)

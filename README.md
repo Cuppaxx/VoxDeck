@@ -288,10 +288,25 @@ Open them with **SOUND** in the HARDWARE OUT panel or from the main menu. Everyt
 
 ## Intro and animations
 
-- A short intro shows the logo and what's loading. Click or press any key to skip it. It only covers the window while sessions, plugins and devices load: audio starts right away.
+- A short intro (about 2 s) powers the logo on: the emblem's LED bars sweep up and the tile lights, the wordmark arrives letter by letter with a chrome shine, and a VU bar shows the real loading steps. Click or press any key to skip it. It only covers the window while sessions, plugins and devices load: audio starts right away.
+- Menu > **Intro tick sound** adds a very quiet power-on tick (off by default; A1 only, never Discord).
 - It never shows with `--minimized`.
 - Menu > **Show intro on startup** turns it off.
 - Panels fade in when you switch views or unfold the mixer, buttons and hover glows ease in and out, playing pads breathe, and the playhead runs at 60 fps while playing. Menu > **Reduce animations** turns all of that off.
+
+## Safety and comfort
+
+- **PANIC:** F12 or Pause inside VoxDeck (or a global key you pick in Settings) stops the playlist, every sound and preview, and mutes the mic.
+- **Push-to-talk / push-to-mute:** pick a key in Settings and hold it, even inside a game. With push-to-talk set, the mic is silent until you hold the key. The mic key in HARDWARE OUT shows ON AIR or OFF AIR.
+- **AUTO-DUCK** (the DUCK key in HARDWARE OUT): while you talk, the strips you pick (music, game, Discord...) drop by the depth you set. You set the threshold, attack and release, and a meter shows the reduction. The key shows the reduction live.
+- **Keyboard shortcuts:** press **?** or **F1** for the overlay.
+- **Toasts:** anything that just happened (saved, exported, panic) shows once at the bottom centre.
+- **Safe mode:** hold **Shift** while VoxDeck starts (or run it with `--safe`). Plugins that were on stay unloaded, but they're still saved as on. Switch one on to load it.
+- **Crash recovery:**
+  - If VoxDeck didn't close properly, it tells you at the next start; your setup is the last autosave.
+  - If it stopped while loading, it starts in safe mode once so a broken plugin can't loop.
+  - If ``session.xml`` is damaged, the last good copy (``session.bak.xml``, at most a minute old) is loaded instead.
+- **Export / import settings:** Menu > Export settings... writes everything (devices, mixer, pads, plugins with their states, layout, hotkeys) to a ``.voxdeck`` file. Import puts it back. Your current setup is kept as ``session.before-import.xml`` first.
 
 ## Files
 - Session (devices, APP strips, routing, plugin states, pads, hotkeys): `%APPDATA%\VoxDeck\session.xml`, saved automatically. Sessions from older versions still load; the old DESKTOP strip becomes APP 3.
@@ -305,11 +320,16 @@ JUCE 8.0.4 is in `libs/JUCE`. VST2 hosting uses the FST headers in `libs/FST`, p
 
 Icons: `VoxDeck.exe --make-icons "<project folder>"` renders the vector logo to `Resources\icon-*.png` (used for the exe icon via `ICON_BIG` / `ICON_SMALL`) and `installer\VoxDeck.ico` (16-256 px).
 
-Test modes: `VoxDeck.exe --selftest "<flp>" "<log>"`, `--loadtest "<plugin>" "<log>"`, `--devtest "<output>|<mic>" "<log>"`, `--snapshot "<png>" [--view playlist|rack|playarea] [--mixer folded] [--demo] [--play-area] [--clip-window] [--size 1180x720]`, `--snapshot-splash "<png>" [--at 1.3]`, `--snapshot-frame "<png>" [--size WxH | --workarea]`, `--animtest "<log>"`, `--latencytest "<output>[|<capture input>]" "<log>" [--type "<driver>"] [--buffer N]`. Test modes can run next to a normal running copy.
+Test modes: `VoxDeck.exe --selftest "<flp>" "<log>"`, `--loadtest "<plugin>" "<log>"`, `--devtest "<output>|<mic>" "<log>"`, `--snapshot "<png>" [--view mix|board|arrange|fx|pads|playarea] [--mixer folded] [--demo] [--play-area] [--clip-window] [--size 1180x720] [--skin classic] [--scale 1.5] [--shortcuts] [--toast] [--about]` (snapshots open no audio devices at all), `--snapshot-splash "<png>" [--at 1.3]`, `--snapshot-frame "<png>" [--size WxH | --workarea]`, `--animtest "<log>"`, `--latencytest "<output>[|<capture input>]" "<log>" [--type "<driver>"] [--buffer N]`. Test modes can run next to a normal running copy.
 
 ## Look
 
-The look is a classic 2009-era studio rack (think FL 9, Voicemeeter, NI hardware panels), drawn from scratch:
+Two skins (Menu > Appearance), switchable live:
+
+- **Studio:** graphite hardware, described below.
+- **Classic:** a Voicemeeter-style blue-grey mixer with denser strips and titled section frames, plus an FL-style grey-blue workspace with flat keys. Only the neutrals change: the LED colours mean the same in both.
+
+The Studio look is a classic 2009-era studio rack (think FL 9, Voicemeeter, NI hardware panels), drawn from scratch:
 
 - **Surfaces:** brushed-graphite title bar and toolbar, anodised panels with fine grain, bevels, inset wells, and screws on the big panels.
 - **Keys, not pills:** rectangular hardware keys with a 2.5 px corner, a 1 px dark edge, a bevel and a pressed-in state.
