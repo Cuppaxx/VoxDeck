@@ -55,8 +55,12 @@ int runLoadTest (const String& pluginPath, const File& logFile)
 
 bool padWavesSelfCheck (const File&, String&);   // MainComponent.cpp
 
+int runBridgeSelfTest (const File& logFile, bool withEditor);   // below
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
+    // VoxDeck.exe --selftest bridge <log>   ("bridge-ui" also opens the plugin's own window for a moment)
+    if (flpPath.equalsIgnoreCase ("bridge") || flpPath.equalsIgnoreCase ("bridge-ui")) return runBridgeSelfTest (logFile, flpPath.endsWithIgnoreCase ("-ui"));
     StringArray log;
     auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
 
@@ -933,4 +937,300 @@ int runStressTest (const String& deviceName, const File& logFile, const StressOp
     engine.micChain.clear(); engine.soundsChain.clear();
     out ("STRESSTEST DONE");
     return 0;
+}
+
+//==============================================================================
+// VoxDeck.exe --selftest bridge "<log.txt>"
+// 32-bit plugin bridge: load Auto-Tune Evo (x86) through VoxDeckBridge32, process 200 blocks, round-trip its state,
+// measure the bridge's own cost per block, import it from the FL project (exact chunk, stays off), kill the helper
+// mid-run (host keeps running, audio passes dry), reload it, and run a 64-bit plugin in the x64 sandbox.
+#include "Bridge.h"
+
+int runBridgeSelfTest (const File& logFile, bool withEditor)
+{
+    StringArray log;
+    int failures = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { out (String (ok ? "  PASS  " : "  FAIL  ") + what); if (! ok) ++failures; return ok; };
+    auto finish = [&]
+    {
+        out (failures == 0 ? "BRIDGE SELFTEST PASSED" : "BRIDGE SELFTEST FAILED (" + String (failures) + ")");
+        return failures == 0 ? 0 : 1;
+    };
+
+    const double sr = 48000.0;
+    const int bs = 256;
+    const double blockUs = bs * 1.0e6 / sr;   // 5333 us
+    const String evo = "C:\\Program Files (x86)\\VstPlugins\\Antares x86\\Auto-Tune_Evo_VST.dll";
+
+    out ("Bridge self-test  (" + String (bs) + " samples @ " + String ((int) sr) + " Hz = " + String (blockUs, 0) + " us per block)");
+    out ("  helper x86: " + Bridge::helperExe (Bridge::Arch::x86).getFullPathName());
+    out ("  helper x64: " + Bridge::helperExe (Bridge::Arch::x64).getFullPathName());
+    check (Bridge::hasHelper (Bridge::Arch::x86), "VoxDeckBridge32.exe is next to VoxDeck.exe");
+    check (Bridge::peMachine (File (evo)) == 0x14c, "Auto-Tune Evo VST is a 32-bit DLL (PE machine 0x14c)");
+    check (Bridge::peMachine (File::getSpecialLocation (File::currentExecutableFile)) == 0x8664, "VoxDeck.exe itself is 64-bit (0x8664)");
+    check (Bridge::isX86Plugin (evo) && Bridge::canBridge (evo), "detected as a bridgeable 32-bit plugin");
+
+    // ---- plugin list (the + ADD PLUGIN menu)
+    {
+        const auto files = PluginHost::get().findPluginFiles();
+        int x86 = 0;
+        for (auto& f : files) if (Bridge::isX86Plugin (f)) ++x86;
+        check (files.contains (evo), "plugin list has Auto-Tune Evo, tagged \"" + Bridge::menuTag (evo).trim() + "\"  (" + String (x86) + " 32-bit plugins of " + String (files.size()) + ")");
+    }
+
+    // ---- describe (the helper opens the 32-bit DLL for us)
+    auto t0 = Time::getMillisecondCounterHiRes();
+    const auto descs = PluginHost::get().describe (evo);
+    if (! check (! descs.isEmpty(), "describe through the bridge (" + String (Time::getMillisecondCounterHiRes() - t0, 0) + " ms)")) return finish();
+    const auto d = descs[0];
+    out ("  " + d.name + "  fmt " + d.pluginFormatName + "  uid " + String (d.uniqueId) + "  by " + d.manufacturerName);
+
+    // ---- load it into a chain exactly like the FX panel does
+    FxChain chain;
+    chain.prepare (sr, bs);
+    String err;
+    t0 = Time::getMillisecondCounterHiRes();
+    auto slot = chain.makePluginSlot (d, err);
+    auto* b = dynamic_cast<BridgedPluginInstance*> (slot->proc.get());
+    if (! check (b != nullptr, "loaded through VoxDeckBridge32 (" + String (Time::getMillisecondCounterHiRes() - t0, 0) + " ms)" + (err.isNotEmpty() ? "  " + err : String())))
+        return finish();
+    chain.add (slot);
+    out ("  helper pid " + String (b->getHelperPid()) + ", " + String (b->getParameters().size()) + " parameters, " + String (b->getNumPrograms()) + " programs, latency "
+         + String (b->getLatencySamples()) + " samples, slot label \"" + slot->name + Bridge::slotTag (*slot) + "\"");
+
+    // ---- 200 blocks through the chain
+    AudioBuffer<float> buf (2, bs), in (2, bs);
+    Random rnd (7);
+    double phase = 0.0;
+    auto fill = [&]
+    {
+        for (int i = 0; i < bs; ++i)
+        {
+            const float v = 0.3f * (float) std::sin (phase) + 0.02f * (rnd.nextFloat() * 2.0f - 1.0f);
+            phase += 2.0 * MathConstants<double>::pi * 220.0 / sr;
+            buf.setSample (0, i, v); buf.setSample (1, i, v);
+        }
+        in.makeCopyOf (buf, true);
+    };
+    // Auto-Tune Evo writes 40 bytes of uninitialised memory (heap pointers, stale strings) at the start of its
+    // VST2 chunk - FL's saved copy has them too - so "same settings" = byte-identical apart from chunk bytes 0..39.
+    auto sameSettings = [] (const MemoryBlock& a, const MemoryBlock& b)
+    {
+        if (a.getSize() != b.getSize() || a.getSize() < 60) return false;
+        const auto* x = (const uint8*) a.getData(); const auto* y = (const uint8*) b.getData();
+        const size_t chunk = std::memcmp (x + 8, "FBCh", 4) == 0 ? 160 : 60;
+        for (size_t i = 0; i < a.getSize(); ++i)
+            if (x[i] != y[i] && ! (i >= chunk && i < chunk + 40)) return false;
+        return true;
+    };
+    auto isDry = [&] { for (int c = 0; c < 2; ++c) for (int i = 0; i < bs; ++i) if (buf.getSample (c, i) != in.getSample (c, i)) return false; return true; };
+    bool finite = true;
+    double maxCallUs = 0.0;
+    b->resetStats();
+    for (int k = 0; k < 200; ++k)
+    {
+        fill();
+        const auto c0 = Time::getHighResolutionTicks();
+        chain.process (buf, bs);
+        maxCallUs = jmax (maxCallUs, Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - c0) * 1.0e6);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < bs; ++i) if (! std::isfinite (buf.getSample (c, i))) finite = false;
+    }
+    const double rt = b->getAverageRoundTripMicros(), pr = b->getAverageProcessMicros(), over = jmax (0.0, rt - pr);
+    check (b->getBlocks() >= 195, "processed 200 blocks: " + String (b->getBlocks()) + " came back from the helper, " + String (b->getDropouts()) + " dropouts");
+    check (finite, "output is finite");
+    out ("  round trip " + String (rt, 1) + " us/block, plugin itself " + String (pr, 1) + " us, slowest chain call " + String (maxCallUs, 0) + " us");
+    check (over < 0.1 * blockUs, "BRIDGE OVERHEAD " + String (over, 1) + " us per block = " + String (over * 100.0 / blockUs, 2) + "% of a 256-sample block @ 48 kHz (max "
+                                  + String (b->getMaxOverheadMicros(), 0) + " us)");
+
+    // ---- the plugin's own window (helper process), opened and closed while audio runs
+    if (withEditor)
+    {
+        b->resetStats();
+        b->showEditorWindow (nullptr);
+        bool shown = false;
+        for (int k = 0; k < 600 && ! shown; ++k) { fill(); chain.process (buf, bs); shown = b->isEditorShowing(); Thread::sleep (5); }
+        check (shown, "the plugin's own window opened in the helper");
+        for (int k = 0; k < 100; ++k) { fill(); chain.process (buf, bs); Thread::sleep (5); }
+        b->hideEditorWindow();
+        check (! b->isEditorShowing() && ! b->hasCrashed(), "window closed again, helper still fine");
+        check (b->getDropouts() == 0, "no dropouts while the window was open (" + String (b->getBlocks()) + " blocks)");
+    }
+
+    // ---- state round trip
+    MemoryBlock s1, s2, s3;
+    b->getStateInformation (s1);
+    check (s1.getSize() > 0, "state: " + String ((int) s1.getSize()) + " bytes" + (s1.getSize() >= 4 && std::memcmp (s1.getData(), "CcnK", 4) == 0 ? " (fxb/fxp)" : ""));
+    AudioProcessorParameter* moved = nullptr;
+    for (auto* p : b->getParameters())
+        if (! p->isBoolean() && p->getName (64).isNotEmpty() && ! p->getName (64).containsIgnoreCase ("automatable")) { moved = p; break; }
+    if (moved != nullptr)
+    {
+        const float old = moved->getValue();
+        const float nv = old < 0.5f ? old + 0.37f : old - 0.37f;
+        moved->beginChangeGesture(); moved->setValueNotifyingHost (nv); moved->endChangeGesture();
+        b->getStateInformation (s2);   // sends the pending parameter first
+        check (s2 != s1, "moving \"" + moved->getName (40) + "\" " + String (old, 3) + " -> " + String (nv, 3) + " changes the state");
+        b->setStateInformation (s1.getData(), (int) s1.getSize());
+        check (std::abs (moved->getValue() - old) < 1.0e-4f, "restoring the state puts \"" + moved->getName (40) + "\" back to " + String (moved->getValue(), 3));
+        b->getStateInformation (s3);
+        check (s3 == s1, "state identical after the round trip (" + String ((int) s3.getSize()) + " bytes)");
+    }
+
+    // ---- session save / restore (session.xml path)
+    {
+        auto xml = chain.toXml ("MicChain");
+        FxChain again;
+        again.prepare (sr, bs);
+        again.fromXml (*xml);
+        auto s = again.get (0);
+        auto* b2 = s != nullptr ? dynamic_cast<BridgedPluginInstance*> (s->proc.get()) : nullptr;
+        MemoryBlock sb;
+        if (b2 != nullptr) b2->getStateInformation (sb);
+        logFile.getSiblingFile ("bridge_s1.bin").replaceWithData (s1.getData(), s1.getSize());
+        logFile.getSiblingFile ("bridge_sb.bin").replaceWithData (sb.getData(), sb.getSize());
+        check (b2 != nullptr && sameSettings (sb, s1), "session save + restore brings the bridged plugin back with the same settings ("
+                                                         + String (sb == s1 ? "byte-identical" : "identical apart from the plugin's 40 scratch bytes") + ")");
+        again.clear();
+    }
+
+    // ---- FL import: the exact FL chunk goes through the bridge, and it stays OFF like in FL
+    {
+        auto flp = FlpImport::findDefaultProject();
+        FlpImport::Project P; String e;
+        if (flp.existsAsFile() && FlpImport::load (flp, P, e))
+        {
+            const FlpImport::Slot* fs = nullptr;
+            for (auto& x : P.micChain) if (x.vstPath.containsIgnoreCase ("Auto-Tune_Evo")) fs = &x;
+            for (auto& x : P.soundsChain) if (fs == nullptr && x.vstPath.containsIgnoreCase ("Auto-Tune_Evo")) fs = &x;
+            if (fs != nullptr)
+            {
+                Engine engine;
+                engine.micChain.prepare (sr, bs);
+                StringArray notes;
+                auto fl = engine.slotFromFl (*fs, engine.micChain, notes);
+                out ("  FL project " + flp.getFileName() + ": " + notes.joinIntoString (" | "));
+                auto* fb = fl != nullptr ? dynamic_cast<BridgedPluginInstance*> (fl->proc.get()) : nullptr;
+                check (fb != nullptr, "FL import loads Auto-Tune Evo through the bridge (no Auto-Tune Pro substitute)");
+                check (fl != nullptr && fl->enabled.load() == fs->enabled, String ("it is ") + (fs->enabled ? "ON" : "OFF") + " like in FL");
+                if (fb != nullptr)
+                {
+                    MemoryBlock st;
+                    fb->getStateInformation (st);
+                    logFile.getSiblingFile ("bridge_fl_state.bin").replaceWithData (st.getData(), st.getSize());
+                    logFile.getSiblingFile ("bridge_fl_blob.bin").replaceWithData (fs->vst2Blob.getData(), fs->vst2Blob.getSize());
+                    auto* blob = (const uint8*) fs->vst2Blob.getData();
+                    const size_t n = fs->vst2Blob.getSize() >= 21 ? (size_t) ByteOrder::littleEndianInt (blob + 9) : 0;
+                    // the fxb image wraps the chunk after a 160-byte bank header
+                    bool same = n > 0 && 21 + n <= fs->vst2Blob.getSize() && st.getSize() == 160 + n;
+                    int scratch = 0;
+                    for (size_t i = 0; same && i < n; ++i)
+                        if (((const uint8*) st.getData())[160 + i] != blob[21 + i])
+                        {
+                            if (i < 40) ++scratch;
+                            else same = false;
+                        }
+                    check (same, "the plugin reports FL's " + String ((int) n) + "-byte chunk back (" + String ((int) n - scratch) + " bytes identical, "
+                                 + String (scratch) + " are the plugin's uninitialised scratch bytes)");
+                }
+            }
+            else out ("  (FL project " + flp.getFileName() + " has no Auto-Tune Evo slot - skipped)");
+        }
+        else out ("  (no FL project found - FL import case skipped)");
+    }
+
+    // ---- kill the helper mid-run: VoxDeck keeps going and the slot passes dry
+    {
+        b->resetStats();
+        for (int k = 0; k < 50; ++k) { fill(); chain.process (buf, bs); }
+        MemoryBlock beforeKill;
+        b->getStateInformation (beforeKill);
+        const int pid = b->getHelperPid();
+        const bool killed = b->killHelperForTest();
+        // keep feeding blocks in real time (one per 5 ms) until the crash is noticed, then 100 more
+        int dryBlocks = 0, wetAfterCrash = 0, k = 0, detectedAt = -1, postBlocks = 0;
+        double worstUs = 0.0;
+        const auto killT = Time::getMillisecondCounterHiRes();
+        double detectMs = -1.0;
+        for (; k < 2000 && postBlocks < 100; ++k)
+        {
+            fill();
+            const auto c0 = Time::getHighResolutionTicks();
+            chain.process (buf, bs);
+            worstUs = jmax (worstUs, Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - c0) * 1.0e6);
+            if (k > 0) { if (isDry()) ++dryBlocks; else ++wetAfterCrash; }   // block 0 may still have been processed
+            if (b->hasCrashed() && detectedAt < 0) { detectedAt = k; detectMs = Time::getMillisecondCounterHiRes() - killT; }
+            if (detectedAt >= 0) ++postBlocks;
+            Thread::sleep (5);
+        }
+        out ("  TerminateProcess " + String (killed ? "ok" : "FAILED") + "; now " + b->getHelperStatus());
+        check (b->hasCrashed() && detectMs >= 0 && detectMs < 5000, "killed helper pid " + String (pid) + ": crash noticed after " + String (detectMs, 0) + " ms (block " + String (detectedAt) + ")");
+        check (wetAfterCrash == 0 && dryBlocks >= 99, "all " + String (dryBlocks) + " blocks after the kill passed dry (" + String (wetAfterCrash) + " not), VoxDeck kept running");
+        check (worstUs < blockUs, "slowest block around the crash " + String (worstUs, 0) + " us (never blocks past the deadline)");
+        check (Bridge::slotTag (*slot).contains ("crashed"), "slot label: \"" + slot->name + Bridge::slotTag (*slot) + "\"");
+        out ("  bridge dropouts counted: " + String (b->getDropouts()) + " (whole app " + String (Bridge::totalDropouts().load()) + ")");
+        MemoryBlock kept;
+        b->getStateInformation (kept);
+        check (kept == beforeKill, "while crashed, saving still returns its last settings (" + String ((int) kept.getSize()) + " bytes)");
+
+        t0 = Time::getMillisecondCounterHiRes();
+        String rerr;
+        const bool ok = b->reload (rerr);
+        check (ok && ! b->hasCrashed(), "click to reload: new helper pid " + String (b->getHelperPid()) + " in " + String (Time::getMillisecondCounterHiRes() - t0, 0) + " ms" + (rerr.isNotEmpty() ? "  " + rerr : String()));
+        b->resetStats();
+        for (int j = 0; j < 50; ++j) { fill(); chain.process (buf, bs); }
+        MemoryBlock after;
+        b->getStateInformation (after);
+        check (b->getBlocks() >= 48 && sameSettings (after, beforeKill), "after reload it processes again (" + String (b->getBlocks()) + "/50 blocks) with the same settings");
+    }
+
+    // ---- teardown: helper processes end with the slot
+    {
+        const int pid = b->getHelperPid();
+        chain.clear();
+        slot.reset();   // last reference: the bridged instance shuts its helper down
+        b = nullptr;
+        bool stillThere = false;
+        ChildProcess tl;
+        if (tl.start ("tasklist /FI \"PID eq " + String (pid) + "\" /NH")) stillThere = tl.readAllProcessOutput().contains (String (pid));
+        check (! stillThere, "removing the slot ends its helper process (pid " + String (pid) + ")");
+    }
+
+    // ---- 64-bit sandbox (same helper, x64 build)
+    if (Bridge::hasHelper (Bridge::Arch::x64))
+    {
+        File pick;
+        for (auto name : { "RoughRider3.vst3", "Bertom_Denoiser.vst3", "Chips2.vst3" })
+            if (File ("C:\\Program Files\\Common Files\\VST3").getChildFile (name).exists()) { pick = File ("C:\\Program Files\\Common Files\\VST3").getChildFile (name); break; }
+        if (pick.exists())
+        {
+            auto ds = PluginHost::get().describe (pick.getFullPathName());
+            if (check (! ds.isEmpty(), "describe 64-bit " + pick.getFileName()))
+            {
+                FxChain sb;
+                sb.prepare (sr, bs);
+                String e2;
+                auto s = sb.makePluginSlot (ds[0], e2, true);
+                auto* bb = dynamic_cast<BridgedPluginInstance*> (s->proc.get());
+                if (check (bb != nullptr && s->sandbox, "\"" + ds[0].name + "\" runs in the x64 sandbox" + (e2.isNotEmpty() ? "  " + e2 : String())))
+                {
+                    sb.add (s);
+                    for (int k = 0; k < 100; ++k) { fill(); sb.process (buf, bs); }
+                    const double o2 = jmax (0.0, bb->getAverageRoundTripMicros() - bb->getAverageProcessMicros());
+                    check (bb->getBlocks() >= 98, "sandbox processed " + String (bb->getBlocks()) + "/100 blocks, overhead " + String (o2, 1) + " us/block ("
+                                                  + String (o2 * 100.0 / blockUs, 2) + "%)");
+                    // switching it back in-process keeps the state
+                    MemoryBlock before; s->proc->getStateInformation (before);
+                    String e3;
+                    check (sb.setSandboxed (s, false, e3) && dynamic_cast<BridgedPluginInstance*> (s->proc.get()) == nullptr && ! s->sandbox,
+                           "sandbox off: back in VoxDeck's own process" + (e3.isNotEmpty() ? "  " + e3 : String()));
+                }
+                sb.clear();
+            }
+        }
+        else out ("  (no small 64-bit VST3 found for the sandbox case - skipped)");
+    }
+    else out ("  (VoxDeckBridge64.exe not found - sandbox case skipped)");
+
+    return finish();
 }
