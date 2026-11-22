@@ -1,0 +1,243 @@
+#pragma once
+#include <JuceHeader.h>
+#include "Engine.h"
+#include "Style.h"
+
+// FL Studio-style workspace pieces: toolbar (transport / BPM / time / hint bar / window buttons),
+// file browser, and the playlist (arrangement timeline). No FL artwork - same workflow and layout.
+
+//==============================================================================
+class LcdDisplay : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    std::function<juce::String()> text;
+    std::function<void (double delta)> onDrag;   // vertical drag, in "units" (1 per 3 px)
+    std::function<void()> onDoubleClick, onClick;
+    juce::String caption;
+    juce::Colour colour { 0xffffb547 };
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (onDoubleClick) onDoubleClick(); }
+    void refresh() { const auto t = text ? text() : juce::String(); if (t != last) { last = t; repaint(); } }
+private:
+    juce::String last;
+    int lastY = 0; bool dragged = false;
+};
+
+// The logo, used as the main menu button (like FL's top-left menu).
+class LogoButton : public juce::Button
+{
+public:
+    LogoButton() : Button ("VoxDeck") {}
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+};
+
+class ToolbarComp : public juce::Component, public juce::TooltipClient
+{
+public:
+    enum View { ViewPlaylist = 0, ViewRack, ViewPlayArea };
+    enum Panel { PanelBrowser = 0, PanelMixer, PanelFx };
+
+    explicit ToolbarComp (Engine&);
+    void mouseDown (const juce::MouseEvent&) override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick();                                   // ~30 Hz from MainComponent
+    void setHint (const juce::String&);
+    void setViewState (int view, bool browser, bool mixer, bool fx);
+    void setPanes (bool playlist, bool rack, bool playArea);   // view keys light up for every open pane
+
+    std::function<void()> onPlay, onStop, onMenu;
+    std::function<void (bool)> onRecArm, onPatternMode;
+    std::function<void()> onRecMenu;   // right-click REC: what to record
+    std::function<void()> onMetroMenu; // right-click METRO: sound, volume, accent, count-in
+    int metroClicksSeen = 0; juce::uint32 metroFlashUntil = 0; bool metroFlashAccent = false;
+    std::function<void (int)> onView;
+    std::function<void (int)> onPanelToggle;
+    std::function<void (double)> onBpmChanged;
+    std::function<void (bool)> onMetronome;
+
+    LogoButton menuBtn;
+    juce::TextButton play, stop, rec, pat { "PAT" }, song { "SONG" }, tap { "TAP" }, metro { "METRO" };
+    juce::TextButton views[3], panels[3];
+private:
+    Engine& engine;
+    LcdDisplay bpm, time;
+    juce::Label hint;
+    float cpuShown = 0.0f;
+    int ramMb = 0, ramTick = 0;   // process private memory, refreshed ~2x a second
+    int xruns = 0;                // dropouts since start (device xruns + bridge underruns)
+    juce::String cpuTip;
+    juce::String getTooltip() override;
+    bool showBars = true;
+    juce::Rectangle<int> cpuArea;
+    juce::Array<double> taps;   // tap-tempo timestamps (ms)
+};
+
+//==============================================================================
+class BrowserComp : public juce::Component, private juce::Timer
+{
+public:
+    explicit BrowserComp (Engine&);
+    ~BrowserComp() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void refreshProject();                          // soundboard changed
+    void refreshRecordings();                       // a take was saved: rescan Recordings now
+    void tick();                                    // frame timer: preview indicator
+    static inline BrowserComp* current = nullptr;   // for the tree items' animations
+    std::function<void (const juce::File&)> onAddToRack;
+private:
+    void timerCallback() override;
+    void startIndexing();
+    void poll();                                    // rescan open folders (every ~2 s)
+    std::unique_ptr<juce::Timer> poller;
+public:
+    juce::TreeViewItem* revealing = nullptr;         // folder whose children are sliding in
+    double revealStart = 0.0;
+    juce::TreeViewItem* hovered = nullptr; double hoverStart = 0.0;
+    juce::File previewFile; float previewLevel = 0.0f;
+    juce::TreeView& getTree() { return tree; }
+private:
+    class Root;
+    class ResultsModel;
+    Engine& engine;
+    juce::TextEditor search;
+    juce::TreeView tree;
+    juce::ListBox results;
+    std::unique_ptr<Root> root;
+    std::unique_ptr<ResultsModel> resultsModel;
+    std::unique_ptr<juce::Thread> indexer;
+    std::vector<juce::File> index;
+    juce::CriticalSection indexLock;
+    std::atomic<bool> indexReady { false };
+    friend class ResultsModel;
+};
+
+//==============================================================================
+class PlaylistComp : public juce::Component,
+                     public juce::DragAndDropTarget,
+                     public juce::FileDragAndDropTarget,
+                     private juce::ChangeListener,
+                     private juce::ScrollBar::Listener
+{
+public:
+    explicit PlaylistComp (Engine&);
+    ~PlaylistComp() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick();                                   // playhead follow
+    void changed();                                // arrangement edited: resync player + save
+
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+
+    double pxPerBeat = 22.0;
+    int trackH = 44;
+
+    // clip editing (also used by the clip settings window)
+    std::function<void (const juce::File&)> onOpenInPlayArea;
+    std::function<void (const juce::File&)> onAddToRack, onClipSelected;   // workspace links
+    int lastOpenedClip = -1;                    // which clip "Open in Play Area" came from (for SEND BACK)
+    juce::File highlightFile;                   // the channel selected in the rack: its clips light up
+    void setHighlightFile (const juce::File& f) { if (f != highlightFile) { highlightFile = f; repaint(); } }
+    Playlist::Clip* addFileAtPlayhead (const juce::File&, juce::Colour = juce::Colours::transparentBlack);
+    void notifySelection();
+    void pushUndo();
+    void undo();
+    void redo();
+    void openClipSettings (int clipId);
+    juce::Image renderClipSettings (int clipId);   // snapshots: the settings panel drawn offscreen
+    void deleteClips (juce::Array<int> ids);
+    void duplicateSelection();
+    void setReverse (Playlist::Clip&, bool);
+    void setNormalize (Playlist::Clip&, bool);
+    juce::Array<int> selection;
+
+private:
+    friend class ClipSettingsComp;
+    friend class ClipWindow;
+    void showClipMenu (int clipId, juce::Point<float> at);
+    void splitClip (int clipId, double beat);
+    void chopClip (int clipId, double stepBeats);
+    void restore (const juce::String& xml);
+    bool isSelected (int id) const { return selection.contains (id); }
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { repaint(); }
+    void scrollBarMoved (juce::ScrollBar*, double) override;
+    void updateScrollBars();
+    double snap (double beat) const;
+    double xToBeat (float x) const;
+    float beatToX (double beat) const;
+    int yToTrack (float y) const;
+    float trackY (int t) const;
+    juce::Rectangle<float> clipRect (const Playlist::Clip&) const;
+    Playlist::Clip* clipAt (juce::Point<float>, int& edge);
+    juce::AudioThumbnail* thumbFor (const juce::File&);
+    void addFileAt (const juce::File&, juce::Point<int>, juce::Colour);
+    juce::Rectangle<int> gridArea() const;
+
+    Engine& engine;
+    Playlist::Arrangement& arr;
+    juce::ComboBox snapBox;
+    juce::TextButton zoomIn { "+" }, zoomOut { "-" }, loopBtn { "LOOP" }, addBtn { "+ AUDIO" }, clearBtn { "CLEAR" };
+    juce::Label title;
+    juce::ScrollBar hbar { false }, vbar { true };
+    double scrollBeat = 0.0;
+    float scrollY = 0.0f;
+    static constexpr int headerW = 150, rulerH = 26, barH = 32;
+
+    // interaction
+    enum class Drag { None, Move, TrimL, TrimR, FadeIn, FadeOut, Marquee, Ruler, Volume };
+    Drag drag = Drag::None;
+    int dragClip = -1, dragTrack = -1;
+    Playlist::Clip dragOrig;
+    std::vector<Playlist::Clip> dragOrigs;   // the whole selection, for group moves
+    juce::Array<int> marqueeBase;
+    juce::Rectangle<float> marquee;
+    bool noSnap = false;
+    double snapE (double beat) const { return noSnap ? beat : snap (beat); }
+    juce::String pendingUndo;
+    std::vector<juce::String> undoStack, redoStack;
+    std::unique_ptr<juce::DocumentWindow> clipWin;
+    double dragStartBeat = 0.0;
+    juce::Point<float> downPos;
+    bool rulerDragged = false;
+    juce::Rectangle<int> dropHint;
+    float lastPlayheadX = -1.0f;
+
+    juce::AudioThumbnailCache thumbCache { 128 };
+    std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbs;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+//==============================================================================
+// Collapsed mixer: a thin bar with bus meters, so the mixer can fold away like in FL.
+class MiniMixerBar : public juce::Component
+{
+public:
+    explicit MiniMixerBar (Engine&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick();
+    std::function<void()> onExpand;
+    juce::TextButton expand { "MIXER" }, micMute { "MIC MUTE" }, stopAll { "STOP ALL" };
+private:
+    Engine& engine;
+    juce::OwnedArray<juce::Component> meters;
+    float levels[NumBuses] {};
+};

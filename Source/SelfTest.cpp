@@ -1,0 +1,936 @@
+#include "Metronome.h"
+#include "EffectorLite.h"
+#include "SoundFx.h"
+#include "VoiceFx.h"
+#include "SelfTest.h"
+#include "Engine.h"
+#include "MainComponent.h"
+std::size_t processPrivateBytes();   // ProcStats.cpp
+
+using namespace juce;
+
+static String checkVst3StateMatches (FxSlot& slot, const FlpImport::Slot& fl)
+{
+    if (! fl.isVst3 || fl.vst3Component.getSize() == 0 || slot.proc == nullptr) return {};
+    MemoryBlock mb;
+    slot.proc->getStateInformation (mb);
+    auto xml = AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    if (xml == nullptr) return "no state xml";
+    MemoryBlock comp;
+    if (auto* c = xml->getChildByName ("IComponent")) comp.fromBase64Encoding (c->getAllSubText());
+    if (comp == fl.vst3Component) return "component state identical to FL";
+    return "component state differs from FL (" + String ((int) comp.getSize()) + " vs " + String ((int) fl.vst3Component.getSize()) + " bytes) - plugin re-serialised it";
+}
+
+int runLoadTest (const String& pluginPath, const File& logFile)
+{
+    StringArray log;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    out ("describe " + pluginPath);
+    auto descs = PluginHost::get().describe (pluginPath);
+    out ("  found " + String (descs.size()));
+    if (descs.isEmpty()) return 1;
+    out ("  " + descs[0].name + " fmt " + descs[0].pluginFormatName + " uid " + String (descs[0].uniqueId));
+    String err;
+    auto inst = PluginHost::get().create (descs[0], 48000.0, 480, err);
+    out ("  create: " + (inst ? String ("ok") : err));
+    if (! inst) return 1;
+    int n = 0;
+    for (auto* p : inst->getParameters()) { if (n++ < 12) out ("    param " + p->getName (40) + " = " + String (p->getValue(), 3)); }
+    out ("  params total " + String (inst->getParameters().size()));
+    inst->prepareToPlay (48000.0, 480);
+    out ("  prepared, ins " + String (inst->getTotalNumInputChannels()) + " outs " + String (inst->getTotalNumOutputChannels()));
+    AudioBuffer<float> b (jmax (2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels()), 480);
+    MidiBuffer m;
+    for (int i = 0; i < 50; ++i) { b.clear(); b.setSample (0, 0, 0.5f); inst->processBlock (b, m); }
+    out ("  processed");
+    MemoryBlock st; inst->getStateInformation (st);
+    out ("  state " + String ((int) st.getSize()) + " bytes");
+    logFile.getSiblingFile (File (pluginPath).getFileNameWithoutExtension() + ".state.bin").replaceWithData (st.getData(), st.getSize());
+    inst->releaseResources();
+    inst.reset();
+    out ("LOADTEST DONE");
+    return 0;
+}
+
+bool padWavesSelfCheck (const File&, String&);   // MainComponent.cpp
+
+int runSelfTest (const String& flpPath, const File& logFile)
+{
+    StringArray log;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+
+    File flp (flpPath);
+    if (! flp.existsAsFile()) flp = FlpImport::findDefaultProject();
+    out ("Project: " + flp.getFullPathName());
+
+    FlpImport::Project P; String err;
+    if (! FlpImport::load (flp, P, err)) { out ("LOAD FAILED: " + err); return 1; }
+    out ("FL version " + P.flVersion + ", inserts " + String ((int) P.inserts.size()) + ", samples " + String ((int) P.samples.size()));
+    for (auto& s : P.micChain)
+        out ("  mic slot: ins " + String (s.insert) + " #" + String (s.index) + " " + s.internalName + " / " + s.vstName
+             + (s.enabled ? " [on]" : " [off]") + " mix " + String (s.mix, 2) + " vst3comp " + String ((int) s.vst3Component.getSize()));
+    out ("  sounds insert: " + String (P.soundsInsert) + " slots " + String ((int) P.soundsChain.size()));
+    int found = 0, total = 0;
+    for (auto& s : P.samples) if (s.rawPath.isNotEmpty()) { ++total; if (s.found) ++found; }
+    out ("  samples with files: " + String (found) + " / " + String (total));
+
+    Engine engine;
+    engine.micChain.prepare (48000.0, 480);
+    engine.soundsChain.prepare (48000.0, 480);
+    engine.soundboard.prepare (48000.0, 480);
+    StringArray notes;
+    for (auto& s : P.micChain)
+    {
+        out ("  loading " + s.internalName + " / " + s.vstName + " ...");
+        StringArray n;
+        if (auto slot = engine.slotFromFl (s, engine.micChain, n)) engine.micChain.add (slot);
+        notes.addArray (n);
+        out ("     " + n.joinIntoString (" | "));
+    }
+    for (auto& s : P.soundsChain)
+    {
+        out ("  loading (sounds) " + s.internalName + " / " + s.vstName + " ...");
+        StringArray n;
+        if (auto slot = engine.slotFromFl (s, engine.soundsChain, n)) engine.soundsChain.add (slot);
+        notes.addArray (n);
+        out ("     " + n.joinIntoString (" | "));
+    }
+    notes.addArray (engine.importFlp (P, false, true));
+    out ("Import notes:");
+    for (auto& n : notes) out ("  " + n);
+
+    // compare restored VST3 state with what FL saved
+    int k = 0;
+    for (auto& s : P.micChain)
+    {
+        if (s.internalName != "Fruity Wrapper" || ! s.isVst3) continue;
+        for (int i = 0; i < engine.micChain.size(); ++i)
+        {
+            auto slot = engine.micChain.get (i);
+            if (slot->desc.name.equalsIgnoreCase (s.vstName) || slot->name.equalsIgnoreCase (s.vstName))
+            { out ("  state check " + s.vstName + ": " + checkVst3StateMatches (*slot, s)); ++k; break; }
+        }
+    }
+
+    out ("Mic chain now:");
+    for (int i = 0; i < engine.micChain.size(); ++i)
+    {
+        auto s = engine.micChain.get (i);
+        String params;
+        if (s->proc != nullptr && s->name.containsIgnoreCase ("Fresh Air"))
+            for (auto* p : s->proc->getParameters()) params << p->getName (32) << "=" << String (p->getValue(), 3) << " ";
+        out ("  " + String (i + 1) + ". " + s->name + (s->enabled.load() ? " [on]" : " [off]") + (s->isLoaded() ? "" : "  NOT LOADED: " + s->loadError)
+             + "  latency " + String (s->latency) + (params.isNotEmpty() ? "  {" + params + "}" : String()));
+    }
+
+    // push a voice-like test signal through the chain
+    AudioBuffer<float> buf (2, 480);
+    Random rnd (1);
+    double phase = 0;
+    float peakIn = 0, peakOut = 0; bool bad = false;
+    const auto t0 = Time::getMillisecondCounterHiRes();
+    const int blocks = 200;
+    for (int b = 0; b < blocks; ++b)
+    {
+        for (int i = 0; i < 480; ++i)
+        {
+            const float env = (b / 25) % 2 == 0 ? 0.3f : 0.02f;
+            const float v = env * ((float) std::sin (phase) * 0.7f + (rnd.nextFloat() * 2 - 1) * 0.3f);
+            phase += 2 * MathConstants<double>::pi * 180.0 / 48000.0;
+            buf.setSample (0, i, v); buf.setSample (1, i, v);
+            peakIn = jmax (peakIn, std::abs (v));
+        }
+        engine.micChain.process (buf, 480);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 480; ++i)
+            {
+                const float v = buf.getSample (c, i);
+                if (! std::isfinite (v)) bad = true;
+                peakOut = jmax (peakOut, std::abs (v));
+            }
+    }
+    const double ms = Time::getMillisecondCounterHiRes() - t0;
+    out ("Processed " + String (blocks) + " blocks (" + String (blocks * 10) + " ms of audio) in " + String (ms, 1) + " ms. peak in "
+         + String (peakIn, 3) + " out " + String (peakOut, 3) + (bad ? "  NaN/Inf DETECTED" : "  (all finite)"));
+
+    // decode a few sounds
+    int ok = 0, tried = 0;
+    for (auto& p : engine.soundboard.pads)
+    {
+        if (! p.file.existsAsFile() || tried >= 12) continue;
+        ++tried;
+        std::unique_ptr<AudioFormatReader> r (engine.soundboard.formats.createReaderFor (p.file));
+        if (r != nullptr) ++ok;
+        else out ("  can't decode: " + p.file.getFullPathName());
+    }
+    out ("Decoded " + String (ok) + " / " + String (tried) + " sample files");
+
+    StringArray exts; int dec = 0, all = 0;
+    for (auto& p : engine.soundboard.pads)
+    {
+        if (! p.file.existsAsFile()) continue;
+        ++all;
+        if (engine.soundboard.formats.findFormatForFileExtension (p.file.getFileExtension()) != nullptr) ++dec;
+        else exts.addIfNotAlreadyThere (p.file.getFileExtension());
+    }
+    out ("Pads with a supported format: " + String (dec) + " / " + String (all) + (exts.isEmpty() ? String() : "  unsupported: " + exts.joinIntoString (",")));
+
+    // ---- Play Area (lab)
+    {
+        auto& lab = engine.lab;
+        lab.prepare (48000.0, 480);
+        File src;
+        for (auto& p : engine.soundboard.pads) if (p.file.existsAsFile() && p.file.hasFileExtension ("wav;mp3")) { src = p.file; break; }
+        String labErr;
+        if (! lab.loadFile (src, engine.soundboard.formats, labErr)) { out ("LAB load failed: " + labErr); bad = true; }
+        else
+        {
+            auto s = lab.getSample();
+            out ("Lab loaded " + src.getFileName() + "  " + String (s->buf.getNumSamples() / s->sourceRate, 2) + " s @ " + String ((int) s->sourceRate));
+
+            struct Case { const char* name; std::function<void (LabParams&)> set; int note; };
+            std::vector<Case> cases = {
+                { "plain",            [] (LabParams&) {}, 0 },
+                { "chipmunk",         [] (LabParams& p) { p.pitch = 12.0f; }, 0 },
+                { "demon+reverse",    [] (LabParams& p) { p.pitch = -12.0f; p.drive = 0.35f; p.reverb = 0.25f; p.reverse = true; }, 0 },
+                { "earrape",          [] (LabParams& p) { p.drive = 1.0f; p.crush = 0.35f; p.volumeDb = 6.0f; }, 0 },
+                { "underwater",       [] (LabParams& p) { p.filter = -0.75f; p.wobble = 0.6f; p.reverb = 0.3f; }, 0 },
+                { "robot+stutter",    [] (LabParams& p) { p.robot = 0.9f; p.stutter = 0.6f; p.echo = 0.4f; }, 0 },
+                { "keyboard note +7", [] (LabParams&) {}, 7 },
+                { "slowmo+highpass",  [] (LabParams& p) { p.speed = 0.5f; p.filter = 0.5f; }, 0 },
+            };
+            AudioBuffer<float> b (2, 480);
+            for (auto& c : cases)
+            {
+                lab.params.reset();
+                c.set (lab.params);
+                lab.stopAll();
+                b.clear(); lab.render (b, 480);   // consume the stop
+                if (c.note != 0) lab.noteOn (c.note); else lab.play();
+                float peak = 0; bool finite = true; int voicesSeen = 0;
+                for (int blk = 0; blk < 300; ++blk)
+                {
+                    b.clear();
+                    lab.render (b, 480);
+                    for (int ch = 0; ch < 2; ++ch)
+                        for (int i = 0; i < 480; ++i) { const float v = b.getSample (ch, i); if (! std::isfinite (v)) finite = false; peak = jmax (peak, std::abs (v)); }
+                    std::vector<float> heads; lab.getPlayheads (heads); voicesSeen = jmax (voicesSeen, (int) heads.size());
+                }
+                if (c.note != 0) lab.noteOff (c.note);
+                const bool caseOk = finite && peak > 0.001f && peak <= 1.0f;
+                if (! caseOk) bad = true;
+                out ("  lab " + String (c.name).paddedRight (' ', 18) + " peak " + String (peak, 3) + " voices " + String (voicesSeen) + (finite ? "" : "  NaN!") + (caseOk ? "  ok" : "  FAIL"));
+            }
+
+            // tape stop must bring everything to silence
+            lab.params.reset(); lab.play();
+            for (int blk = 0; blk < 20; ++blk) { b.clear(); lab.render (b, 480); }
+            lab.tapeStop();
+            for (int blk = 0; blk < 120; ++blk) { b.clear(); lab.render (b, 480); }
+            std::vector<float> heads; lab.getPlayheads (heads);
+            out ("  lab tape stop: voices left " + String ((int) heads.size()) + (heads.empty() ? "  ok" : "  FAIL"));
+            if (! heads.empty()) bad = true;
+
+            // save-as-pad render
+            lab.params.reset(); lab.params.pitch = 5.0f; lab.params.echo = 0.3f;
+            lab.params.regionStart = 0.0f; lab.params.regionEnd = 0.5f;
+            String werr;
+            auto wav = lab.renderToWav (logFile.getParentDirectory().getChildFile ("lab-test"), werr);
+            std::unique_ptr<AudioFormatReader> rd (wav.existsAsFile() ? engine.soundboard.formats.createReaderFor (wav) : nullptr);
+            out ("  lab renderToWav: " + (rd ? wav.getFileName() + "  " + String (rd->lengthInSamples / rd->sampleRate, 2) + " s" : "FAILED " + werr));
+            if (rd == nullptr) bad = true;
+        }
+
+        // grab from the rolling mic buffer
+        AudioBuffer<float> tone (2, 480);
+        double ph = 0;
+        for (int blk = 0; blk < 300; ++blk)   // 1 s silence, 1 s tone, 1 s silence
+        {
+            for (int i = 0; i < 480; ++i)
+            {
+                const float v = (blk >= 100 && blk < 200) ? 0.4f * (float) std::sin (ph) : 0.0f;
+                ph += 2 * MathConstants<double>::pi * 440.0 / 48000.0;
+                tone.setSample (0, i, v); tone.setSample (1, i, v);
+            }
+            lab.captureMic (tone, 480);
+        }
+        auto g = lab.grab (Lab::Mic, 10.0);
+        const double gs = g ? g->buf.getNumSamples() / g->sourceRate : 0.0;
+        out ("  lab grab mic: " + String (gs, 2) + " s after silence trim (expect ~1.06)" + (gs > 0.9 && gs < 1.3 ? "  ok" : "  FAIL"));
+        if (! (gs > 0.9 && gs < 1.3)) bad = true;
+    }
+
+    // ---- routing matrix / mix-minus, driven offline through the real mixer callback
+    {
+        engine.prepareAll (48000.0, 480);
+        for (int s = 0; s < NumStrips; ++s) for (int b = 0; b < NumBuses; ++b) engine.strips[s].route[b] = false;
+        engine.strips[StripMic].route[BusB1] = true;       // Discord hears the mic
+        engine.strips[StripMic].route[BusB2] = true;       // the game hears the mic
+        engine.strips[StripSounds].route[BusB1] = true;    // sounds only to Discord
+        engine.buses[BusB2].gainDb = -30.0f;               // Steam Streaming Mic trim
+        engine.micFxBypass = true;
+        std::vector<float> inL (480), o0 (480), o1 (480);
+        const float* ins[2] = { inL.data(), inL.data() };
+        float* outs[2] = { o0.data(), o1.data() };
+        auto runBlocks = [&] (int count, float level)
+        {
+            for (int k = 0; k < count; ++k)
+            {
+                if (k == 3) for (auto& b : engine.buses) { b.meter.l = 0; b.meter.r = 0; }   // skip the gain ramp-in
+                for (int i = 0; i < 480; ++i) inL[(size_t) i] = level * (float) std::sin (i * 0.05);
+                engine.audioDeviceIOCallbackWithContext (ins, 2, outs, 2, 480, {});
+            }
+        };
+        runBlocks (20, 0.5f);
+        const float b1 = engine.buses[BusB1].meter.l.load(), b2 = engine.buses[BusB2].meter.l.load(), a1 = engine.buses[BusA1].meter.l.load();
+        const bool okMix = b1 > 0.4f && b2 > 0.01f && b2 < 0.03f && a1 == 0.0f;
+        out ("Routing: mic -> B1 " + String (b1, 3) + ", B2 (-30 dB trim) " + String (b2, 4) + ", A1 " + String (a1, 3) + (okMix ? "  ok" : "  FAIL"));
+        if (! okMix) bad = true;
+        engine.strips[StripMic].route[BusB2] = false;
+        runBlocks (20, 0.5f);
+        const bool okMinus = engine.buses[BusB2].meter.l.load() == 0.0f;
+        out (String ("Routing: mic unrouted from B2 -> B2 silent") + (okMinus ? "  ok" : "  FAIL"));
+        if (! okMinus) bad = true;
+        engine.micFxBypass = false;
+    }
+
+    // ---- Sounds FX is one insert on the whole SOUNDS strip: an enabled effect must change a pad; a bypassed pad stays dry
+    {
+        const File snareFile ("C:/Program Files/Image-Line/FL Studio 21/Data/Patches/Packs/Legacy/Drums/Dance/Basic 808 Snare.wav");
+        if (! snareFile.existsAsFile()) out ("Sounds FX insert: test sample missing");
+        else
+        {
+            engine.prepareAll (48000.0, 480);
+            for (int s = 0; s < NumStrips; ++s) for (int b = 0; b < NumBuses; ++b) engine.strips[s].route[b] = false;
+            engine.strips[StripSounds].route[BusB1] = true;   // B1 is the main output with WASAPI
+            engine.buses[BusB2].gainDb = 0.0f;
+            engine.soundsChain.clear();
+            engine.soundsFxBypass = false;
+            Pad pad;
+            pad.name = "fxtest";
+            pad.file = snareFile;
+            engine.soundboard.addPad (pad);
+            const int uid = engine.soundboard.pads.back().uid;
+            std::vector<float> silence (480, 0.0f), o0 (480), o1 (480);
+            const float* ins[2] = { silence.data(), silence.data() };
+            float* outs[2] = { o0.data(), o1.data() };
+            auto render = [&] (std::vector<float>& rec)
+            {
+                engine.soundboard.stopAll();
+                for (int k = 0; k < 10; ++k) engine.audioDeviceIOCallbackWithContext (ins, 2, outs, 2, 480, {});
+                engine.soundboard.trigger (uid);
+                rec.clear();
+                for (int k = 0; k < 40; ++k)
+                {
+                    engine.audioDeviceIOCallbackWithContext (ins, 2, outs, 2, 480, {});
+                    rec.insert (rec.end(), o0.begin(), o0.end());
+                }
+            };
+            auto diffRatio = [] (const std::vector<float>& a, const std::vector<float>& b)
+            {
+                double d = 0, e = 0;
+                for (size_t i = 0; i < a.size() && i < b.size(); ++i) { d += (a[i] - b[i]) * (a[i] - b[i]); e += a[i] * a[i]; }
+                return e > 0 ? std::sqrt (d / e) : 0.0;
+            };
+            std::vector<float> dry, wet, bypassed;
+            render (dry);
+            auto slot = engine.soundsChain.makeEffectorSlot();
+            if (auto* fx = dynamic_cast<EffectorLite*> (slot->proc.get()))
+            {
+                *fx->mode = 0;   // Distort
+                *fx->x = 1.0f; *fx->y = 1.0f; *fx->mix = 1.0f;
+            }
+            slot->enabled = true;
+            slot->mix = 1.0f;
+            engine.soundsChain.add (slot);
+            render (wet);
+            engine.soundboard.find (uid)->bypassFx = true;
+            render (bypassed);
+            engine.soundboard.find (uid)->bypassFx = false;
+            engine.soundsFxBypass = true;
+            std::vector<float> insertOff;
+            render (insertOff);
+            engine.soundsFxBypass = false;
+            double dryLevel = 0; for (auto v : dry) dryLevel = jmax (dryLevel, (double) std::abs (v));
+            const double dWet = diffRatio (dry, wet), dByp = diffRatio (dry, bypassed), dOff = diffRatio (dry, insertOff);
+            const bool okFx = dryLevel > 0.05 && dWet > 0.1 && dByp < 0.01 && dOff < 0.01;
+            out ("Sounds FX insert (Effector Distort 100%): dry peak " + String (dryLevel, 3) + ", change " + String (dWet * 100.0, 1)
+                 + "%, bypassed pad " + String (dByp * 100.0, 2) + "%, insert off " + String (dOff * 100.0, 2) + "%" + (okFx ? "  ok" : "  FAIL"));
+            if (! okFx) bad = true;
+            engine.soundboard.stopAll();
+            engine.soundsChain.clear();
+            engine.soundboard.removePad (uid);
+        }
+    }
+    // ---- metronome: clicks land on the beat sample (±1) at 120 BPM for 4 bars, downbeats louder
+    {
+        Metronome mt;
+        mt.prepare (48000.0);
+        const double spb = 48000.0 * 60.0 / 120.0;   // 24000
+        const int bs = 480, total = (int) (spb * 16) + bs;
+        AudioBuffer<float> all (2, total);
+        all.clear();
+        AudioBuffer<float> blk (2, bs);
+        for (int pos = 0; pos + bs <= total; pos += bs)
+        {
+            blk.clear();
+            mt.render (blk, bs, pos / spb, (pos + bs) / spb, spb, 4);
+            for (int c = 0; c < 2; ++c) all.copyFrom (c, pos, blk, c, 0, bs);
+        }
+        int worst = 0; bool found = true;
+        float accPeak = 0.0f, otherPeak = 0.0f;
+        for (int k = 0; k < 16; ++k)
+        {
+            const int at = (int) (k * spb);
+            int onset = -1;
+            for (int i = jmax (0, at - 50); i < at + 200 && i < total; ++i) if (std::abs (all.getSample (0, i)) > 1.0e-7f) { onset = i; break; }
+            if (onset < 0) { found = false; continue; }
+            worst = jmax (worst, std::abs ((onset - 1) - at));   // the raised-cosine attack starts at 0, so the first non-zero sample is at+1
+            const float pk = all.getMagnitude (0, at, (int) (48000 * 0.04));
+            if (k % 4 == 0) accPeak = jmax (accPeak, pk); else otherPeak = jmax (otherPeak, pk);
+        }
+        const bool okMetro = found && worst <= 1 && accPeak > otherPeak * 1.2f;
+        out ("Metronome 120 BPM, 4 bars: worst timing error " + String (worst) + " samples, accent " + String (accPeak, 3) + " vs " + String (otherPeak, 3) + (okMetro ? "  ok" : "  FAIL"));
+        if (! okMetro) bad = true;
+    }
+
+    {
+        String info;
+        const File kick ("C:/Program Files/Image-Line/FL Studio 21/Data/Patches/Packs/Legacy/Drums/Dance/Basic 808 Kick.wav");
+        const bool okWave = kick.existsAsFile() && padWavesSelfCheck (kick, info);
+        out ("Pad mini waveform: " + info + (okWave ? "  ok" : "  FAIL"));
+        if (! okWave) bad = true;
+    }
+    // ---- playlist: offline render of a 2-clip arrangement, plus clip timing
+    {
+        const File dir ("C:/Program Files/Image-Line/FL Studio 21/Data/Patches/Packs/Legacy/Drums/Dance");
+        const File kick = dir.getChildFile ("Basic 808 Kick.wav"), snare = dir.getChildFile ("Basic 808 Snare.wav");
+        Playlist::Arrangement arr;
+        arr.bpm = 140.0;
+        auto* c1 = arr.addFile (kick, 0, 0.0, engine.soundboard.formats);
+        auto* c2 = arr.addFile (snare, 1, 2.0, engine.soundboard.formats);
+        if (c1 == nullptr || c2 == nullptr) { out ("Playlist: test samples missing"); bad = true; }
+        else
+        {
+            auto renderAll = [&] (Playlist::Arrangement& a, int blocks, AudioBuffer<float>& all)
+            {
+                Playlist::Player pl (engine.soundboard.formats);
+                pl.prepare (48000.0, 480);
+                pl.sync (a);
+                pl.setPositionBeats (0.0);
+                pl.play();
+                all.setSize (2, blocks * 480); all.clear();
+                AudioBuffer<float> blk (2, 480);
+                for (int b = 0; b < blocks; ++b)
+                {
+                    blk.clear();
+                    pl.render (blk, 480);
+                    for (int ch = 0; ch < 2; ++ch) all.copyFrom (ch, b * 480, blk, ch, 0, 480);
+                    Thread::sleep (1);   // let the disk-reader thread keep up, like a real-time callback would
+                }
+            };
+            AudioBuffer<float> mixdown;
+            renderAll (arr, 300, mixdown);
+            bool finite = true; float peak = 0;
+            for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < mixdown.getNumSamples(); ++i)
+            { const float v = mixdown.getSample (ch, i); if (! std::isfinite (v)) finite = false; peak = jmax (peak, std::abs (v)); }
+            const bool okRender = finite && peak > 0.05f;
+            out ("Playlist render (kick @ beat 1, snare @ beat 3, 140 BPM, 3 s): peak " + String (peak, 3) + (okRender ? "  ok" : "  FAIL"));
+            if (! okRender) bad = true;
+
+            // timing: snare alone at beat 2 (0-based) must start ~2 * 60/140 s in
+            Playlist::Arrangement only;
+            only.bpm = 140.0;
+            only.addFile (snare, 0, 2.0, engine.soundboard.formats);
+            renderAll (only, 200, mixdown);
+            int first = -1;
+            for (int i = 0; i < mixdown.getNumSamples() && first < 0; ++i) if (std::abs (mixdown.getSample (0, i)) > 0.02f) first = i;
+            const int expect = (int) std::round (2.0 * 60.0 / 140.0 * 48000.0);
+            const bool okTime = first >= 0 && std::abs (first - expect) < 600;
+            out ("Playlist timing: snare starts at sample " + String (first) + ", expected ~" + String (expect) + (okTime ? "  ok" : "  FAIL"));
+            if (! okTime) bad = true;
+
+            // clip channel settings: pitch (resample), reverse, fades, pan, mute
+            auto renderClip = [&] (std::function<void (Playlist::Clip&)> setup, AudioBuffer<float>& all)
+            {
+                Playlist::Arrangement a;
+                a.bpm = 140.0;
+                if (auto* cl = a.addFile (snare, 0, 0.0, engine.soundboard.formats)) setup (*cl);
+                renderAll (a, 100, all);
+            };
+            auto lastAbove = [] (const AudioBuffer<float>& b, float th) { int l = -1; for (int i = 0; i < b.getNumSamples(); ++i) if (std::abs (b.getSample (0, i)) > th) l = i; return l; };
+            auto peakAt = [] (const AudioBuffer<float>& b) { int at = 0; float p = 0; for (int i = 0; i < b.getNumSamples(); ++i) if (std::abs (b.getSample (0, i)) > p) { p = std::abs (b.getSample (0, i)); at = i; } return at; };
+            auto rms = [] (const AudioBuffer<float>& b, int ch, int from, int n) { double s = 0; for (int i = from; i < from + n; ++i) s += b.getSample (ch, i) * b.getSample (ch, i); return (float) std::sqrt (s / n); };
+            AudioBuffer<float> plain, up, rev, faded, panned, muted;
+            renderClip ([] (Playlist::Clip&) {}, plain);
+            renderClip ([] (Playlist::Clip& x) { x.pitchSemis = 12; }, up);
+            renderClip ([&] (Playlist::Clip& x) { Playlist::reversedCopy (x.file, engine.soundboard.formats); x.reverse = true; }, rev);
+            renderClip ([] (Playlist::Clip& x) { x.fadeInSec = x.lengthBeats * 60.0 / 140.0 * 0.5; }, faded);
+            renderClip ([] (Playlist::Clip& x) { x.pan = -1.0f; }, panned);
+            renderClip ([] (Playlist::Clip& x) { x.mute = true; }, muted);
+            const int lp = lastAbove (plain, 0.01f), lu = lastAbove (up, 0.01f);
+            const float ratio = lp > 0 ? (float) lu / (float) lp : 0.0f;
+            const bool okPitch = ratio > 0.4f && ratio < 0.62f;
+            out ("Clip pitch +12 st (resample): length ratio " + String (ratio, 2) + " (expect ~0.5)" + (okPitch ? "  ok" : "  FAIL"));
+            const bool okRev = peakAt (rev) > peakAt (plain) + 2000;
+            out ("Clip reverse: peak at " + String (peakAt (rev)) + " vs " + String (peakAt (plain)) + (okRev ? "  ok" : "  FAIL"));
+            const float r0 = rms (plain, 0, 0, 1200), r1 = rms (faded, 0, 0, 1200);
+            const bool okFade = r0 > 0.0f && r1 < r0 * 0.3f;
+            out ("Clip fade-in: first 25 ms RMS " + String (r1, 4) + " vs " + String (r0, 4) + (okFade ? "  ok" : "  FAIL"));
+            const bool okPan = rms (panned, 1, 0, 9600) < 1.0e-4f && rms (panned, 0, 0, 9600) > 0.001f;
+            out (String ("Clip pan hard left: right channel silent") + (okPan ? "  ok" : "  FAIL"));
+            const bool okMute = rms (muted, 0, 0, muted.getNumSamples()) < 1.0e-6f;
+            out (String ("Clip mute: silent") + (okMute ? "  ok" : "  FAIL"));
+            if (! (okPitch && okRev && okFade && okPan && okMute)) bad = true;
+        }
+    }
+
+    // ---- built-in voice presets: every preset makes finite, non-silent audio
+    {
+        const auto names = VoiceFx::presetNames();
+        StringArray res;
+        bool allOk = true;
+        for (int p = 0; p < names.size(); ++p)
+        {
+            VoiceFx v;
+            v.applyPreset (p);
+            v.prepareToPlay (48000.0, 480);
+            AudioBuffer<float> b (2, 480);
+            MidiBuffer midi;
+            Random noise (p + 1);
+            double ph = 0.0, sum = 0.0; bool finite = true;
+            for (int blk = 0; blk < 100; ++blk)
+            {
+                for (int i = 0; i < 480; ++i)
+                {
+                    ph += 160.0 / 48000.0; ph -= std::floor (ph);
+                    const float s = (float) (ph * 2.0 - 1.0) * 0.25f + (noise.nextFloat() - 0.5f) * 0.02f;
+                    b.setSample (0, i, s); b.setSample (1, i, s);
+                }
+                v.processBlock (b, midi);
+                for (int i = 0; i < 480; ++i) { const float o = b.getSample (0, i); if (! std::isfinite (o)) finite = false; if (blk >= 50) sum += o * o; }
+            }
+            const float r = (float) std::sqrt (sum / (50.0 * 480.0));
+            const bool presetOk = finite && r > 0.01f && r < 2.0f;
+            if (! presetOk) allOk = false;
+            res.add (names[p] + " " + String (r, 3) + (presetOk ? "" : " FAIL"));
+        }
+        out ("Voice presets (RMS): " + res.joinIntoString (", ") + (allOk ? "  ok" : "  FAIL"));
+        if (! allOk) bad = true;
+    }
+    // ---- Sound settings DSP: limiter ceiling, mono, crossfeed, rumble filter, gate; off = untouched
+    {
+        auto tone = [] (AudioBuffer<float>& b, double hz, float amp, float rightAmp)
+        {
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const float s = (float) std::sin (MathConstants<double>::twoPi * hz * i / 48000.0);
+                b.setSample (0, i, s * amp); b.setSample (1, i, s * rightAmp);
+            }
+        };
+        const int N = 48000;
+        AudioBuffer<float> b (2, N), ref (2, N);
+        bool sndOk = true;
+        StringArray res;
+
+        BusSound off; off.prepare (48000.0);
+        tone (b, 440.0, 0.5f, 0.5f); ref.makeCopyOf (b);
+        for (int i = 0; i < N; i += 480) { AudioBuffer<float> blk (b.getArrayOfWritePointers(), 2, i, 480); off.process (blk, 480); }
+        bool same = true; for (int i = 0; i < N; ++i) if (b.getSample (0, i) != ref.getSample (0, i)) { same = false; break; }
+        res.add (String ("off=bit-exact ") + (same ? "ok" : "FAIL")); sndOk &= same;
+
+        BusSound lim; lim.limiter = true; lim.ceilingDb = -1.0f; lim.prepare (48000.0);
+        tone (b, 220.0, 1.8f, 1.8f);   // +5 dB over full scale
+        for (int i = 0; i < N; i += 480) { AudioBuffer<float> blk (b.getArrayOfWritePointers(), 2, i, 480); lim.process (blk, 480); }
+        const float pk = b.getMagnitude (0, N);
+        const bool limOk = pk <= Decibels::decibelsToGain (-1.0f) + 1.0e-4f && pk > 0.5f;
+        res.add ("limiter peak " + String (Decibels::gainToDecibels (pk), 2) + " dB " + (limOk ? "ok" : "FAIL")); sndOk &= limOk;
+
+        BusSound mo; mo.mono = true; mo.prepare (48000.0);
+        tone (b, 440.0, 0.6f, 0.0f);
+        mo.process (b, 4800);
+        const bool monoOk = std::abs (b.getSample (0, 100) - b.getSample (1, 100)) < 1.0e-6f && std::abs (b.getSample (0, 100)) > 0.0f;
+        res.add (String ("mono ") + (monoOk ? "ok" : "FAIL")); sndOk &= monoOk;
+
+        BusSound xf; xf.crossfeed = 2; xf.prepare (48000.0);
+        tone (b, 200.0, 0.6f, 0.0f);
+        for (int i = 0; i < N; i += 480) { AudioBuffer<float> blk (b.getArrayOfWritePointers(), 2, i, 480); xf.process (blk, 480); }
+        const float bleed = b.getMagnitude (1, N / 2, N / 2), main = b.getMagnitude (0, N / 2, N / 2);
+        const bool xfOk = bleed > main * 0.1f && bleed < main * 0.6f;
+        res.add ("crossfeed far ear " + String (Decibels::gainToDecibels (bleed / jmax (1.0e-6f, main)), 1) + " dB " + (xfOk ? "ok" : "FAIL")); sndOk &= xfOk;
+
+        MicPrep mp; mp.rumble = true; mp.prepare (48000.0);
+        tone (b, 30.0, 0.5f, 0.5f);
+        for (int i = 0; i < N; i += 480) { AudioBuffer<float> blk (b.getArrayOfWritePointers(), 2, i, 480); mp.process (blk, 480); }
+        const float rum = b.getMagnitude (0, N / 2, N / 2);
+        const bool rumOk = rum < 0.5f * 0.2f;
+        res.add ("rumble 30 Hz " + String (Decibels::gainToDecibels (rum / 0.5f), 1) + " dB " + (rumOk ? "ok" : "FAIL")); sndOk &= rumOk;
+
+        MicPrep gt; gt.gate = true; gt.gateDb = -40.0f; gt.prepare (48000.0);
+        tone (b, 300.0, 0.003f, 0.003f);   // -50 dB hiss-level signal: should be gated
+        for (int i = 0; i < N; i += 480) { AudioBuffer<float> blk (b.getArrayOfWritePointers(), 2, i, 480); gt.process (blk, 480); }
+        const bool gateOk = b.getMagnitude (0, N / 2, N / 2) < 0.003f * 0.05f;
+        res.add (String ("gate ") + (gateOk ? "ok" : "FAIL")); sndOk &= gateOk;
+
+        out ("Sound settings: " + res.joinIntoString (", ") + (sndOk ? "  ok" : "  FAIL"));
+        if (! sndOk) bad = true;
+    }
+    out ("ASIO drivers: " + Engine::asioDriverNames().joinIntoString (" | "));
+    out ("Formats: " + [&] { String s; for (auto* f : PluginHost::get().formats.getFormats()) s << f->getName() << " "; return s; }());
+    engine.micChain.clear();
+    engine.soundsChain.clear();
+    out ("SELFTEST DONE");
+    return bad ? 2 : 0;
+}
+
+// Plays a soundboard pad to an unused virtual device and records it back via desktop loopback.
+int runDeviceTest (const String& deviceArg, const File& logFile)
+{
+    const String deviceName = deviceArg.upToFirstOccurrenceOf ("|", false, false);
+    const String micName = deviceArg.fromFirstOccurrenceOf ("|", false, false);
+    StringArray log;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString (newLine)); };
+
+    Engine engine;
+    auto outs = engine.outputNames();
+    if (! outs.contains (deviceName)) { out ("device not found: " + deviceName + "  have: " + outs.joinIntoString (" | ")); return 1; }
+
+    engine.devices.micIn = micName;
+    engine.devices.b1Out = deviceName;
+    engine.devices.a1Out = deviceName;
+    engine.devices.apps[0] = { "TEST", deviceName, true };
+    engine.devices.apps[1].on = false;
+    engine.devices.apps[2].on = false;
+    for (int s = 0; s < NumStrips; ++s) for (int b = 0; b < NumBuses; ++b) engine.strips[s].route[b] = false;
+
+    auto problems = engine.applyDevices();
+    out ("applyDevices: " + (problems.isEmpty() ? String ("ok") : problems.joinIntoString (" / ")));
+    out ("status: " + engine.statusText());
+
+    Pad p;
+    p.name = "test";
+    p.file = File ("C:/Program Files/Image-Line/FL Studio 21/Data/Patches/Packs/Legacy/Drums/Dance/Basic 808 Kick.wav");
+    p.loop = true;
+    p.mode = Pad::Overlap;
+    engine.soundboard.addPad (p);
+    const int uid = engine.soundboard.pads.back().uid;
+
+    auto measure = [&] (const String& label, int ms)
+    {
+        float busA1 = 0, busB1 = 0, busA2 = 0, busB2 = 0, desk = 0, snd = 0;
+        const auto end = Time::getMillisecondCounter() + (uint32) ms;
+        while (Time::getMillisecondCounter() < end)
+        {
+            Thread::sleep (50);
+            busA1 = jmax (busA1, engine.buses[BusA1].meter.l.exchange (0.0f));
+            busB1 = jmax (busB1, engine.buses[BusB1].meter.l.exchange (0.0f));
+            desk  = jmax (desk,  engine.strips[StripApp1].meter.l.exchange (0.0f));
+            busA2 = jmax (busA2, engine.buses[BusA2].meter.l.exchange (0.0f));
+            busB2 = jmax (busB2, engine.buses[BusB2].meter.l.exchange (0.0f));
+            snd   = jmax (snd,   engine.strips[StripSounds].meter.l.exchange (0.0f));
+        }
+        out ("  callbacks=" + String (engine.callbacks.load()) + " playing=" + String (engine.soundboard.numPlaying()) + " err=" + engine.soundboard.lastError + " exists=" + String ((int) engine.soundboard.pads.back().file.existsAsFile()));
+        out (label + ":  sounds strip " + String (snd, 3) + "  A1 bus " + String (busA1, 3) + "  B1 bus " + String (busB1, 3)
+             + "  APP1 loopback heard " + String (desk, 3) + "  A2 bus " + String (busA2, 3) + "  B2 bus " + String (busB2, 3) + "   [" + engine.statusText() + "]");
+    };
+
+    measure ("idle (nothing playing)", 1500);
+    engine.soundboard.trigger (uid);
+    engine.strips[StripSounds].route[BusA1] = true;
+    measure ("kick -> A1 (secondary output bridge)", 3000);
+    engine.strips[StripSounds].route[BusA1] = false;
+    measure ("kick -> nowhere", 1500);
+    engine.strips[StripSounds].route[BusB1] = true;
+    measure ("kick -> B1 (main output)", 3000);
+    // mix-minus: the captured app goes to A2 only, so B2 (a game's mic) must stay silent
+    engine.strips[StripApp1].route[BusA2] = true;
+    measure ("mix-minus: APP1 -> A2 only, B2 must stay 0", 2000);
+    engine.strips[StripApp1].route[BusA2] = false;
+    engine.soundboard.stopAll();
+    measure ("stopped", 1500);
+    out ("DEVTEST DONE");
+    return 0;
+}
+
+// Round-trip latency of the output paths, measured with a quiet click and a loopback capture of the same
+// device. Uses only the given (silent, virtual) device: the mic is never opened or routed.
+int runLatencyTest (const String& arg, const File& logFile, const String& type, int buffer)
+{
+    StringArray log;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString (newLine)); };
+    const String dev = arg.upToFirstOccurrenceOf ("|", false, false);
+    const String capIn = arg.fromFirstOccurrenceOf ("|", false, false);
+
+    Engine engine;
+    if (! engine.outputNames().contains (dev)) { out ("device not found: " + dev); return 1; }
+    engine.devices.type = type.isNotEmpty() ? type : String ("Windows Audio");
+    engine.devices.bufferSize = buffer;
+    engine.devices.micIn = {};
+    engine.devices.b1Out = dev; engine.devices.a1Out = dev; engine.devices.a2Out = {}; engine.devices.b2Out = {};
+    engine.devices.auxIn = capIn;
+    engine.devices.apps[0] = { "LOOP", dev, capIn.isEmpty() };
+    engine.devices.apps[1].on = false; engine.devices.apps[2].on = false;
+    for (int s = 0; s < NumStrips; ++s) for (int b = 0; b < NumBuses; ++b) engine.strips[s].route[b] = false;
+    auto problems = engine.applyDevices();
+    for (int s = 0; s < NumStrips; ++s) for (int b = 0; b < NumBuses; ++b) engine.strips[s].route[b] = false;   // applyDevices may re-route
+    const double sr = engine.currentRate();
+    out ("driver: " + engine.devices.type + "   requested buffer: " + String (buffer));
+    out ("applyDevices: " + (problems.isEmpty() ? String ("ok") : problems.joinIntoString (" / ")));
+    out ("status: " + engine.statusText());
+    out ("main block " + String (engine.currentBlock()) + " @ " + String ((int) sr) + " Hz  = " + String (engine.currentBlock() * 1000.0 / sr, 2)
+         + " ms;  device-reported output latency " + String (engine.mainOutputLatency()) + " samples");
+
+    // a 4 ms, -18 dBFS 1 kHz blip at the very start of a short file
+    auto click = logFile.getSiblingFile ("latency-click.wav");
+    {
+        AudioBuffer<float> b (2, 4800); b.clear();
+        for (int i = 0; i < 192; ++i) { const float v = 0.125f * (float) std::sin (i * MathConstants<double>::twoPi * 1000.0 / 48000.0); b.setSample (0, i, v); b.setSample (1, i, v); }
+        click.deleteFile();
+        WavAudioFormat wav;
+        std::unique_ptr<OutputStream> os (click.createOutputStream());
+        std::unique_ptr<AudioFormatWriter> w (wav.createWriterFor (os.get(), 48000.0, 2, 24, {}, 0));
+        if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); }
+    }
+    Pad p; p.name = "click"; p.file = click; p.mode = Pad::Overlap;
+    engine.soundboard.addPad (p);
+    const int uid = engine.soundboard.pads.back().uid;
+    Thread::sleep (800);
+
+    const int dest = capIn.isNotEmpty() ? (int) StripAux : (int) StripApp1;
+    auto measure = [&] (int bus, const String& label)
+    {
+        for (int b = 0; b < NumBuses; ++b) engine.strips[StripSounds].route[b] = (b == bus);
+        Array<double> ms; double fifoT = 0, fifoF = 0; int fifoN = 0;
+        for (int k = 0; k < 6; ++k)
+        {
+            engine.armProbe();
+            engine.soundboard.trigger (uid);
+            const auto end = Time::getMillisecondCounter() + 1500;
+            while (Time::getMillisecondCounter() < end && engine.probeAt[dest].load() < 0)
+            {
+                Thread::sleep (5);
+                if (bus == BusA1 && engine.fifoTarget (BusA1) > 0) { fifoT += engine.fifoTarget (BusA1); fifoF += engine.fifoFill (BusA1); ++fifoN; }
+            }
+            const auto a = engine.probeAt[StripSounds].load(), d = engine.probeAt[dest].load();
+            engine.probeArmed = false;
+            if (a >= 0 && d >= a) ms.add ((double) (d - a) * 1000.0 / sr);
+            Thread::sleep (250);
+        }
+        double sum = 0, mn = 1e9, mx = 0; for (auto v : ms) { sum += v; mn = jmin (mn, v); mx = jmax (mx, v); }
+        String line = label + ": " + (ms.isEmpty() ? String ("no click detected") : String (sum / ms.size(), 1) + " ms avg (" + String (mn, 1) + " - " + String (mx, 1) + ", " + String (ms.size()) + " runs)");
+        if (fifoN > 0) line << "   A1 bridge target " << String (fifoT / fifoN, 0) << " / fill " << String (fifoF / fifoN, 0) << " frames (" << String (fifoT / fifoN * 1000.0 / sr, 1) << " ms)";
+        out (line);
+    };
+    out ("measured = click leaves the mixer -> device -> loopback capture back into VoxDeck"
+         + String (capIn.isEmpty() ? "  (includes the capture bridge, target " + String (engine.appFifoTarget (0)) + " frames)" : String()));
+    measure (BusB1, "B1 path (main device out)");
+    measure (BusA1, "A1 path (bridged output)  ");
+    if (capIn.isEmpty()) out ("capture bridge target now " + String (engine.appFifoTarget (0)) + " frames = " + String (engine.appFifoTarget (0) * 1000.0 / sr, 1) + " ms");
+    engine.soundboard.stopAll();
+    out ("LATENCYTEST DONE");
+    return 0;
+}
+
+//==============================================================================
+// Stress test: a steady tone goes out through the A1 bridge to a virtual device, comes back through a loopback
+// capture (APP strip, another bridge), while every core is kept busy at normal priority. Counts the dropouts.
+int runStressTest (const String& deviceName, const File& logFile, const StressOptions& opt)
+{
+    StringArray log;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString (newLine)); };
+    // never the user's live paths
+    for (auto* banned : { "CABLE", "Steam Streaming Microphone", "VoiceMeeter", "Voicemeeter", "AudioBox" })
+        if (deviceName.containsIgnoreCase (banned)) { out ("refusing to test on " + deviceName); return 1; }
+    const int seconds = opt.seconds;
+    RtThread::enabled = opt.rt;
+    if (opt.rt) RtThread::raiseProcessPriority();
+    Engine::simulatedClock = opt.asioSim > 0;
+    Engine::bridgeDefaultPeriods = opt.oldBridges;
+    MainComponent::headless = true;
+
+    auto mb = [] { return String ((int) (processPrivateBytes() / (1024 * 1024))) + " MB"; };
+    out ("memory at start: " + mb());
+    Engine engine;
+    auto outs = engine.outputNames();
+    if (! outs.contains (deviceName)) { out ("device not found: " + deviceName); return 1; }
+
+    // the user's real load: their FL mic chain (Denoiser, Pro-G, Pro-DS, Fresh Air, Boogex, gain stages...) and pads
+    if (opt.asioSim > 0)
+    {
+        FlpImport::Project P; String err;
+        const auto flp = FlpImport::findDefaultProject();
+        if (FlpImport::load (flp, P, err))
+        {
+            engine.importFlp (P, true, true);
+            String names;
+            for (int i = 0; i < engine.micChain.size(); ++i) if (auto s = engine.micChain.get (i)) names << s->name << (s->enabled.load() ? "" : " (off)") << ", ";
+            out ("mic chain from " + flp.getFileName() + ": " + names.dropLastCharacters (2));
+            out ("pads: " + String ((int) engine.soundboard.pads.size()) + "   memory after loading the chain + pads: " + mb());
+        }
+        else out ("FL project not loaded (" + err + ") - testing without the plugin chain");
+    }
+
+    engine.devices.type = "Windows Audio (Low Latency Mode)";
+    engine.devices.sampleRate = 48000.0;
+    engine.devices.micIn = {};
+    engine.devices.a2Out = engine.devices.auxIn = {};
+    engine.devices.apps[0] = { "TEST", deviceName, true };
+    engine.devices.apps[1].on = engine.devices.apps[2].on = false;
+    for (int s = 0; s < NumStrips; ++s) for (int b = 0; b < NumBuses; ++b) engine.strips[s].route[b] = false;
+    engine.devices.safeMode = opt.safe;
+    if (opt.asioSim > 0)
+    {
+        // like the user's ASIO setup: the interface is the clock, B1 (Discord) and B2 (game) are bridged
+        engine.devices.bufferSize = opt.asioSim;
+        engine.devices.b1Out = deviceName;
+        engine.devices.b2Out = deviceName;
+        engine.devices.a1Out = {};
+        engine.strips[StripSounds].route[BusB1] = true;   // tone -> B1 bridge -> device -> loopback -> APP1
+        engine.strips[StripMic].route[BusB2] = true;      // the processed mic -> B2 bridge
+    }
+    else
+    {
+        engine.devices.bufferSize = opt.safe ? 960 : 0;
+        engine.devices.b1Out = deviceName;
+        engine.devices.a1Out = deviceName;
+        engine.devices.b2Out = {};
+        engine.strips[StripSounds].route[BusA1] = true;   // tone -> A1 bridge -> device -> loopback -> APP1
+    }
+    auto problems = engine.applyDevices();
+    out ("devices: " + (problems.isEmpty() ? String ("ok") : problems.joinIntoString (" / ")) + "   [" + engine.statusText() + "]");
+
+    // a long, steady tone so gaps and clicks are easy to see
+    const double sr = 48000.0;
+    auto toneFile = File::getSpecialLocation (File::tempDirectory).getChildFile ("voxdeck-stress-tone.wav");
+    {
+        AudioBuffer<float> t (2, (int) sr * 30);
+        for (int i = 0; i < t.getNumSamples(); ++i) { const float v = 0.5f * (float) std::sin (MathConstants<double>::twoPi * 440.0 * i / sr); t.setSample (0, i, v); t.setSample (1, i, v); }
+        toneFile.deleteFile();
+        WavAudioFormat wav;
+        std::unique_ptr<OutputStream> os (toneFile.createOutputStream());
+        std::unique_ptr<AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, 24, {}, 0));
+        if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (t, 0, t.getNumSamples()); }
+    }
+    Pad p; p.name = "tone"; p.file = toneFile; p.loop = true; p.mode = Pad::Overlap; p.bypassFx = true;
+    engine.soundboard.addPad (p);
+    const int uid = engine.soundboard.pads.back().uid;
+
+    // the simulated ASIO callback, fed with a voice-like mic signal so the plugins do real work
+    SimulatedClock clock;
+    std::vector<float> micSig ((size_t) sr * 2), inL ((size_t) jmax (1, opt.asioSim)), o0 (inL.size()), o1 (inL.size());
+    for (size_t i = 0; i < micSig.size(); ++i)
+    {
+        float s = 0.0f;
+        for (int h = 1; h < 12; ++h) s += (float) std::sin (MathConstants<double>::twoPi * 130.0 * h * (double) i / sr) * 0.12f / (float) h;
+        micSig[i] = s * (0.6f + 0.4f * (float) std::sin (MathConstants<double>::twoPi * 3.0 * (double) i / sr));   // syllable-ish envelope
+    }
+    size_t micPos = 0;
+    if (opt.asioSim > 0)
+    {
+        const int bs = opt.asioSim;
+        clock.start ([&, bs]
+        {
+            for (int i = 0; i < bs; ++i) { inL[(size_t) i] = micSig[micPos]; micPos = (micPos + 1) % micSig.size(); }
+            const float* ins[2] = { inL.data(), inL.data() };
+            float* outsp[2] = { o0.data(), o1.data() };
+            static_cast<AudioIODeviceCallback&> (engine).audioDeviceIOCallbackWithContext (ins, 2, outsp, 2, bs, {});
+        }, bs, sr);
+    }
+
+    // UI load like the real app: pad grid with visualizers + spectrum, painted at 60 fps on this (the message) thread
+    std::unique_ptr<BoardComp> board;
+    std::unique_ptr<SpectrumComp> spectrum;
+    if (opt.ui)
+    {
+        board = std::make_unique<BoardComp> (engine);
+        board->setSize (900, 620);
+        board->setRackView (false);
+        board->rebuild();
+        spectrum = std::make_unique<SpectrumComp> (engine);
+        spectrum->setSize (420, 90);
+    }
+    int uiFrames = 0;
+    auto uiFrame = [&]
+    {
+        if (! opt.ui) return;
+        board->tick();
+        spectrum->tick();
+        auto a = board->createComponentSnapshot (board->getLocalBounds());
+        auto b = spectrum->createComponentSnapshot (spectrum->getLocalBounds());
+        ++uiFrames;
+    };
+
+    const auto settle = Time::getMillisecondCounter();
+    while (Time::getMillisecondCounter() - settle < 1500) { uiFrame(); Thread::sleep (16); }
+    engine.soundboard.trigger (uid);
+    // a few pads playing too, so the visualizers have work
+    for (int k = 0, n = 0; k < (int) engine.soundboard.pads.size() && n < 4; ++k)
+        if (engine.soundboard.pads[(size_t) k].file.existsAsFile() && engine.soundboard.pads[(size_t) k].uid != uid) { engine.soundboard.trigger (engine.soundboard.pads[(size_t) k].uid, 0.05f); ++n; }
+    const auto warm = Time::getMillisecondCounter();
+    while (Time::getMillisecondCounter() - warm < 1000) { uiFrame(); Thread::sleep (16); }
+    const int glitchBefore = engine.glitchCount();
+    const int missedBefore = clock.missed.load(), blocksBefore = clock.blocks.load();
+    const double sumBefore = clock.sumMs.load();
+    clock.worstMs = 0.0;
+
+    // full CPU load: one busy thread per core at normal priority (like a game's worker threads)
+    std::atomic<bool> stop { false };
+    std::vector<std::thread> burners;
+    const unsigned cores = jmax (1u, std::thread::hardware_concurrency());
+    for (unsigned i = 0; i < cores; ++i)
+        burners.emplace_back ([&stop, i]
+        {
+            volatile double x = 1.0 + i;
+            while (! stop.load (std::memory_order_relaxed)) for (int k = 0; k < 10000; ++k) x = std::sqrt (x * 1.0000001 + 0.5);
+        });
+    out ("burning " + String ((int) cores) + " cores at normal priority for " + String (seconds) + " s"
+         + (opt.asioSim > 0 ? ", simulated ASIO at " + String (opt.asioSim) + " samples (" + String (opt.asioSim * 1000.0 / sr, 2) + " ms deadline)" : String())
+         + (opt.ui ? ", UI painting pads + spectrum" : String()) + (opt.rt ? "" : ", MMCSS/priorities OFF") + (opt.safe ? ", Gaming/safe" : ""));
+    const auto t0 = Time::getMillisecondCounter();
+    while (Time::getMillisecondCounter() - t0 < (uint32) seconds * 1000u) { uiFrame(); Thread::sleep (16); }
+    stop = true;
+    for (auto& t : burners) t.join();
+    clock.stop();
+
+    const int glitches = engine.glitchCount() - glitchBefore;
+    auto take = engine.lab.grab (Lab::Desktop, (double) seconds);
+    int gaps = 0, clicks = 0;
+    double capturedSec = 0.0;
+    if (take != nullptr)
+    {
+        const auto& b = take->buf;
+        const int n = b.getNumSamples();
+        capturedSec = n / take->sourceRate;
+        const int win = (int) (take->sourceRate * 0.003);
+        bool inGap = false;
+        for (int i = 0; i + win < n; i += win)
+        {
+            const bool low = b.getMagnitude (0, i, win) < 0.15f;
+            if (low && ! inGap) ++gaps;
+            inGap = low;
+        }
+        const auto* d = b.getReadPointer (0);
+        for (int i = 2; i < n; ++i)
+            if (std::abs (d[i] - 2.0f * d[i - 1] + d[i - 2]) > 0.05f) { ++clicks; i += (int) (take->sourceRate * 0.005); }
+    }
+    out ("captured " + String (capturedSec, 1) + " s of the tone back through loopback;  UI frames painted: " + String (uiFrames) + ";  memory now " + mb());
+    if (opt.asioSim > 0)
+    {
+        const int blocks = clock.blocks.load() - blocksBefore;
+        out ("ASIO-sim: " + String (blocks) + " blocks, missed deadlines " + String (clock.missed.load() - missedBefore)
+             + ", avg " + String ((clock.sumMs.load() - sumBefore) / jmax (1, blocks), 3) + " ms, worst " + String (clock.worstMs.load(), 2) + " ms per block");
+    }
+    {
+        const auto L = engine.latency();
+        out ("latency (calculated, interface driver latency not included): mic->B1 " + String (L.micToB1, 1) + " ms (bridge " + String (L.bridgeB1, 1) + " ms), mic->A1 " + String (L.micToA1, 1) + " ms, FX " + String (L.fxChain, 1) + " ms");
+    }
+    out ("RESULT  dropouts " + String (glitches) + (opt.asioSim > 0 ? "   ASIO-side missed " + String (clock.missed.load() - missedBefore) : String())
+         + "   audible gaps " + String (gaps) + "   clicks " + String (clicks));
+    out (engine.glitchReport());
+    engine.soundboard.stopAll();
+    board.reset(); spectrum.reset();
+    engine.micChain.clear(); engine.soundsChain.clear();
+    out ("STRESSTEST DONE");
+    return 0;
+}

@@ -1,0 +1,149 @@
+#pragma once
+#include <JuceHeader.h>
+#include <atomic>
+#include <memory>
+#include <vector>
+
+// FL-style playlist: tracks with audio clips on a bar/beat timeline. Clips stream from disk.
+namespace Playlist
+{
+    struct Clip
+    {
+        int id = 0;
+        int track = 0;
+        juce::File file;
+        juce::String name;
+        double startBeat = 0.0;     // where it sits on the timeline
+        double lengthBeats = 4.0;   // how long it plays
+        double offsetSec = 0.0;     // trimmed-off start inside the file
+        float gain = 1.0f;
+        juce::Colour colour { 0xff4f7d8c };
+        double fileSeconds = 0.0;   // full length of the source file
+        // FL-style channel settings for the clip
+        float pan = 0.0f;           // -1..1
+        int pitchSemis = 0;         // resample: pitch follows speed (no time-stretch)
+        float pitchCents = 0.0f;
+        double fadeInSec = 0.0, fadeOutSec = 0.0;
+        float fadeCurve = 0.5f;     // 0 = fast (log-ish), 0.5 = linear, 1 = slow (exp-ish)
+        bool reverse = false, normalize = false, declick = true, loop = false, mute = false;
+        float normGain = 1.0f;      // computed when normalize is switched on
+
+        double speed() const { return std::pow (2.0, (pitchSemis + pitchCents / 100.0) / 12.0); }
+        juce::File playbackFile() const;   // the reversed render when reverse is on
+    };
+
+    // Renders (once) a reversed copy of a file into the temp folder and returns it.
+    juce::File reversedCopy (const juce::File&, juce::AudioFormatManager&);
+    // Peak of a clip's source region, for normalize.
+    float peakOf (const Clip&, juce::AudioFormatManager&);
+
+    struct Track
+    {
+        juce::String name;
+        bool mute = false;
+        float gainDb = 0.0f;
+    };
+
+    struct Arrangement
+    {
+        Arrangement();
+        double bpm = 140.0;
+        int beatsPerBar = 4;
+        std::vector<Track> tracks;
+        std::vector<Clip> clips;
+        double loopStart = 0.0, loopEnd = 16.0;   // beats
+        bool loopOn = false;
+        int nextId = 1;
+
+        double secondsPerBeat() const { return 60.0 / bpm; }
+        Clip* find (int id);
+        double endBeat() const;
+        // makes a clip for a file at a position, reading its length; returns nullptr if unreadable
+        Clip* addFile (const juce::File&, int track, double startBeat, juce::AudioFormatManager&, juce::Colour = juce::Colour (0xff4f7d8c));
+
+        std::unique_ptr<juce::XmlElement> toXml() const;
+        void fromXml (const juce::XmlElement&);
+    };
+
+    // Plays an Arrangement. Audio thread: render(). Message thread: everything else.
+    class Player
+    {
+    public:
+        Player (juce::AudioFormatManager& formats);
+        ~Player();
+
+        void prepare (double sampleRate, int blockSize);
+        void render (juce::AudioBuffer<float>& out, int n);   // adds into out
+
+        void sync (const Arrangement&);       // call after any edit
+        void play();
+        void stop();                          // stops and rewinds to where play started (FL behaviour)
+        void pause();
+        bool isPlaying() const { return playing.load(); }
+        double positionBeats() const;
+        void setPositionBeats (double);
+        void setPatternMode (bool p) { patternMode = p; }
+        bool isPatternMode() const { return patternMode.load(); }
+        double startBeat() const { return playStartBeat; }
+        std::atomic<bool> highQuality { false };   // windowed-sinc instead of Lagrange when a clip is resampled
+
+    private:
+        struct Stream
+        {
+            Clip clip;
+            double srcRate = 44100.0;
+            std::unique_ptr<juce::AudioFormatReaderSource> reader;
+            std::unique_ptr<juce::BufferingAudioSource> buffer;
+            juce::LagrangeInterpolator interp[2];
+            juce::WindowedSincInterpolator sinc[2];   // high-quality resampling (Sound settings)
+            juce::int64 expected = -1;   // next source frame we expect to read
+            bool reversed = false;       // playing the reversed render
+            juce::AudioBuffer<float> tmp;
+        };
+        void renderSegment (juce::AudioBuffer<float>& out, int outOffset, int n, double fromSample);
+        void preroll (double atBeat);
+
+        juce::AudioFormatManager& formats;
+        juce::TimeSliceThread thread { "VoxDeck playlist reader" };
+        juce::SpinLock lock;
+        std::vector<std::unique_ptr<Stream>> streams;
+        std::vector<Track> tracks;
+        double bpm = 140.0, loopStart = 0.0, loopEnd = 16.0;
+        bool loopOn = false;
+        std::atomic<bool> playing { false }, patternMode { false };
+        std::atomic<double> posSamples { 0.0 };
+        double playStartBeat = 0.0;
+        double sr = 48000.0;
+        int bs = 512;
+        juce::AudioBuffer<float> work;
+    };
+
+    // Documents\VoxDeck\Recordings: every take lands here (created on first use).
+    juce::File recordingsFolder();
+    // "Mic take 2026-11-22 00-45-10" style names
+    juce::String takeName (const juce::String& prefix);
+    // Writes a finished take (Play Area recordings / grabs) in the chosen format: 0 WAV16, 1 WAV24, 2 WAV32f, 3 FLAC24.
+    juce::File writeTake (const juce::String& baseName, const juce::AudioBuffer<float>&, double sampleRate, int format);
+
+    // Records the (processed) mic into a WAV on a background thread while the transport runs.
+    class Recorder
+    {
+    public:
+        Recorder();
+        ~Recorder();
+        bool start (const juce::File&, double sampleRate);
+        void write (const juce::AudioBuffer<float>&, int n);   // audio thread
+        juce::File stop();                                     // returns the finished file
+        bool isRecording() const { return active.load(); }
+        std::atomic<int> format { 1 };   // 0 WAV 16-bit, 1 WAV 24-bit, 2 WAV 32-bit float, 3 FLAC 24-bit
+        juce::String extension() const { return format.load() == 3 ? ".flac" : ".wav"; }
+        double seconds() const { return active.load() ? (juce::Time::getMillisecondCounterHiRes() - startedMs) / 1000.0 : 0.0; }
+    private:
+        juce::TimeSliceThread thread { "VoxDeck recorder" };
+        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+        juce::CriticalSection writerLock;
+        std::atomic<bool> active { false };
+        juce::File file;
+        double startedMs = 0.0;
+    };
+}

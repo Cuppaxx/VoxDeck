@@ -1,0 +1,577 @@
+#include "FxChain.h"
+#include "EffectorLite.h"
+#include "VoiceFx.h"
+#include "Style.h"
+
+PluginHost& PluginHost::get()
+{
+    static PluginHost h;
+    return h;
+}
+
+PluginHost::PluginHost()
+{
+    formats.addDefaultFormats();
+}
+
+juce::Array<juce::PluginDescription> PluginHost::describe (const juce::String& path)
+{
+    auto it = cache.find (path);
+    if (it != cache.end()) return it->second;
+
+    juce::OwnedArray<juce::PluginDescription> found;
+    for (auto* f : formats.getFormats())
+        if (f->fileMightContainThisPluginType (path))
+            f->findAllTypesForFile (found, path);
+
+    juce::Array<juce::PluginDescription> out;
+    for (auto* d : found) out.add (*d);
+    if (! out.isEmpty()) cache[path] = out;
+    return out;
+}
+
+std::unique_ptr<juce::AudioPluginInstance> PluginHost::create (const juce::PluginDescription& d, double sr, int bs, juce::String& err)
+{
+    return formats.createPluginInstance (d, sr, bs, err);
+}
+
+juce::StringArray PluginHost::findPluginFiles()
+{
+    juce::StringArray out;
+    juce::StringArray roots { "C:\\Program Files\\Common Files\\VST3",
+                              "C:\\Program Files\\VstPlugins",
+                              "C:\\Program Files\\Steinberg\\VstPlugins",
+                              "C:\\Program Files\\Common Files\\VST2",
+                              "C:\\Program Files\\VST Plugins" };
+    for (auto& r : roots)
+    {
+        juce::File root (r);
+        if (! root.isDirectory()) continue;
+        for (const auto& e : juce::RangedDirectoryIterator (root, true, "*.vst3;*.dll", juce::File::findFilesAndDirectories))
+        {
+            auto f = e.getFile();
+            if (f.hasFileExtension ("vst3"))
+            {
+                // a .vst3 bundle folder contains another .vst3 inside Contents; only list the outer one
+                if (f.getFullPathName().containsIgnoreCase (".vst3\\Contents")) continue;
+                out.addIfNotAlreadyThere (f.getFullPathName());
+            }
+            else if (f.hasFileExtension ("dll") && ! f.getFullPathName().containsIgnoreCase (".vst3\\")
+                     && ! f.getFullPathName().containsIgnoreCase ("Common Files\\VST3"))
+            {
+                out.addIfNotAlreadyThere (f.getFullPathName());
+            }
+        }
+    }
+    out.sortNatural();
+    return out;
+}
+
+//==============================================================================
+// A plain smoothed volume stage. Used for FL insert faders and handy as a trim anywhere in a chain.
+class GainStage : public juce::AudioProcessor
+{
+public:
+    GainStage()
+        : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo())
+                                           .withOutput ("Out", juce::AudioChannelSet::stereo()))
+    {
+        addParameter (gain = new juce::AudioParameterFloat ({ "gain", 1 }, "Gain (dB)", -60.0f, 24.0f, 0.0f));
+    }
+    const juce::String getName() const override { return "Gain"; }
+    void prepareToPlay (double, int) override { current = target(); }
+    void releaseResources() override {}
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        const float t = target();
+        for (int c = 0; c < b.getNumChannels(); ++c) b.applyGainRamp (c, 0, b.getNumSamples(), current, t);
+        current = t;
+    }
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor (*this); }
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock& mb) override
+    {
+        juce::XmlElement x ("Gain"); x.setAttribute ("db", (double) gain->get()); copyXmlToBinary (x, mb);
+    }
+    void setStateInformation (const void* d, int n) override
+    {
+        if (auto x = getXmlFromBinary (d, n)) *gain = (float) x->getDoubleAttribute ("db", 0.0);
+    }
+    juce::AudioParameterFloat* gain;
+private:
+    float target() const { return juce::Decibels::decibelsToGain (gain->get(), -60.0f); }
+    float current = 1.0f;
+};
+
+static void setStereo (juce::AudioProcessor& p)
+{
+    juce::AudioProcessor::BusesLayout layout;
+    layout.inputBuses.add (juce::AudioChannelSet::stereo());
+    layout.outputBuses.add (juce::AudioChannelSet::stereo());
+    if (! p.setBusesLayout (layout))
+    {
+        // keep whatever the plugin wants; we adapt channel counts at process time
+        p.enableAllBuses();
+    }
+}
+
+void FxChain::preparePlugin (FxSlot& s)
+{
+    if (s.proc == nullptr) return;
+    s.proc->setRateAndBufferSizeDetails (sampleRate, blockSize);
+    s.proc->prepareToPlay (sampleRate, blockSize);
+    const int ch = juce::jmax (2, s.proc->getTotalNumInputChannels(), s.proc->getTotalNumOutputChannels());
+    s.work.setSize (ch, blockSize * 2);
+    s.dry.setSize (2, blockSize * 2);
+    s.latency = s.proc->getLatencySamples();
+}
+
+void FxChain::prepare (double sr, int bs)
+{
+    const juce::ScopedLock sl (lock);
+    sampleRate = sr; blockSize = juce::jmax (32, bs);
+    for (auto& s : slots) preparePlugin (*s);
+}
+
+void FxChain::process (juce::AudioBuffer<float>& io, int n)
+{
+    juce::AudioBuffer<float>* none = nullptr;
+    processImpl (io, n, none, 0);
+}
+
+void FxChain::process (juce::AudioBuffer<float>& io, int n, juce::AudioBuffer<float>& tap, int tapMode)
+{
+    juce::AudioBuffer<float>* t = &tap;
+    processImpl (io, n, t, tapMode);
+}
+
+void FxChain::processImpl (juce::AudioBuffer<float>& io, int n, juce::AudioBuffer<float>*& tap, int tapMode)
+{
+    auto takeTap = [&]
+    {
+        if (tap == nullptr) return;
+        for (int c = 0; c < 2; ++c) tap->copyFrom (c, 0, io, c, 0, n);
+        tap = nullptr;   // taken
+    };
+    if (tapMode == 2) takeTap();
+    auto peakIn = juce::jmax (io.getMagnitude (0, 0, n), io.getMagnitude (1, 0, n));
+    for (float cur = inPeak.load(); peakIn > cur && ! inPeak.compare_exchange_weak (cur, peakIn);) {}
+    struct OutMeter
+    {
+        FxChain& ch; juce::AudioBuffer<float>& b; int n;
+        ~OutMeter()
+        {
+            const float p = juce::jmax (b.getMagnitude (0, 0, n), b.getMagnitude (1, 0, n));
+            for (float cur = ch.outPeak.load(); p > cur && ! ch.outPeak.compare_exchange_weak (cur, p);) {}
+        }
+    } outMeter { *this, io, n };
+
+    const juce::ScopedTryLock sl (lock);
+    if (! sl.isLocked()) { takeTap(); return; } // chain is being edited: pass audio through untouched
+
+    juce::MidiBuffer midi;
+    for (auto& sp : slots)
+    {
+        auto& s = *sp;
+        if (s.proc == nullptr || ! s.enabled.load()) continue;
+        if (tapMode == 1 && s.proc->getLatencySamples() > 0) takeTap();   // the monitor skips everything from the first lookahead on
+        if (s.work.getNumSamples() < n) continue; // block larger than prepared; skip rather than allocate
+
+        const int ch = s.work.getNumChannels();
+        const float mix = s.mix.load();
+        for (int c = 0; c < ch; ++c)
+            s.work.copyFrom (c, 0, io, juce::jmin (c, 1), 0, n);
+        if (mix < 0.999f)
+            for (int c = 0; c < 2; ++c) s.dry.copyFrom (c, 0, io, c, 0, n);
+
+        juce::AudioBuffer<float> view (s.work.getArrayOfWritePointers(), ch, n);
+        const auto t0 = juce::Time::getHighResolutionTicks();
+        s.proc->processBlock (view, midi);
+        {
+            // how much of this block's time budget the plugin took (for the FX panel's warning LED)
+            const double used = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+            const float frac = (float) (used / juce::jmax (1.0e-6, n / sampleRate));
+            for (float cur = s.load.load(); frac > cur && ! s.load.compare_exchange_weak (cur, frac);) {}
+        }
+        midi.clear();
+
+        const int outCh = s.proc->getTotalNumOutputChannels();
+        for (int c = 0; c < 2; ++c)
+            io.copyFrom (c, 0, view, juce::jmin (c, juce::jmax (0, outCh - 1)), 0, n);
+
+        if (mix < 0.999f)
+            for (int c = 0; c < 2; ++c)
+            {
+                io.applyGain (c, 0, n, mix);
+                io.addFrom (c, 0, s.dry, c, 0, n, 1.0f - mix);
+            }
+    }
+    takeTap();   // no lookahead anywhere: the monitor gets the whole chain
+}
+
+int FxChain::activeCount() const
+{
+    // message thread only (where slots are edited): no lock, so the audio thread's try-lock never fails because of the UI
+    int k = 0;
+    for (auto& s : slots) if (s->proc != nullptr && s->enabled.load()) ++k;
+    return k;
+}
+
+struct FxSlot::Watcher : juce::AudioProcessorListener
+{
+    explicit Watcher (FxSlot& s) : slot (s) {}
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { slot.stateDirty = true; FxSlot::anyStateChanged = true; }
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override
+    {
+        if (d.programChanged || d.parameterInfoChanged || d.nonParameterStateChanged) { slot.stateDirty = true; FxSlot::anyStateChanged = true; }
+    }
+    FxSlot& slot;
+};
+
+void FxSlot::watch()
+{
+    if (proc == nullptr || watcher != nullptr) return;
+    watcher = std::make_unique<Watcher> (*this);
+    proc->addListener (watcher.get());
+}
+
+void FxSlot::unwatch()
+{
+    if (proc != nullptr && watcher != nullptr) proc->removeListener (watcher.get());
+    watcher.reset();
+}
+
+FxSlot::~FxSlot()
+{
+    if (proc != nullptr && watcher != nullptr) proc->removeListener (watcher.get());
+}
+
+static bool isLatencyParam (const juce::String& name)
+{
+    const auto s = name.trim().toLowerCase();
+    return s.contains ("lookahead") || s.contains ("look-ahead") || s.contains ("look ahead") || s.contains ("oversampl") || s == "latency";
+}
+
+int FxChain::setLowLatency (bool on)
+{
+    lowLatency = on;
+    int changed = 0;
+    for (auto& s : slots)
+    {
+        if (s->proc == nullptr) continue;
+        auto& params = s->proc->getParameters();
+        if (on)
+        {
+            for (int i = 0; i < params.size(); ++i)
+                if (auto* p = params[i]; p != nullptr && isLatencyParam (p->getName (64)) && p->getValue() > 0.0f)
+                {
+                    s->llSaved[i] = p->getValue();
+                    p->beginChangeGesture(); p->setValueNotifyingHost (0.0f); p->endChangeGesture();
+                    ++changed;
+                }
+        }
+        else
+        {
+            for (auto& [i, v] : s->llSaved)
+                if (i < params.size()) { auto* p = params[i]; p->beginChangeGesture(); p->setValueNotifyingHost (v); p->endChangeGesture(); ++changed; }
+            s->llSaved.clear();
+        }
+        s->stateDirty = true;
+    }
+    FxSlot::anyStateChanged = true;
+    if (onChange) onChange();
+    return changed;
+}
+
+void FxChain::setPowered (const std::shared_ptr<FxSlot>& s, bool on)
+{
+    if (s == nullptr) return;
+    if (! on)
+    {
+        s->enabled = false;
+        if (s->kind != "plugin" || s->proc == nullptr) return;
+        // unload it: switched-off plugins (Auto-Tune, Volcano...) can each hold tens of MB
+        s->proc->getStateInformation (s->savedState);
+        s->unwatch();
+        std::unique_ptr<juce::AudioProcessor> old;
+        {
+            const juce::ScopedLock sl (lock);
+            old = std::move (s->proc);
+        }
+        old.reset();   // destroyed outside the lock
+        s->sleeping = true;
+        return;
+    }
+    if (s->kind == "plugin" && s->proc == nullptr && s->sleeping)
+    {
+        juce::String err;
+        auto inst = PluginHost::get().create (s->desc, sampleRate, blockSize, err);
+        if (inst == nullptr) { s->loadError = err.isEmpty() ? "Plugin failed to load" : err; return; }
+        setStereo (*inst);
+        if (s->savedState.getSize() > 0) inst->setStateInformation (s->savedState.getData(), (int) s->savedState.getSize());
+        inst->setRateAndBufferSizeDetails (sampleRate, blockSize);
+        inst->prepareToPlay (sampleRate, blockSize);
+        const int ch = juce::jmax (2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
+        s->work.setSize (ch, blockSize * 2);   // slot is off, so the audio thread isn't touching these
+        s->dry.setSize (2, blockSize * 2);
+        s->latency = inst->getLatencySamples();
+        {
+            const juce::ScopedLock sl (lock);
+            s->proc = std::move (inst);
+        }
+        s->sleeping = false;
+        s->stateDirty = true;
+        s->watch();
+    }
+    s->enabled = true;
+}
+
+void FxChain::add (std::shared_ptr<FxSlot> slot, int index)
+{
+    slot->watch();
+    preparePlugin (*slot);
+    {
+        const juce::ScopedLock sl (lock);
+        if (index < 0 || index > (int) slots.size()) slots.push_back (slot);
+        else slots.insert (slots.begin() + index, slot);
+    }
+    if (onChange) onChange();
+}
+
+void FxChain::remove (int index)
+{
+    std::shared_ptr<FxSlot> gone;
+    {
+        const juce::ScopedLock sl (lock);
+        if (index < 0 || index >= (int) slots.size()) return;
+        gone = slots[(size_t) index];
+        slots.erase (slots.begin() + index);
+    }
+    gone.reset(); // plugin destroyed outside the lock
+    if (onChange) onChange();
+}
+
+void FxChain::move (int from, int to)
+{
+    {
+        const juce::ScopedLock sl (lock);
+        if (from < 0 || from >= (int) slots.size()) return;
+        to = juce::jlimit (0, (int) slots.size() - 1, to);
+        auto s = slots[(size_t) from];
+        slots.erase (slots.begin() + from);
+        slots.insert (slots.begin() + to, s);
+    }
+    if (onChange) onChange();
+}
+
+void FxChain::clear()
+{
+    std::vector<std::shared_ptr<FxSlot>> gone;
+    {
+        const juce::ScopedLock sl (lock);
+        gone.swap (slots);
+    }
+    gone.clear();
+    if (onChange) onChange();
+}
+
+std::shared_ptr<FxSlot> FxChain::makePluginSlot (const juce::PluginDescription& d, juce::String& err)
+{
+    auto s = std::make_shared<FxSlot>();
+    s->kind = "plugin";
+    s->desc = d;
+    s->name = d.name;
+    auto inst = PluginHost::get().create (d, sampleRate, blockSize, err);
+    if (inst != nullptr)
+    {
+        setStereo (*inst);
+        s->proc = std::move (inst);
+    }
+    else
+    {
+        s->loadError = err.isEmpty() ? "Plugin failed to load" : err;
+    }
+    return s;
+}
+
+std::shared_ptr<FxSlot> FxChain::makeGainSlot (float db)
+{
+    auto s = std::make_shared<FxSlot>();
+    s->kind = "gain";
+    s->name = "Gain";
+    auto g = std::make_unique<GainStage>();
+    *g->gain = db;
+    s->proc = std::move (g);
+    return s;
+}
+
+std::shared_ptr<FxSlot> FxChain::makeVoiceFxSlot (int preset)
+{
+    auto s = std::make_shared<FxSlot>();
+    s->kind = "voicefx";
+    auto v = std::make_unique<VoiceFx>();
+    v->applyPreset (preset);
+    s->name = "Voice: " + VoiceFx::presetNames()[preset];
+    s->proc = std::move (v);
+    return s;
+}
+
+std::shared_ptr<FxSlot> FxChain::findKind (const juce::String& kind) const
+{
+    const juce::ScopedLock sl (lock);
+    for (auto& s : slots) if (s->kind == kind) return s;
+    return nullptr;
+}
+
+std::shared_ptr<FxSlot> FxChain::makeEffectorSlot()
+{
+    auto s = std::make_shared<FxSlot>();
+    s->kind = "effector";
+    s->name = "Effector (VoxDeck)";
+    s->proc = std::make_unique<EffectorLite>();
+    return s;
+}
+
+std::unique_ptr<juce::XmlElement> FxChain::toXml (const juce::String& tag) const
+{
+    auto xml = std::make_unique<juce::XmlElement> (tag);
+    if (lowLatency) xml->setAttribute ("lowLatency", true);
+    const juce::ScopedLock sl (lock);
+    for (auto& s : slots)
+    {
+        auto* e = xml->createNewChildElement ("Slot");
+        e->setAttribute ("kind", s->kind);
+        e->setAttribute ("name", s->name);
+        e->setAttribute ("enabled", s->enabled.load());
+        e->setAttribute ("mix", (double) s->mix.load());
+        if (! s->llSaved.empty()) { juce::String t; for (auto& [i, v] : s->llSaved) t << i << "=" << v << ";"; e->setAttribute ("llSaved", t); }
+        if (s->kind == "plugin")
+            e->addChildElement (s->desc.createXml().release());
+
+        juce::MemoryBlock state;
+        if (s->proc != nullptr)
+        {
+            if (s->stateDirty.exchange (false) || s->cachedState.getSize() == 0) s->proc->getStateInformation (s->cachedState);
+            state = s->cachedState;
+        }
+        else state = s->savedState;
+        if (state.getSize() > 0)
+            e->createNewChildElement ("State")->addTextElement (state.toBase64Encoding());
+    }
+    return xml;
+}
+
+void FxChain::fromXml (const juce::XmlElement& xml)
+{
+    clear();
+    lowLatency = xml.getBoolAttribute ("lowLatency", false);
+    for (auto* e : xml.getChildWithTagNameIterator ("Slot"))
+    {
+        std::shared_ptr<FxSlot> s;
+        const auto kind = e->getStringAttribute ("kind");
+        if (kind == "effector")
+        {
+            s = makeEffectorSlot();
+        }
+        else if (kind == "voicefx")
+        {
+            s = makeVoiceFxSlot (0);   // saved state below restores the real preset
+        }
+        else if (kind == "gain")
+        {
+            s = makeGainSlot (0.0f);   // real value comes from the saved state below
+        }
+        else
+        {
+            juce::PluginDescription d;
+            if (auto* pd = e->getChildByName ("PLUGIN")) d.loadFromXml (*pd);
+            if (! e->getBoolAttribute ("enabled", true))
+            {
+                // off: keep the description + state, load it only when it's switched on (saves memory and startup time)
+                s = std::make_shared<FxSlot>();
+                s->kind = "plugin"; s->desc = d; s->name = d.name; s->sleeping = true;
+            }
+            else
+            {
+                juce::String err;
+                s = makePluginSlot (d, err);
+            }
+        }
+        s->name = e->getStringAttribute ("name", s->name);
+        s->enabled = e->getBoolAttribute ("enabled", true);
+        s->mix = (float) e->getDoubleAttribute ("mix", 1.0);
+        for (auto& kv : juce::StringArray::fromTokens (e->getStringAttribute ("llSaved"), ";", {}))
+            if (kv.contains ("=")) s->llSaved[kv.upToFirstOccurrenceOf ("=", false, false).getIntValue()] = kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
+        if (auto* st = e->getChildByName ("State"))
+        {
+            juce::MemoryBlock mb;
+            if (mb.fromBase64Encoding (st->getAllSubText()))
+            {
+                if (s->proc != nullptr) s->proc->setStateInformation (mb.getData(), (int) mb.getSize());
+                else s->savedState = mb;
+            }
+        }
+        add (s);
+    }
+}
+
+//==============================================================================
+PluginWindow::PluginWindow (std::shared_ptr<FxSlot> s, juce::Component* centreOver)
+    : DocumentWindow (s->name, Theme::panel, DocumentWindow::closeButton), slot (std::move (s))
+{
+    // JUCE's own title bar + close button: the native one lost its X clicks (always-on-top window on a
+    // second monitor), and this one also matches VoxDeck's look.
+    setUsingNativeTitleBar (false);
+    setTitleBarHeight (30);
+    setTitleBarButtonsRequired (DocumentWindow::closeButton, false);
+    setColour (DocumentWindow::textColourId, Theme::text);
+    setColour (ResizableWindow::backgroundColourId, Theme::panel);
+
+    juce::AudioProcessorEditor* ed = nullptr;
+    if (slot->proc != nullptr)
+    {
+        ed = slot->proc->hasEditor() ? slot->proc->createEditorIfNeeded() : nullptr;
+        if (ed == nullptr) ed = new juce::GenericAudioProcessorEditor (*slot->proc);
+    }
+    if (ed != nullptr) setContentOwned (ed, true);
+    setResizable (ed != nullptr && ed->isResizable(), false);
+    setAlwaysOnTop (false);
+
+    // open over VoxDeck itself (whatever monitor it's on), not over the primary display
+    const int w = juce::jmax (300, getWidth()), h = juce::jmax (150, getHeight());
+    if (centreOver != nullptr && centreOver->isShowing()) centreAroundComponent (centreOver, w, h);
+    else centreWithSize (w, h);
+    setVisible (true);
+    toFront (true);
+}
+
+PluginWindow::~PluginWindow()
+{
+    if (slot != nullptr) { slot->stateDirty = true; FxSlot::anyStateChanged = true; }   // some plugins change state in the editor without telling the host
+    clearContentComponent();
+}
+
+void PluginWindow::closeButtonPressed()
+{
+    if (onClose) onClose (this);
+}
+
+bool PluginWindow::keyPressed (const juce::KeyPress& k)
+{
+    if (k == juce::KeyPress::escapeKey) { closeButtonPressed(); return true; }
+    return DocumentWindow::keyPressed (k);
+}
+
+auto PluginWindow::findControlAtPoint (juce::Point<float> p) const -> WindowControlKind
+{
+    if (auto k = Style::frameKeyAt (*this, p)) return *k;
+    return DocumentWindow::findControlAtPoint (p);
+}

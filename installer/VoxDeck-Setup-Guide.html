@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxDeck Setup Guide</title>
+<style>
+  :root {
+    --bg: #15171b; --panel: #1f2329; --panel2: #272c34; --line: #363d48;
+    --text: #e8eaee; --dim: #9aa3b2; --teal: #4fd1c5; --amber: #f6ad55; --red: #f56565; --green: #68d391;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.6 "Segoe UI", Tahoma, Arial, sans-serif;
+    background-image: radial-gradient(ellipse at top, #1f242c 0%, var(--bg) 60%);
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 32px 20px 80px; }
+  header { text-align: center; padding: 28px 0 18px; }
+  .logo { font-size: 44px; font-weight: 800; letter-spacing: 1px; }
+  .logo .v { color: var(--teal); } .logo .d { color: var(--text); }
+  .tag { color: var(--dim); margin-top: 2px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 18px 0 8px; }
+  nav a { color: var(--text); text-decoration: none; background: var(--panel2); border: 1px solid var(--line);
+          border-radius: 20px; padding: 4px 12px; font-size: 13px; }
+  nav a:hover { border-color: var(--teal); }
+  h2 { margin: 42px 0 12px; font-size: 22px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  h3 { margin: 22px 0 6px; font-size: 17px; }
+  .card { background: linear-gradient(180deg, var(--panel2), var(--panel)); border: 1px solid var(--line);
+          border-radius: 10px; padding: 16px 18px; margin: 14px 0; box-shadow: 0 2px 10px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.05); }
+  .step { display: grid; grid-template-columns: 44px 1fr; gap: 12px; }
+  .num { width: 36px; height: 36px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #6fe3d8, #2a9d93);
+         color: #0b1513; font-weight: 800; display: grid; place-items: center; box-shadow: 0 0 10px rgba(79,209,197,.4); }
+  .dev { font-family: Consolas, "Courier New", monospace; font-size: 13px; background: #0f1114; border: 1px solid var(--line);
+         border-radius: 5px; padding: 1px 6px; white-space: nowrap; color: #cfe; }
+  kbd { font-family: Consolas, monospace; font-size: 12px; background: #2f353e; border: 1px solid #4a5260; border-bottom-width: 2px;
+        border-radius: 4px; padding: 0 5px; }
+  .bus { display: inline-block; font-weight: 700; font-size: 12px; border-radius: 10px; padding: 0 8px; color: #111; }
+  .a { background: var(--teal); } .b { background: var(--amber); } .off { background: #444b56; color: #bbb; }
+  .note, .warn, .tip { border-left: 4px solid; border-radius: 6px; padding: 10px 14px; margin: 12px 0; background: #1b1f25; }
+  .note { border-color: var(--teal); } .warn { border-color: var(--red); } .tip { border-color: var(--amber); }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+  th { background: #232830; }
+  td.c { text-align: center; }
+  .diagram { width: 100%; height: auto; display: block; margin: 8px 0; }
+  ul { margin: 6px 0 6px 2px; padding-left: 20px; }
+  footer { color: var(--dim); text-align: center; margin-top: 50px; font-size: 13px; }
+  a { color: var(--teal); }
+  @media (max-width: 620px) { .step { grid-template-columns: 1fr; } .num { margin-bottom: -4px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="logo"><span class="v">VOX</span><span class="d">DECK</span></div>
+  <div class="tag">A Voicemeeter + FL-style mixer and DAW for your voice on Discord</div>
+  <div class="tag" style="font-size:13px">Developed by Cuppax</div>
+</header>
+
+<nav>
+  <a href="#idea">How it works</a><a href="#before">Before you start</a><a href="#setup">Setup (8 steps)</a>
+  <a href="#cheat">Routing cheat sheet</a><a href="#share">Sharing game/music</a><a href="#fx">Mic effects</a>
+  <a href="#sounds">Soundboard &amp; Playlist</a><a href="#latency">Lowest delay</a><a href="#fix">Troubleshooting</a>
+</nav>
+
+<h2 id="idea">How VoxDeck works</h2>
+<p>VoxDeck replaces Voicemeeter <b>and</b> the FL Studio project you'd keep open for your mic. Everything goes
+through one mixer:</p>
+<ul>
+  <li><b>Strips</b> are things that make sound: your <b>MIC</b> (with effects), <b>AUX IN</b> (a capture card, a second mic),
+      your three app channels <b>DESKTOP / DISCORD / SPOTIFY</b>, and <b>SOUNDS</b> (soundboard + playlist).</li>
+  <li><b>Buses</b> are where sound goes: <span class="bus a">A1</span> <span class="bus a">A2</span> = what <i>you</i> hear;
+      <span class="bus b">B1</span> = your <b>Discord mic</b>; <span class="bus b">B2</span> = a <b>clean mic for games &amp; Chrome</b>.</li>
+  <li>Light a bus button on a strip to send that strip there. Same idea as Voicemeeter.</li>
+</ul>
+
+<svg class="diagram" viewBox="0 0 860 330" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial" font-size="13">
+  <defs>
+    <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b313a"/><stop offset="1" stop-color="#1c2026"/></linearGradient>
+    <marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#7d8796"/></marker>
+  </defs>
+  <g fill="url(#g1)" stroke="#3b4350">
+    <rect x="10" y="20" width="190" height="44" rx="8"/><rect x="10" y="74" width="190" height="44" rx="8"/>
+    <rect x="10" y="128" width="190" height="44" rx="8"/><rect x="10" y="182" width="190" height="44" rx="8"/>
+    <rect x="10" y="236" width="190" height="44" rx="8"/>
+    <rect x="320" y="60" width="200" height="210" rx="12"/>
+    <rect x="650" y="20" width="200" height="56" rx="8"/><rect x="650" y="96" width="200" height="56" rx="8"/>
+    <rect x="650" y="172" width="200" height="56" rx="8"/><rect x="650" y="248" width="200" height="56" rx="8"/>
+  </g>
+  <g fill="#e8eaee">
+    <text x="22" y="47">🎙 Mic → effects chain</text><text x="22" y="101">🖥 Desktop (games, Chrome…)</text>
+    <text x="22" y="155">💬 Discord (friends' voices)</text><text x="22" y="209">🎵 Spotify</text>
+    <text x="22" y="263">🔊 Soundboard / Playlist</text>
+    <text x="420" y="150" text-anchor="middle" font-size="22" font-weight="700" fill="#4fd1c5">VoxDeck</text>
+    <text x="420" y="176" text-anchor="middle" fill="#9aa3b2">mixer + routing</text>
+    <text x="662" y="44" font-weight="700" fill="#4fd1c5">A1 – your headphones</text><text x="662" y="64" fill="#9aa3b2" font-size="12">what you hear</text>
+    <text x="662" y="120" font-weight="700" fill="#4fd1c5">A2 – optional 2nd output</text><text x="662" y="140" fill="#9aa3b2" font-size="12">speakers, stream PC…</text>
+    <text x="662" y="196" font-weight="700" fill="#f6ad55">B1 – Discord mic</text><text x="662" y="216" fill="#9aa3b2" font-size="12">Discord picks "CABLE Output"</text>
+    <text x="662" y="272" font-weight="700" fill="#f6ad55">B2 – game / Chrome mic</text><text x="662" y="292" fill="#9aa3b2" font-size="12">"Steam Streaming Microphone"</text>
+  </g>
+  <g stroke="#7d8796" stroke-width="2" fill="none" marker-end="url(#ar)">
+    <path d="M200,42 C260,42 260,120 318,120"/><path d="M200,96 C260,96 260,140 318,140"/>
+    <path d="M200,150 C260,150 260,160 318,160"/><path d="M200,204 C260,204 260,180 318,180"/>
+    <path d="M200,258 C260,258 260,200 318,200"/>
+    <path d="M520,110 C590,110 590,48 648,48"/><path d="M520,140 C590,140 590,124 648,124"/>
+    <path d="M520,190 C590,190 590,200 648,200"/><path d="M520,230 C590,230 590,276 648,276"/>
+  </g>
+</svg>
+
+<h2 id="before">Before you start</h2>
+<div class="card">
+  <ul>
+    <li><b>VB-CABLE</b> (free). This becomes your Discord mic. The installer tells you if it's missing.
+        Download: <a href="https://vb-audio.com/Cable/">vb-audio.com/Cable</a> (run the installer as admin, then <b>restart the PC</b>).</li>
+    <li><b>Voicemeeter</b> stays installed. You won't <i>run</i> it anymore, but its virtual devices
+        <span class="dev">VoiceMeeter Input</span>, <span class="dev">VoiceMeeter Aux Input</span> and
+        <span class="dev">VoiceMeeter VAIO3 Input</span> keep working with Voicemeeter closed. VoxDeck uses them as your three channels.</li>
+    <li><b>Steam</b> (optional). It installs a hidden virtual mic, <span class="dev">Steam Streaming Microphone</span>, which VoxDeck uses as the clean game/Chrome mic (B2).</li>
+    <li>Your mic and headphones plugged in. Close FL Studio if you used it for your mic.</li>
+  </ul>
+</div>
+
+<h2 id="setup">Setup – 8 steps</h2>
+
+<div class="card step"><div class="num">1</div><div>
+  <h3>Quit Voicemeeter for good</h3>
+  <p>Right-click the Voicemeeter tray icon → <b>Exit</b>. In its menu, untick <b>Run on Windows Startup</b>
+  (or turn it off in Task Manager → <b>Startup</b>). If it keeps running alongside VoxDeck, you'll hear doubled audio.</p>
+</div></div>
+
+<div class="card step"><div class="num">2</div><div>
+  <h3>Pick your mic and headphones in VoxDeck</h3>
+  <ul>
+    <li><b>MIC strip</b> → click the device name under "MIC" → choose your microphone. If it's on an audio interface,
+        also pick the right <b>Mic channel</b> (Input 1 or Input 2).</li>
+    <li><b>HARDWARE OUT</b> (top right) → <b>A1</b> → choose your headphones or speakers.</li>
+    <li><b>MASTER SECTION</b> (the bus row): click the device on <span class="bus b">B1</span> → <span class="dev">CABLE Input (VB-Audio Virtual Cable)</span>.
+        Click the device on <span class="bus b">B2</span> → <span class="dev">Speakers (Steam Streaming Microphone)</span>.</li>
+  </ul>
+  <div class="note">Steam's virtual mic boosts everything by about 30 dB, so VoxDeck sets B2 to <b>−30 dB</b> automatically. Leave it there.</div>
+</div></div>
+
+<div class="card step"><div class="num">3</div><div>
+  <h3>Set up your three channels (Desktop / Discord / Spotify)</h3>
+  <p>In VoxDeck, click the device name on each virtual strip and pick:</p>
+  <table>
+    <tr><th>VoxDeck strip</th><th>Device</th><th>What plays into it</th></tr>
+    <tr><td><b>DESKTOP</b></td><td><span class="dev">VoiceMeeter VAIO3 Input</span></td><td>Everything by default: games, Chrome, system sounds</td></tr>
+    <tr><td><b>DISCORD</b></td><td><span class="dev">VoiceMeeter Aux Input</span></td><td>Discord's speaker output (your friends' voices)</td></tr>
+    <tr><td><b>SPOTIFY</b></td><td><span class="dev">VoiceMeeter Input</span></td><td>Spotify</td></tr>
+  </table>
+  <p>Then point your apps at those devices in Windows:</p>
+  <ul>
+    <li><b>Settings → System → Sound → Output</b>: set <span class="dev">VoiceMeeter VAIO3 Input</span> as the default output.</li>
+    <li><b>Settings → System → Sound → App volume and device preferences</b> (Windows 10) or <b>Volume mixer</b> (Windows 11):
+        set <b>Spotify</b>'s output to <span class="dev">VoiceMeeter Input</span>. Play something first so Spotify shows up in the list.</li>
+    <li>Discord's output gets set in step 5.</li>
+  </ul>
+  <div class="tip">Make sure <span class="bus a">A1</span> is lit on DESKTOP, DISCORD and SPOTIFY, or you won't hear them.
+  These Voicemeeter devices don't play anywhere on their own; VoxDeck is what sends them to your headphones.</div>
+</div></div>
+
+<div class="card step"><div class="num">4</div><div>
+  <h3>Windows default microphone</h3>
+  <p><b>Settings → System → Sound → Input</b>: choose <span class="dev">CABLE Output (VB-Audio Virtual Cable)</span>.
+  Anything set to "Default" mic now gets your VoxDeck voice. The old <span class="dev">VoiceMeeter Output</span> goes silent once Voicemeeter is closed.</p>
+</div></div>
+
+<div class="card step"><div class="num">5</div><div>
+  <h3>Discord</h3>
+  <p><b>User Settings → Voice &amp; Video</b>:</p>
+  <ul>
+    <li><b>Input Device</b>: <span class="dev">CABLE Output (VB-Audio Virtual Cable)</span></li>
+    <li><b>Output Device</b>: <span class="dev">VoiceMeeter Aux Input</span> (your DISCORD channel)</li>
+    <li><b>Input Profile</b>: <b>Custom</b>. Turn <b>Noise Suppression</b> to <b>None</b>, and turn <b>Echo Cancellation</b> and
+        <b>Automatically adjust input sensitivity</b> off (set the sensitivity slider by hand). Krisp and echo cancellation chop up music and soundboard sounds.</li>
+    <li><b>Advanced → Automatic Gain Control</b>: off.</li>
+  </ul>
+  <div class="warn">If Discord pops up "Switch audio input to <i>your mic</i>?", click <b>✕</b>, not Switch. Switching skips VoxDeck and your effects.</div>
+</div></div>
+
+<div class="card step"><div class="num">6</div><div>
+  <h3>Games (Unturned, etc.) and Chrome</h3>
+  <p>Set the game's / Chrome's microphone to <span class="dev">Microphone (Steam Streaming Microphone)</span>. That's
+  <span class="bus b">B2</span>: your voice + sounds, but <b>never the game's or browser's own audio</b>.
+  People in the game won't hear themselves, and a Chrome call won't echo, even while you share your game to Discord.</p>
+  <p>Chrome: click the 🔒 in the address bar → Site settings → Microphone, or pick it in the website's own settings.</p>
+  <div class="note">No Steam? Use <span class="dev">CABLE Output</span> for games too, and just don't light <span class="bus b">B1</span> on DESKTOP while you're in game voice chat.</div>
+</div></div>
+
+<div class="card step"><div class="num">7</div><div>
+  <h3>OBS (if you stream / record)</h3>
+  <ul>
+    <li><b>Settings → Audio → Mic/Auxiliary Audio</b>: <span class="dev">CABLE Output</span> (your processed voice + sounds).</li>
+    <li>For separate tracks, add <b>Audio Output Capture</b> sources for <span class="dev">VoiceMeeter VAIO3 Input</span> (desktop),
+        <span class="dev">VoiceMeeter Aux Input</span> (Discord) and <span class="dev">VoiceMeeter Input</span> (Spotify), just like with Voicemeeter.</li>
+    <li>Don't set OBS audio monitoring on the mic to "Monitor and Output", or you'll hear yourself twice.</li>
+  </ul>
+</div></div>
+
+<div class="card step"><div class="num">8</div><div>
+  <h3>Test it</h3>
+  <ul>
+    <li>Talk: the <b>MIC</b> meter and the <span class="bus b">B1</span> meter should move.</li>
+    <li>Discord → Voice &amp; Video → <b>Let's Check</b> / Mic Test: you should hear your processed voice.</li>
+    <li>Play Spotify: the SPOTIFY meter moves and you hear it.</li>
+    <li>Minimise VoxDeck: it goes to the tray and keeps running. Right-click the tray icon for <b>Mute mic</b> / <b>Stop all sounds</b>.</li>
+  </ul>
+</div></div>
+
+<h2 id="cheat">Routing cheat sheet</h2>
+<table>
+  <tr><th>Strip</th><th class="c">A1 (you)</th><th class="c">B1 (Discord)</th><th class="c">B2 (game/Chrome)</th><th>Why</th></tr>
+  <tr><td>MIC</td><td class="c"><span class="bus a">on*</span></td><td class="c"><span class="bus b">on</span></td><td class="c"><span class="bus b">on</span></td><td>*A1 = hear yourself. Turn it off if the small delay bothers you.</td></tr>
+  <tr><td>SOUNDS</td><td class="c"><span class="bus a">on</span></td><td class="c"><span class="bus b">on</span></td><td class="c"><span class="bus b">on</span></td><td>Everyone hears your soundboard and playlist.</td></tr>
+  <tr><td>DESKTOP</td><td class="c"><span class="bus a">on</span></td><td class="c"><span class="bus off">optional</span></td><td class="c"><span class="bus off">off</span></td><td>Light B1 to share game audio into Discord. Never B2.</td></tr>
+  <tr><td>DISCORD</td><td class="c"><span class="bus a">on</span></td><td class="c"><span class="bus off">OFF</span></td><td class="c"><span class="bus off">off</span></td><td>Never send Discord into B1, or your friends hear themselves.</td></tr>
+  <tr><td>SPOTIFY</td><td class="c"><span class="bus a">on</span></td><td class="c"><span class="bus off">optional</span></td><td class="c"><span class="bus off">off</span></td><td>Light B1 to play music to your call.</td></tr>
+  <tr><td>AUX IN</td><td class="c"><span class="bus a">on</span></td><td class="c"><span class="bus off">optional</span></td><td class="c"><span class="bus off">off</span></td><td>Capture card / console audio.</td></tr>
+</table>
+
+<h2 id="share">Sharing your game or music into Discord</h2>
+<div class="card">
+  <p>Light <span class="bus b">B1</span> on <b>DESKTOP</b> (game) or <b>SPOTIFY</b> (music). A strip's fader changes how loud it is
+  everywhere it goes, for you and your friends alike. Want your friends to hear it quieter than you do? Turn the strip down and raise
+  <span class="bus a">A1</span> in the Master Section to make up for it on your end.</p>
+  <p>Because games and Chrome use <span class="bus b">B2</span>, sharing your desktop on B1 never leaks back into the game's voice chat.</p>
+</div>
+
+<h2 id="fx">Mic effects</h2>
+<div class="card">
+  <ul>
+    <li><b>MIC FX</b> panel → <b>+ ADD PLUGIN</b> lists every VST/VST3 on your PC (64-bit). Tick to turn a plugin on or off; the slider is dry/wet;
+        <b>EDIT</b> opens the plugin (✕, <kbd>Esc</kbd> or EDIT again closes it).</li>
+    <li><b>IMPORT FL PROJECT</b>: if you kept a mic preset in FL Studio, VoxDeck pulls the effect chain (with the same plugin settings)
+        and every sample into the soundboard. You need the same plugins installed. FL's own built-in effects can't run outside FL and get skipped.</li>
+    <li><b>Bypass chain</b> lets you hear your raw mic for comparison.</li>
+  </ul>
+</div>
+
+<h2 id="sounds">Soundboard &amp; Playlist</h2>
+<div class="card">
+  <ul>
+    <li><b>Channel Rack</b> (<kbd>F6</kbd>): your sounds as FL-style rows. Click the name to play; mute LED, pan and volume knobs.
+        <b>PADS</b> switches to a button grid.</li>
+    <li>Right-click a sound: <b>hotkey</b> (works in game), volume, play mode (toggle / restart / overlap / hold), loop, colour.
+        <kbd>Ctrl</kbd>+mouse wheel on a pad = volume. <kbd>Alt</kbd>+click = play at half volume.</li>
+    <li><b>Browser</b> (<kbd>Alt</kbd>+<kbd>F8</kbd>): click a file to preview it (only you hear it), drag it onto the Playlist or Rack.</li>
+    <li><b>Playlist</b> (<kbd>F5</kbd>): drag music and sounds onto tracks, <kbd>Space</kbd> = play/stop, drag the ruler to loop,
+        <b>REC</b> + PLAY records your mic onto a track. It plays to your call through SOUNDS.</li>
+    <li><b>Play Area</b>: load a sound (or <b>GRAB MIC 10s</b> to grab what you just said) and mess with it: pitch, reverse, stutter,
+        crush, robot… play it on your keyboard like a piano, then <b>SAVE AS PAD</b>.</li>
+  </ul>
+</div>
+
+<h2 id="latency">Lowest delay</h2>
+<div class="card">
+  <ul>
+    <li>Have an audio interface with an <b>ASIO</b> driver (Focusrite, PreSonus, Behringer…)? <b>HARDWARE OUT → DRIVER</b> → pick it,
+        then <b>BUFFER 256</b>. Your mic and headphones run on ASIO; the Discord and game mics are bridged automatically.
+        Close FL Studio first (ASIO is exclusive).</li>
+    <li>No interface? Use <b>Windows Audio (Low Latency Mode)</b> with the smallest buffer that doesn't crackle.</li>
+    <li><b>Crackling?</b> Raise the BUFFER one step (256 → 512).</li>
+    <li>The ms readout under HARDWARE OUT shows the real delay. Plugins with "lookahead" (de-essers, limiters) add delay;
+        the FX list shows how much, and you can usually turn lookahead off inside the plugin.</li>
+  </ul>
+</div>
+
+<h2 id="fix">Troubleshooting</h2>
+<table>
+  <tr><th>Problem</th><th>Fix</th></tr>
+  <tr><td>Friends can't hear me</td><td>Discord input = <span class="dev">CABLE Output</span>; MIC strip has <span class="bus b">B1</span> lit and isn't muted; B1 isn't muted in the Master Section; the B1 device is <span class="dev">CABLE Input</span>.</td></tr>
+  <tr><td>I hear everything twice</td><td>Voicemeeter is still running (exit it). Or an app plays straight to your headphones <i>and</i> through a channel with A1 lit.</td></tr>
+  <tr><td>No sound from games / Spotify / Discord</td><td>That strip needs <span class="bus a">A1</span> lit and the right device picked (step 3). Check A1 in HARDWARE OUT is your headphones.</td></tr>
+  <tr><td>Friends hear themselves</td><td>DISCORD strip has B1 lit. Turn it off.</td></tr>
+  <tr><td>People in game hear my game</td><td>The game's mic must be <span class="dev">Steam Streaming Microphone</span> (B2), and DESKTOP must not have B2 lit.</td></tr>
+  <tr><td>My voice sounds chopped / robotic</td><td>Discord's noise suppression or echo cancellation is on (step 5), or an effect in the MIC FX chain is doing it. Untick slots one by one.</td></tr>
+  <tr><td>Crackles</td><td>Raise BUFFER (HARDWARE OUT). Close FL Studio and other ASIO programs.</td></tr>
+  <tr><td>A plugin is red / won't load</td><td>It's 32-bit (VoxDeck needs 64-bit) or missing. Hover it to see why.</td></tr>
+  <tr><td>Can't find a plugin window</td><td>Press <b>CLOSE WINDOWS</b> in the FX panel, or the tray menu's "Close all plugin windows".</td></tr>
+  <tr><td>"Windows protected your PC"</td><td>The setup isn't code-signed. Click <b>More info → Run anyway</b>.</td></tr>
+  <tr><td>Uninstall</td><td>Windows Settings → Apps → <b>VoxDeck</b> → Uninstall. Your settings are kept unless you choose to delete them.</td></tr>
+</table>
+
+<footer>
+  VoxDeck · Developed by Cuppax<br>
+  Built with JUCE (AGPLv3), the FST VST2 headers (GPLv3) and the Steinberg ASIO SDK (GPLv3); source is included as VoxDeck-source.zip.
+</footer>
+</div>
+</body>
+</html>

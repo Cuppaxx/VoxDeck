@@ -1,0 +1,76 @@
+cmake_minimum_required(VERSION 3.22)
+project(VoxDeck VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+add_subdirectory(libs/JUCE)
+
+juce_add_gui_app(VoxDeck
+    PRODUCT_NAME "VoxDeck"
+    COMPANY_NAME "VoxDeck"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-256.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-32.png"
+    VERSION 1.1.0)
+
+juce_generate_juce_header(VoxDeck)
+
+target_sources(VoxDeck PRIVATE
+    Source/Main.cpp
+    Source/Engine.cpp
+    Source/DeviceIO.cpp
+    Source/FxChain.cpp
+    Source/EffectorLite.cpp
+    Source/Soundboard.cpp
+    Source/FlpImport.cpp
+    Source/Hotkeys.cpp
+    Source/Lab.cpp
+    Source/Playlist.cpp
+    Source/FlUi.cpp
+    Source/PlayArea.cpp
+    Source/Style.cpp
+    Source/Anim.cpp
+    Source/VoiceFx.cpp
+    Source/SoundFx.cpp
+    Source/ProcStats.cpp
+    Source/Metronome.cpp
+    Source/MainComponent.cpp
+    Source/SelfTest.cpp)
+
+target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
+
+# ASIO (Steinberg ASIO SDK 2.3.4, dual-licensed Steinberg / GPLv3 - see libs/asiosdk/common/LICENSE.txt)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/libs/asiosdk/common/iasiodrv.h")
+    target_include_directories(VoxDeck PRIVATE libs/asiosdk/common)
+    target_compile_definitions(VoxDeck PRIVATE JUCE_ASIO=1)
+else()
+    target_compile_definitions(VoxDeck PRIVATE JUCE_ASIO=0)
+endif()
+
+target_compile_definitions(VoxDeck PRIVATE
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_VST=1
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=1
+    JUCE_USE_FLAC=1
+    JUCE_USE_OGGVORBIS=1
+    JUCE_WASAPI=1
+    JUCE_DIRECTSOUND=0
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:VoxDeck,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:VoxDeck,JUCE_VERSION>"
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+target_link_libraries(VoxDeck PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+    juce::juce_audio_devices
+    juce::juce_dsp
+    juce::juce_gui_extra
+    ole32 avrt
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)

@@ -1,0 +1,386 @@
+#pragma once
+#include <JuceHeader.h>
+#include "Engine.h"
+#include "PlayArea.h"
+#include "Style.h"
+#include "FlUi.h"
+
+class VoxLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    VoxLookAndFeel();
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
+    void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
+    void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
+                           juce::Slider::SliderStyle, juce::Slider&) override;
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float start, float end, juce::Slider&) override;
+    void drawTickBox (juce::Graphics&, juce::Component&, float x, float y, float w, float h, bool ticked, bool enabled, bool over, bool down) override;
+    void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;
+    void fillTextEditorBackground (juce::Graphics&, int w, int h, juce::TextEditor&) override;
+    void drawTextEditorOutline (juce::Graphics&, int w, int h, juce::TextEditor&) override;
+    void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int x, int y, int w, int h, bool vertical, int thumbStart, int thumbSize, bool over, bool down) override;
+    void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
+    juce::Font getTextButtonFont (juce::TextButton&, int h) override { return Style::font (juce::jmin (13.5f, h * 0.5f), true); }
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return Style::font (13.5f); }
+    juce::Font getPopupMenuFont() override { return Style::font (14.0f); }
+    juce::Font getLabelFont (juce::Label& l) override { return l.getFont(); }
+    // window frame: our own title bar, square hardware keys, bevelled border (all windows, incl. plugins and dialogs)
+    void drawDocumentWindowTitleBar (juce::DocumentWindow&, juce::Graphics&, int w, int h, int titleSpaceX, int titleSpaceW,
+                                     const juce::Image* icon, bool drawTitleTextOnLeft) override;
+    juce::Button* createDocumentWindowButton (int buttonType) override;
+    void positionDocumentWindowButtons (juce::DocumentWindow&, int titleBarX, int titleBarY, int titleBarW, int titleBarH,
+                                        juce::Button* minimiseButton, juce::Button* maximiseButton, juce::Button* closeButton,
+                                        bool positionTitleBarButtonsOnLeft) override;
+    void drawResizableWindowBorder (juce::Graphics&, int w, int h, const juce::BorderSize<int>&, juce::ResizableWindow&) override;
+};
+
+// A title-bar key: minimise (1), maximise / restore (2), close (4), or "hide to tray" (8).
+class FrameButton : public juce::Button
+{
+public:
+    explicit FrameButton (int t);
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    const int type;
+    int faceTop = 0, faceH = 0, faceRightPad = 0;   // the drawn key inside the clickable column
+};
+
+class MeterComp : public juce::Component
+{
+public:
+    void setLevels (float l, float r);
+    void paint (juce::Graphics&) override;
+    bool horizontal = false;
+private:
+    float dl = 0, dr = 0, holdL = 0, holdR = 0; int holdTicks = 0;
+    int lastKey = -1;   // last drawn state, so a steady signal doesn't repaint
+    int clipTicks = 0;  // clip LED latch
+};
+
+// A device / source name you click to change it in place (Voicemeeter-style), with a small chevron.
+class SourceButton : public juce::Button
+{
+public:
+    SourceButton() : Button ({}) {}
+    void setText (const juce::String& t) { text = t; repaint(); }
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    juce::String text;
+    juce::Colour colour = Theme::dim;
+    float fontSize = 11.5f;
+    bool boxed = false;   // header-button look (used for A1/A2 pickers)
+};
+
+// Called when an in-place picker changed devices, so every strip/bus can refresh.
+using DevicesChanged = std::function<void()>;
+
+class StripComp : public juce::Component
+{
+public:
+    StripComp (Engine&, int stripIndex, std::function<void (int)> onSelectFx, DevicesChanged);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void refresh();
+    void tick();
+    bool selected = false;
+private:
+    void showSourceMenu();
+    void showVoiceMenu();
+    Engine& engine; int idx;
+    DevicesChanged devicesChanged;
+    juce::Label title;
+    SourceButton source;
+    MeterComp meter;
+    juce::Slider fader;
+    juce::TextButton mute { "MUTE" }, fx { "FX" }, voice { "VOICE" };
+    juce::TextButton route[NumBuses];
+};
+
+// One bus in the bottom MASTER SECTION: name, clickable device, horizontal meter + fader, MUTE.
+class BusComp : public juce::Component
+{
+public:
+    BusComp (Engine&, int busIndex, DevicesChanged);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void refresh();
+    void tick();
+private:
+    void showDeviceMenu();
+    Engine& engine; int idx;
+    DevicesChanged devicesChanged;
+    juce::Label title, hint, value;
+    SourceButton device;
+    MeterComp meter;
+    juce::Slider fader;
+    juce::TextButton mute { "MUTE" };
+};
+
+// B1 spectrum analyser + short-term loudness (what Discord hears), drawn on VFD glass.
+class SpectrumComp : public juce::Component
+{
+public:
+    explicit SpectrumComp (Engine& e) : engine (e) {}
+    static inline bool demo = false;   // snapshots: show a voice-like signal instead of silence
+    void paint (juce::Graphics&) override;
+    void tick();
+private:
+    static constexpr int order = 11, size = 1 << order, numBands = 40;
+    Engine& engine;
+    juce::dsp::FFT fft { order };
+    juce::dsp::WindowingFunction<float> window { (size_t) size, juce::dsp::WindowingFunction<float>::hann };
+    std::vector<float> buf = std::vector<float> ((size_t) size * 2);
+    float bands[numBands] {}, peaks[numBands] {};
+    int hold[numBands] {};
+    float lufsS = -70.0f, lufsM = -70.0f;
+};
+
+// Top-right HARDWARE OUT panel: A1 / A2 device pickers plus a few big live controls.
+class HwOutComp : public juce::Component
+{
+public:
+    HwOutComp (Engine&, DevicesChanged);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void refresh();
+    void tick();
+private:
+    Engine& engine;
+    DevicesChanged devicesChanged;
+    void showDriverMenu();
+    void showBufferMenu();
+    SourceButton a1, a2, driver, buffer;
+    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" };
+public:
+    std::function<void()> onSoundSettings;
+private:
+    juce::Label status, latency, drops;
+    void mouseDown (const juce::MouseEvent&) override;   // click the latency line: fixes
+public:
+    std::function<void()> onTuneBuffer, onMeasureLatency;
+private:
+    SpectrumComp spectrum { engine };
+    int tickCount = 0;
+};
+
+class ChainComp : public juce::Component
+{
+public:
+    explicit ChainComp (Engine&);
+    ~ChainComp() override;
+    void setChain (FxChain* c, const juce::String& title);
+    std::function<void (int strip)> onSelectStrip;   // MIC / SOUNDS selector
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void rebuild();
+    void closeWindowsFor (FxSlot*);
+    void closeAllWindows();
+private:
+    struct Row : public juce::Component, public juce::SettableTooltipClient
+    {
+        Row (ChainComp&, int index);
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        ChainComp& owner; int index;
+        float shownLoad = 0.0f;   // decayed peak CPU share of the block budget
+        juce::ToggleButton power;
+        juce::Label name;
+        juce::Slider mix;
+        juce::TextButton edit { "EDIT" }, up { juce::CharPointer_UTF8 ("\xe2\x96\xb2") }, down { juce::CharPointer_UTF8 ("\xe2\x96\xbc") }, del { "X" };
+    };
+    void openEditor (int index);
+    void showAddMenu();
+
+    Engine& engine;
+    FxChain* chain = nullptr;
+    juce::String title;
+    juce::OwnedArray<Row> rows;
+    juce::TextButton add { "+ ADD PLUGIN" }, addFx { "+ EFFECTOR" };
+    juce::TextButton power { "INSERT ON" };   // the insert's on/off key (off = everything passes dry)
+    juce::TextButton lowLat { "LOW LAT" };      // plugin lookahead / oversampling off
+    juce::String flash; juce::uint32 flashUntil = 0;   // a short message in the status line
+    juce::Rectangle<int> statusArea;
+    float inLvl = 0.0f, outLvl = 0.0f;
+    int loadTick = 0;
+    std::atomic<bool>& bypassFlag();
+public:
+    void tick();   // status line + in/out meters
+private:
+    juce::TextButton closeAllBtn { "CLOSE WINDOWS" }, micSel { "MIC" }, soundsSel { "SOUNDS" };
+    juce::Viewport view; juce::Component holder;
+    std::vector<std::unique_ptr<PluginWindow>> windows;
+    juce::StringArray pluginFiles;
+};
+
+class PadComp : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    PadComp (class BoardComp& b, int uid) : board (b), uid (uid) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    void resized() override;
+    void makeRack();                     // switch this pad to an FL channel-rack row
+    BoardComp& board; int uid;
+    double progress = -1.0;
+    juce::uint32 volumeShownUntil = 0;   // the dB bar stays up briefly after a wheel change
+    void pushLevel (float peak);         // visualizer: one frame of this pad's output
+    void flash();                        // backlight flash on press / start
+    float level = 0.0f;                  // decayed level (rack row meter)
+    float vis[16] {};                    // pad visualizer ring, newest last
+private:
+    void paintRack (juce::Graphics&);
+    bool rack = false, dragged = false;
+    std::unique_ptr<juce::Slider> pan, vol;
+    juce::Rectangle<int> ledArea, nameArea, fxArea;
+};
+
+class BoardComp : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
+{
+public:
+    explicit BoardComp (Engine&);
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    void rebuild();
+    void relayout();
+    void tick();
+    void padMenu (int uid);
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void filesDropped (const juce::StringArray&, int, int) override;
+    void addFiles (const juce::StringArray&);
+    // drops from the browser, playlist clips and the Play Area's drag handle
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails&) override { dropHot = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { dropHot = false; repaint(); }
+    void itemDropped (const SourceDetails&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    bool dropHot = false;
+    // selection link with the playlist
+    std::function<void (int uid)> onPadSelected, onAddToPlaylist;
+    juce::File highlightFile;   // clips selected in the playlist light up their channel
+    void setHighlightFile (const juce::File& f) { if (f != highlightFile) { highlightFile = f; repaint(); for (auto* c : getChildren()) c->repaint(); grid.repaint(); } }
+    Engine& engine;
+    std::function<void (int uid)> onOpenInPlayArea;
+    bool rackView = true;                // FL channel rack rows (default) or the pad grid
+    void setRackView (bool);
+    void demoPlaying();   // snapshots: a few pads look like they're playing
+private:
+    juce::TextEditor search;
+    juce::ComboBox group;
+    juce::Slider size;
+    juce::TextButton stopAll { "STOP ALL" }, addBtn { "+ ADD SOUNDS" }, rackBtn { "RACK" }, padsBtn { "PADS" };
+    juce::Label count;
+    juce::Viewport view; juce::Component grid;
+    juce::OwnedArray<PadComp> pads;
+    std::map<int, double> playing;
+    std::map<int, float> levels;
+    int waveGen = 0; juce::uint32 lastWaveRepaint = 0;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+class SettingsComp : public juce::Component
+{
+public:
+    explicit SettingsComp (Engine&);
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    std::function<void()> onApplied;
+private:
+    void fill();
+    void apply();
+    Engine& engine;
+    juce::OwnedArray<juce::Label> labels;
+    juce::ComboBox type, mic, micCh, b1, a1, a2, b2, aux, buffer;
+    juce::ToggleButton appOn[NumApps];
+    juce::TextEditor appLabel[NumApps];
+    juce::ComboBox appDev[NumApps];
+    juce::ToggleButton startup { "Start VoxDeck with Windows (goes straight to the tray)" };
+    juce::TextButton micKey, stopKey, applyBtn { "APPLY" };
+    Hotkey micMute, stopAll;
+    juce::Label info;
+};
+
+class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
+{
+public:
+    MainComponent();
+    ~MainComponent() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    void importFlp (bool askForFile);
+    void openSettings();
+    Engine engine;
+    static inline bool headless = false;      // snapshot/test mode: no dialogs
+    static inline juce::StringArray headlessLog;
+    int frameCount = 0;   // UI frames drawn (tests)
+    static inline std::function<void (const juce::String&)> loadStep;   // the intro splash shows these while we load
+    void showAbout();
+    BoardComp& getBoard() { return board; }
+    void openSoundSettings();
+    void openBufferTuner();
+    void openLatencyMeter();
+    std::unique_ptr<juce::DocumentWindow> toolWin;
+    juce::Image renderSoundSettings();   // snapshots
+    std::unique_ptr<juce::DocumentWindow> soundWin;
+
+    // FL-style workspace: centre view + side panels
+    void showView (int view);                 // ToolbarComp::ViewPlaylist / ViewRack / ViewPlayArea
+    void setPanel (int panel, bool on);       // ToolbarComp::PanelBrowser / PanelMixer / PanelFx
+    void openPadInPlayArea (int uid);
+    void closeAllPluginWindows() { chain.closeAllWindows(); }
+    void selectFx (int strip);
+    bool keyPressed (const juce::KeyPress&) override;
+    void togglePlay();
+    void startPlayback();   // after an optional count-in
+    bool countingIn = false;
+    bool wasBackground = false;
+    void stopTransport();
+    PlaylistComp& getPlaylist() { return playlist; }
+
+private:
+    void timerCallback() override;
+    void firstRunSetup();
+    void showReport (const juce::String& title, const juce::StringArray& lines);
+    void refreshAll();
+    void showMenu();
+    void saveUiState();
+    void loadUiState();
+    void setBpm (double);
+    void finishRecording();
+    void updateHint();
+
+    VoxLookAndFeel lnf;
+    ToolbarComp toolbar { engine };
+    MiniMixerBar miniMixer { engine };
+    juce::OwnedArray<StripComp> strips;     // indexed by StripId
+    juce::OwnedArray<BusComp> buses;        // indexed by BusId
+    std::unique_ptr<HwOutComp> hwOut;
+    BrowserComp browser { engine };
+    PlaylistComp playlist { engine };
+    ChainComp chain { engine };
+    BoardComp board { engine };
+    PlayAreaComp playArea { engine };
+    int centerView = ToolbarComp::ViewPlaylist;   // last pane toggled (keyboard focus)
+    // FL-style workspace: playlist in the middle, channel rack docked beside it, Play Area as a bottom drawer
+    bool plOn = true, rackOn = false, drawerOn = false;
+    int rackW = 380, drawerH = 340;
+    float drawerShown = 0.0f;   // 0..1, the drawer slides
+    class SplitBar;
+    std::unique_ptr<SplitBar> rackSplit, drawerSplit;
+public:
+    void openPane (int v);       // make sure a pane is showing (Open in Play Area etc.)
+    void settleLayout() { drawerShown = drawerOn ? 1.0f : 0.0f; resized(); }   // snapshots: skip the slide
+private:
+    bool browserOn = true, fxOn = true, mixerOn = true;
+    bool recArmed = false;
+    double recStartBeat = 0.0;
+    juce::Rectangle<int> hwInSection, virtInSection, masterSection;   // painted section frames
+    int fxStrip = StripMic;
+    juce::String lastHint;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
+    juce::TooltipWindow tips { this, 600 };
+};

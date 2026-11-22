@@ -1,0 +1,8 @@
+build/
+dist/
+installer/out/
+installer/stage/
+installer/obj/
+*.exe
+build.log
+*.user

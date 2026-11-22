@@ -1,0 +1,318 @@
+# VoxDeck
+
+One app that replaces **Voicemeeter Potato + FL Studio** for live voice:
+mixer/router, your FL mic chain (real VST/VST3 plugins), and a soundboard with
+every sound from your FL project.
+
+*VoxDeck: a mixer + DAW for your voice on Discord. A Voicemeeter + FL-style alternative.* Developed by Cuppax.
+
+## Run it
+
+Double-click `VoxDeck.exe`. On first launch it:
+
+1. finds your newest `FL SETTINGS*.flp` (Desktop or FL's Projects/Backup folder),
+2. rebuilds the mic chain with the same plugins and settings, and the sounds FX chain,
+3. turns every sample channel into a soundboard pad (it also searches Downloads/Desktop/Documents/Music for files that moved),
+4. picks devices: mic = AudioBox, **B1 = CABLE Input**, A1 = AudioBox speakers.
+
+Then in **Discord / OBS / games** set the microphone to **CABLE Output (VB-Audio Virtual Cable)**.
+
+Close FL Studio and Voicemeeter while using it, so they don't fight over the same devices.
+
+## Layout (laid out like Voicemeeter)
+
+- **Top row:** **HARDWARE INPUT** (MIC with your FX chain, AUX IN), then **VIRTUAL INPUTS** (SOUNDS = soundboard + Play Area, and your 3 channels APP 1-3), then **HARDWARE OUT** on the right.
+  - HARDWARE OUT has the A1 / A2 device pickers, a big MIC MUTE and STOP ALL SOUNDS.
+- **Each strip:** the name (double-click to rename an APP strip) and the device under it.
+  - Click the device to change it right there, like in Voicemeeter: mic, aux input, or the playback device an APP strip captures.
+  - Below that: a vertical fader with a meter beside it, the **A1 A2 / B1 B2** buttons (teal = hear, amber = send), and MUTE.
+- **MASTER SECTION:** A1 A2 B1 B2 in one row. Each has its device (click to change), a meter, a fader and MUTE.
+  - B1 and B2 also say which mic the other app should pick, e.g. *Discord / Picklecord mic -> CABLE Output*, *Games / Chrome mic -> Microphone (Steam Streaming Microphone)*.
+- **Bottom tabs:** SOUNDBOARD, PLAY AREA, MIC FX and SOUNDS FX. The FX button on the MIC / SOUNDS strip opens its chain.
+- **Plugin windows:** EDIT opens a plugin over VoxDeck. Close it with its X, Esc, or by clicking EDIT again.
+  - **CLOSE PLUGIN WINDOWS** (in the FX tab, and in the tray menu) closes them all.
+### Strips and default routing
+
+| Strip          | What it is                                                     | Default routing (new sessions) |
+|----------------|----------------------------------------------------------------|--------------------------------|
+| MIC            | your mic through the FX chain                                  | B1 + B2                        |
+| SOUNDS         | the soundboard, channel rack, playlist and Play Area, all through the Sounds FX insert | A1 + B1 + B2              |
+| DESKTOP / DISCORD / SPOTIFY (APP 1-3) | everything played on that channel's playback device (loopback) | A1                |
+| AUX IN         | any extra input device                                         | A1                             |
+
+Buses: **A1/A2** = what you hear (headphones/speakers). **B1** = your Discord mic (CABLE Input). **B2** = a clean mic for games and Chrome.
+Click the A1/A2/B1/B2 pills on a strip to route it, the same way you would in Voicemeeter.
+
+### APP strips = mix-minus ("the game shouldn't hear itself")
+
+Windows 10 can't capture one app on its own, so each app gets its own playback device and VoxDeck captures that device:
+
+1. In Windows **Settings > Sound > App volume and device preferences**, set the game's output to e.g. *Speakers (Steam Streaming Speakers)* and Chrome's to e.g. *Realtek Digital Output*.
+2. In VoxDeck **Settings**, set **APP 1** to that game device and **APP 2** to the browser device. Rename them by double-clicking a strip's name (GAME, CHROME, MUSIC...).
+3. Route the APP strips to **A1** (so you hear them) and **B1** (so Discord hears them), but **not B2**. B2 is the mic the game / Chrome uses, so they never hear themselves.
+
+Defaults (your 3 Voicemeeter channels): DESKTOP = *VoiceMeeter VAIO3 Input*, DISCORD = *VoiceMeeter Aux Input*, SPOTIFY = *VoiceMeeter Input*, each routed to A1 only. Those VB devices take audio even with Voicemeeter closed. If one isn't installed, VoxDeck uses Steam Streaming Speakers / Realtek Digital Output instead, or turns that channel off.
+An empty device means "Windows default output". If an APP strip captures the same device as A1, its A1 route is switched off, because it would echo forever.
+
+**B2 via the Steam Streaming Microphone:** set B2 to *Speakers (Steam Streaming Microphone)* and pick *Microphone (Steam Streaming Microphone)* as the mic in the game / Chrome. That cable adds +30 dB, so B2 starts at **-30 dB** the first time you pick it.
+
+### Light on resources
+
+- **Minimise** sends VoxDeck to the system tray. Audio keeps running and the UI stops drawing.
+  - Left-click the tray icon to bring the window back.
+  - Right-click it for Show / Mute mic / Stop all sounds / Quit.
+- Settings has **Start VoxDeck with Windows**, off by default. When on, VoxDeck starts straight into the tray.
+- Meters and pads only repaint when something actually changes.
+
+## Mic FX chain
+
+The FX chain uses the same level staging as FL. Each FL mixer insert's fader is imported as a **Gain** stage right after that insert's effects:
+
+- *Insert 1 fader (FL)*: +5.6 dB, before Pro-G, so the gate sees the same level as in FL.
+- *Master fader (FL)*: +5.6 dB, at the end of the chain.
+- The Sounds insert's fader is imported the same way, at +4.6 dB.
+
+The fader curve is an approximation of FL's taper (80% = 0 dB, 100% = +5.6 dB). Click EDIT on a Gain stage to change it.
+
+- Tick a slot to switch it on or off, use the slider for dry/wet, EDIT opens the plugin's own window.
+- `+ ADD PLUGIN` lists every VST2/VST3 on your machine. `+ EFFECTOR` adds VoxDeck's Effector.
+- `Bypass chain` lets you hear the raw mic for A/B comparisons.
+- What came over from FL (insert 1 → master):
+  - exact settings: Bertom Denoiser, Pro-G, Pro-DS, Fresh Air, Boogex, Volcano 2, Pro-R, codec, Little MicroShift, Little AlterBoy
+  - **Effector** is FL-only, so VoxDeck has its own version with the same 12 modes. FL's Effector settings can't be read reliably, so it comes in **switched off** (Distort, 0% wet). Turn it on and set it by ear.
+  - Auto-Tune Evo is 32-bit only, so it's swapped for Auto-Tune Pro (off, same as in FL). Set the key and retune speed yourself.
+  - Edison, PanOMatic, Parametric EQ and Soundgoodizer are FL-only and were skipped (all were off except Edison, which just records).
+
+## Soundboard
+
+- Left-click a pad to play it (default: Toggle, so a second click stops it). Right-click for hotkey, volume, play mode, loop, colour, group, rename, locate missing file.
+- **Per-sound volume:** **Ctrl + mouse wheel** over a pad changes its volume in 1 dB steps, from -40 to +12.
+  - A plain wheel also works while the pad is playing, and it changes the sound you're hearing right away.
+  - Otherwise a plain wheel scrolls the board.
+  - A small bar and the dB value show on the pad.
+- **Alt + click** plays a pad at half volume, for a quick quieter take.
+- **Hotkeys are global**: they work while a game or Discord has focus.
+- Search box, group filter ("Playing", "With hotkeys", "Missing"), pad size slider, STOP ALL.
+- Drag audio files onto the board to add them.
+- Settings also has hotkeys for **Mic mute** and **Stop all sounds**.
+
+In FL, most of your sounds went through the master insert, i.e. through the voice chain. In VoxDeck they stay clean unless the pad is marked FX.
+
+## Play Area
+
+The **PLAY AREA** tab (next to SOUNDBOARD) works like dropping a sample into an FL channel and messing with it.
+
+- **Get a sound in:** right-click any pad and choose *Open in Play Area*, drag a file onto the panel, or click LOAD SOUND.
+  - **GRAB MIC 10s** pulls in the last 10 seconds of your mic, with your voice FX.
+  - **GRAB APPS 10s** pulls in the last 10 seconds of everything your APP strips captured (game, browser...).
+  - **REC MIC** / **REC APPS** record until you click again (up to 60 s). Silence at both ends is trimmed off.
+- **Pick a slice:** drag the orange handles on the waveform, or drag across the waveform to select. Double-click selects everything.
+- **Play it:**
+  - PLAY, STOP, LOOP and REVERSE work as you'd expect.
+  - TAPE STOP slows everything down to a halt, like a record being stopped.
+  - **TYPING KEYBOARD** plays the sound pitched across your keyboard, the same layout as FL: `Z S X D C V G B H N J M` is the low octave, `Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P` the high one, and `Q` is the original pitch. You can also click the piano. Pad hotkeys pause while this is on and VoxDeck is the focused window.
+  - Notes stop when you let go, like FL. Turn on FULL LENGTH to make every note play to the end.
+- **Mess it up:**
+  - Knobs: Pitch, Speed (tape-style), Volume, Drive, Crush, Filter (left = low-pass, right = high-pass), Echo, Reverb, Wobble, Robot, Stutter. Double-click a knob to reset it.
+  - Presets: CHIPMUNK, DEMON, EARRAPE, UNDERWATER, ROBOT, STUTTER, SLOW-MO, RESET FX.
+- **Who hears it:** the Play Area plays through the SOUNDS strip, so it goes wherever Sounds is routed (A1 + B1 by default). Turn on **PREVIEW (ONLY ME)** to hear it on A1 only while you set it up.
+- **SAVE AS PAD** renders the selection with all current effects to a WAV in `Documents\VoxDeck\Lab` and adds it to the soundboard in the "Lab" group.
+
+## FL Studio-style workspace
+
+VoxDeck is laid out like FL Studio and Voicemeeter in one window.
+
+- **Toolbar (top):** menu, transport, PAT / SONG, a TEMPO display (drag up/down, double-click to type), SONG POS (click to switch bars / time), a CPU meter, a hint bar (whatever is under the mouse explains itself), and window buttons.
+  - **Transport:** PLAY / STOP / REC.
+  - **Window buttons:** PLAYLIST, CHANNEL RACK, PLAY AREA, then BROWSER, MIXER and FX.
+- **Mixer:** the Voicemeeter section. **F9** (or MIXER) folds it into a thin bar with bus meters and MIC MUTE.
+- **BROWSER (left, Alt+F8):** Current project (your sounds), Play Area saves, Recordings, Downloads, Desktop, Music, Documents and FL Studio's factory packs.
+  - Click a file to **preview** it. Only you hear previews, on A1.
+  - Double-click a file to add it to the channel rack.
+  - Drag a file onto the playlist.
+  - The search box finds files across those folders.
+- **PLAYLIST (F5):** 12 tracks on a bar / beat timeline with waveforms.
+  - **Clips:** drop files or rack channels onto a track. Drag a clip to move it, drag its edges to trim, and Ctrl+drag to copy.
+  - **Clip settings (double-click a clip):** a floating channel-settings window with name and colour, volume and pan knobs, pitch (semitones) plus fine (cents), start offset, fade in / out with a curve (fast / linear / slow), and REVERSE, NORMALIZE, DECLICK, LOOP / FILL and MUTE. It also has OPEN IN PLAY AREA, DUPLICATE and DELETE. Changes are live and saved with the session.
+    - Mode is **Resample**: pitch changes the playback speed, like FL's default. Time-stretch isn't available.
+  - **Clip menu:** right-click a clip, or click the little ▾ at its top-left, for Rename, Colour, Split at cursor, Chop (bars / beats / 1/2 / 1/4), Mute, Fade presets, Reverse, Normalize, Open in Play Area, Duplicate and Delete. "Make unique" is greyed out because audio clips are already independent.
+  - **Editing keys:** Shift+drag a clip edge draws a fade. Alt while dragging = no snap. Drag on empty space to rubber-band select (Shift / Ctrl adds), and moving one selected clip moves them all. **Ctrl+B** duplicates the selection, **Delete** removes it, **Ctrl+A** selects all, and **Ctrl+Z / Ctrl+Y** undo / redo (80 steps).
+  - Clips show badges for what's switched on (+3st, REV, LOOP, NORM, MUTE) and draw their fade curves.
+  - **Tracks:** each has a mute LED and a volume bar. Double-click a track name to rename it.
+  - **Ruler:** drag on it to set a loop region; click it to move the playhead.
+  - **Snap and zoom:** snap to bar, beat, 1/2, 1/4 or none. Ctrl+wheel zooms, Alt+wheel changes track height.
+  - **Playback:** **Space** plays and stops. STOP goes back to where you started; press it again to go to the start.
+  - The playlist plays through the SOUNDS strip, so it follows the SOUNDS routing (A1 + B1 by default: you and Discord hear it).
+  - Clips stream from disk; whole songs are never loaded into memory.
+- **REC:** arm it, then press PLAY. Your mic (with its FX) is recorded to `Documents\VoxDeck\Recordings`, and the take lands on a free track in the playlist.
+- **PAT / SONG:** SONG plays the whole arrangement. PAT loops the loop region (or the first 4 bars).
+- **CHANNEL RACK (F6):** your sounds as FL channel rows: green mute LED, pan knob, volume knob, insert tag (FX = goes through the Sounds FX insert, -- = this pad is set to Bypass Sounds FX), and the channel button.
+  - Click the channel button to play the sound, right-click it for its menu, and drag it to the playlist.
+  - **PADS** switches back to the big pad grid.
+- **FX (right):** the mixer inserts, MIC or SOUNDS, as an FL-style slot list: on/off LED, name, mix, EDIT, and move up/down.
+  - **SOUNDS is one insert on the whole SOUNDS strip**, like an FL mixer track: every pad, the channel rack, the playlist and the Play Area go through it (Play Area previews don't). A pad can opt out via right-click > *Bypass Sounds FX*. Older sessions load with everything going through it.
+  - The **INSERT ON** key switches the insert off (everything passes dry). The status line says whether it's doing anything (*ON - 3 of 8 active*, *ON - no slot switched on*, *OFF - passes dry*), with IN / OUT meters.
+  - Slots that add delay show it, e.g. *Pro-DS · 15 ms*.
+- Layout (view, panels, rack/pads, zoom) is saved with the session.
+
+## Latency
+
+- **Driver and buffer:** both are in **HARDWARE OUT**.
+  - New sessions default to **Windows Audio (Low Latency Mode)**.
+  - Pick **BUFFER** 128/256 if your device allows smaller buffers. Go one step up if you hear crackles.
+- **ASIO:** DRIVER > ASIO > *AudioBox ASIO Driver*. The interface's own driver then carries the mic in **and A1 out** (outputs 1-2), so what you monitor is as short as the driver allows. B1 / B2 / A2 / AUX are bridged over WASAPI.
+  - Not yet tested live on the AudioBox: it couldn't be opened while VoxDeck was running on it.
+- **Bridges:** the bridges between devices (A1 in WASAPI mode, B1 in ASIO mode, the APP captures) now start small and only grow if they run dry. They shrink back after 8 s without a dropout, and a PI controller keeps the fill on target.
+- **Readout:** HARDWARE OUT shows *Mic > B1*, *Mic > A1* and *FX* (plugin lookahead) in ms.
+- **Measured** with `--latencytest` (click → device → loopback capture back into VoxDeck, on a silent virtual device):
+
+| path | before | after |
+|------|--------|-------|
+| B1 (main device out) | 67.3 ms | 56.4 ms |
+| A1 (bridged out)     | 105.0 ms | 78.7 ms |
+| bridge target        | 30.3 ms | 22.0 ms |
+
+  These numbers include the loopback capture's own buffering, so the real output paths are shorter. That test device only offers 10 ms periods; on a device that supports smaller periods, Low Latency Mode with a 128-sample buffer cuts more.
+- **Your FX chain:** codec (65 ms, off), Pro-DS (15 ms lookahead) and Auto-Tune Pro (61 ms, off) are the ones that add delay. Turning Pro-DS lookahead off in the plugin saves 15 ms.
+
+ASIO uses the Steinberg ASIO SDK 2.3.4 (`libs/asiosdk`, headers only). It is dual-licensed under the Steinberg ASIO licence or **GPLv3** (see `libs/asiosdk/common/LICENSE.txt`). VoxDeck is a personal build: if you ever distribute it, do so under GPLv3 terms with source, or remove `libs/asiosdk` to build without ASIO. JUCE itself is AGPLv3 / commercial.
+## Workspace (playlist + channel rack + Play Area together)
+
+- The **Playlist** stays in the middle. The **Channel Rack** docks beside it (drag the grip to resize). The **Play Area** is a drawer that slides up from the bottom (also resizable).
+- **F5 / F6 / F7** (or the PLAYLIST / CHANNEL RACK / PLAY AREA keys) switch each pane on and off. The layout is saved with the session.
+- **Drag and drop between them.** Each target lights up and shows a drag ghost.
+  - Browser files go to any of the three.
+  - Rack channels go to the playlist or the Play Area.
+  - Drag a playlist clip out of the playlist to load it into the Play Area, or to make it a rack channel.
+  - The Play Area's ⋮⋮ handle drags the rendered result to the playlist or the rack.
+- **Sends:**
+  - Play Area: **ADD TO PLAYLIST** renders the sound and puts it at the playhead.
+  - When the Play Area sound came from a playlist clip, that key becomes **SEND BACK ▾**: *Replace the clip* or *Add as a new clip*.
+  - Rack row right-click: *Add to the playlist at the playhead*, *Open in Play Area*, *Show in Explorer*.
+  - Playlist clip menu: *Open in Play Area*, *Add to the Channel Rack*.
+- **Selection link:** selecting a rack channel outlines its clips in the playlist (amber dashes), and selecting a clip lights its channel in the rack.
+  - With **FOLLOW RACK** on (or nothing loaded), the Play Area loads the selected channel, so the typing keyboard plays it, FL style.
+
+## Recording
+
+- Everything you record lands in **Documents\VoxDeck\Recordings**, in the format chosen in Sound settings:
+  - toolbar REC takes;
+  - Play Area REC MIC / REC APPS / GRAB;
+  - SAVE AS PAD, and Play Area edits.
+- The Browser's **Recordings** folder lists them newest first with a tag (MIC, APPS, PAD, EDIT, SOUNDS, MIX, B1, PLAY). It also includes the older Play Area saves in Documents\VoxDeck\Lab.
+- Open folders refresh by themselves. Right-click a file or folder for **Show in Explorer**.
+- **REC:** right-click it to pick what it records: Mic (with FX) / Sounds / Mic + Sounds / Everything Discord hears (B1) / Play Area performance.
+  - It blinks while armed. While recording, the SONG POS display turns into a red **REC m:ss** clock.
+- **Metronome:** sample-accurate clicks on A1 only, with an accented downbeat. Right-click METRO to set:
+  - the sound (Classic click, Woodblock, Hi-hat, Beep);
+  - the volume, and whether the downbeat is accented;
+  - **Count-in 1 bar** when recording, and **Only while recording**.
+  - The key blinks in time.
+
+## No pops while gaming
+
+- **Real-time threads:**
+  - Every audio thread registers with Windows MMCSS ("Pro Audio"): critical for the callbacks, high for the app-audio capture.
+  - The app runs at above-normal priority.
+  - App-audio capture is event-driven.
+- **Real-time safety:** the audio path doesn't allocate, and never waits on a lock the UI could be holding.
+- **Bridges between devices:**
+  - They keep at least two blocks in hand.
+  - After a dropout they stay deeper for a minute.
+  - A dropout fades out and back in (a soft dip, not a click).
+- **Toolbar readout:** shows **XRUN n** (device xruns plus bridge underruns); hover it for a per-device list.
+- **BUFFER > Gaming / safe:** trades a little delay for headroom.
+  - Stress test, 16 cores burning, 15 s: default settings went from 11 dropouts / 63 clicks to 4 dropouts / 0 clicks; Gaming / safe had 0 dropouts.
+- **FX slots:** a slot that takes too much of the audio block's time gets an amber (>35%) or red (>70%) LED.
+- **When another app is in front:** VoxDeck's UI drops to 10 fps and skips the spectrum, pad visualizers and animations.
+- **Test it:** `VoxDeck.exe --stresstest "Speakers (Steam Streaming Speakers)" "<log>" [--seconds N] [--safe] [--asio 256|512] [--no-ui] [--no-rt]`.
+  - `--asio N` simulates the ASIO main callback at N samples, with your FL mic chain and pads loaded, B1/B2 bridged, and the pad grid + spectrum painting at 60 fps.
+  - `--no-rt` turns the thread priorities off, for comparison.
+- **Results** (16 cores burning, 15-20 s):
+
+  | Setup | Missed ASIO deadlines | Dropouts | Clicks |
+  |---|---|---|---|
+  | ASIO 256, priorities off | 419 | 468 | 41 |
+  | ASIO 256 now | 0 (worst block 2.8 ms of 5.3) | 0 | 0 |
+  | ASIO 512 now | 0 | 0 | 0 |
+- **HARDWARE OUT** shows a **DROPOUTS** line per source: ASIO (the interface / processing), A1, B1, B2, APPS. So you can tell interface pops from bridge underruns.
+## Voice presets, metronome and meters
+
+- **VOICE** on the MIC strip: built-in presets **Studio, Radio, Phone, Robot, Demon, Chipmunk** (EQ, compressor, drive, bit-crush, ring-mod, pitch). They're added as one slot at the end of the MIC chain, where you can EDIT or bypass them. **Off** bypasses it.
+- **TAP** sets the tempo from your taps. **METRO** clicks on every beat while the playlist plays, on A1 only (Discord never hears it).
+- **B1 spectrum + loudness** (HARDWARE OUT panel): a VFD-style analyser of what Discord hears, plus short-term **LUFS** (K-weighted, 3 s) and momentary loudness. Aim for around -16 LUFS for voice chat.
+
+## Sound settings
+
+Open them with **SOUND** in the HARDWARE OUT panel or from the main menu. Everything starts off, so nothing changes until you switch it on. Changes are live and saved in the session.
+
+- **Mic input (before the FX chain):** rumble filter (80 Hz, 12 dB/oct), DC blocker, polarity flip, and a noise gate with a threshold.
+- **Each output bus (A1 / A2 / B1 / B2):**
+  - 3-band tone: low shelf at 100 Hz, mid at 1 kHz, high shelf at 8 kHz (±12 dB).
+  - Balance, and a mono sum.
+  - Headphone **crossfeed** (light / strong).
+  - **Limiter:** a lookahead peak limiter (1.5 ms) with a ceiling, so nothing on that bus goes over it.
+  - RESET BUS sets the bus back to flat.
+- **Quality:**
+  - Sample rate: 44.1 / 48 / 88.2 / 96 kHz. 48 kHz matches Discord.
+  - Playlist resampling: standard (Lagrange) or high quality (windowed sinc).
+  - Recording format: WAV 16 / 24 / 32-bit float, or FLAC 24.
+- Inside, the mixer runs in 32-bit float.
+
+## Window
+
+- VoxDeck draws its own frame in the same style: a brushed title bar with the logo, and square keys for **to tray**, **minimise**, **maximise / restore** and **close**.
+  - Double-click the title bar to maximise or restore.
+  - Drag it to move the window, and resize from any edge or corner (minimum 1180 x 720).
+  - Windows still does the hit-testing, so Aero Snap, Win+arrows and maximise-to-work-area keep working on every monitor.
+- Minimise goes to the taskbar. The ⤓ key hides to the system tray instead, and Menu > **Minimise to tray** makes minimise do that.
+- Plugin windows, Sound / clip / audio settings and dialogs use the same frame.
+- The toolbar readout shows the audio **CPU** load and VoxDeck's **RAM** (private bytes), updated about twice a second. It pauses while minimised.
+
+## Intro and animations
+
+- A short intro shows the logo and what's loading. Click or press any key to skip it. It only covers the window while sessions, plugins and devices load: audio starts right away.
+- It never shows with `--minimized`.
+- Menu > **Show intro on startup** turns it off.
+- Panels fade in when you switch views or unfold the mixer, buttons and hover glows ease in and out, playing pads breathe, and the playhead runs at 60 fps while playing. Menu > **Reduce animations** turns all of that off.
+
+## Files
+- Session (devices, APP strips, routing, plugin states, pads, hotkeys): `%APPDATA%\VoxDeck\session.xml`, saved automatically. Sessions from older versions still load; the old DESKTOP strip becomes APP 3.
+- Re-import any time with **IMPORT FL PROJECT** (everything / chains only / sounds only).
+
+## Build
+
+`build.bat` (needs VS Build Tools 2022, already installed). It builds in place and copies `VoxDeck.exe` to this folder. Close VoxDeck first, or the copy is skipped; the fresh build is always in `build\VoxDeck_artefacts\Release`.
+If the project ever sits in a very long folder path, it builds through a short junction at `%LOCALAPPDATA%\VoxDeckSrc` instead, because MSVC fails on long paths.
+JUCE 8.0.4 is in `libs/JUCE`. VST2 hosting uses the FST headers in `libs/FST`, patched so the speaker and event arrays match the SDK layout.
+
+Icons: `VoxDeck.exe --make-icons "<project folder>"` renders the vector logo to `Resources\icon-*.png` (used for the exe icon via `ICON_BIG` / `ICON_SMALL`) and `installer\VoxDeck.ico` (16-256 px).
+
+Test modes: `VoxDeck.exe --selftest "<flp>" "<log>"`, `--loadtest "<plugin>" "<log>"`, `--devtest "<output>|<mic>" "<log>"`, `--snapshot "<png>" [--view playlist|rack|playarea] [--mixer folded] [--demo] [--play-area] [--clip-window] [--size 1180x720]`, `--snapshot-splash "<png>" [--at 1.3]`, `--snapshot-frame "<png>" [--size WxH | --workarea]`, `--animtest "<log>"`, `--latencytest "<output>[|<capture input>]" "<log>" [--type "<driver>"] [--buffer N]`. Test modes can run next to a normal running copy.
+
+## Look
+
+The look is a classic 2009-era studio rack (think FL 9, Voicemeeter, NI hardware panels), drawn from scratch:
+
+- **Surfaces:** brushed-graphite title bar and toolbar, anodised panels with fine grain, bevels, inset wells, and screws on the big panels.
+- **Keys, not pills:** rectangular hardware keys with a 2.5 px corner, a 1 px dark edge, a bevel and a pressed-in state.
+  - Lit keys glow from inside with a backlit legend (A / B routing keys, MUTE in red, LOOP, SONG); the key doesn't turn into a solid colour.
+  - Transport and PAT / SONG are joined key groups that share their borders.
+  - View and insert selectors are flat tabs with a lit underline.
+- **Controls:** machined knurled knobs with tick scales, fader caps with grip lines, and LED meters with peak hold and a clip LED.
+- **Displays:** VFD / LCD readouts drawn as seven-segment digits with dim ghost segments.
+- **Pads:** hardware drum pads, original art. Each is a rubber pad in a recess, backlit in its colour, with a strip for the hotkey and mode.
+  - Idle pads show a mini waveform, read once in the background.
+  - Playing pads show 16 live LED bars of their own output and a progress sweep, plus a backlight flash when they start.
+  - Channel Rack rows get a small level meter beside the channel button.
+- **Fonts:** all Windows system fonts, so nothing is bundled or downloaded.
+  - **Tahoma** for UI text, falling back to Segoe UI.
+  - **Bahnschrift** (Windows 10+) for titles, strip / bus names, section legends and the wordmark, with spaced small caps for panel legends. Older Windows falls back to Tahoma bold.
+  - LCD numbers use the built-in seven-segment renderer.
+- **Palette:** graphite, teal (A buses, VOX) and amber (B buses, peaks).
+- **Logo:** a glossy gunmetal tile with a recessed glass screen, where LED meter bars hanging from a chrome bridge draw a "V". The wordmark is lit-teal **VOX** and chrome **DECK**.
+  - It's all vector, used in the title bar, splash, About box, tray and window / taskbar icon.
+  - Small sizes switch to a bold V so it still reads at 16 px.
+- **Layout:** labels shorten instead of clipping at 1180 x 720. The Play Area keys share the row, and the effect presets fold into a PRESETS menu when there's no room.
+
+Textures are cached, and animations only run while something is moving. Shared styling lives in `Source/Style.h/.cpp` and the animator in `Source/Anim.h/.cpp`. The controls and window frame are in `VoxLookAndFeel` (MainComponent.cpp).

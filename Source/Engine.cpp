@@ -1,0 +1,1057 @@
+#include "Engine.h"
+#include "EffectorLite.h"
+
+static constexpr int kMaxBlock = 8192;
+
+// Default devices for the 3 channels (DESKTOP, DISCORD, SPOTIFY) and what to use if one isn't installed.
+static const char* const kAppDefaultDevices[NumApps] = {
+    "VoiceMeeter VAIO3 Input (VB-Audio VoiceMeeter VAIO3)",
+    "VoiceMeeter Aux Input (VB-Audio VoiceMeeter AUX VAIO)",
+    "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)" };
+static const char* const kAppFallbackDevices[NumApps] = {
+    "Speakers (Steam Streaming Speakers)",
+    "Realtek Digital Output (Realtek(R) Audio)",
+    "" };
+
+Engine::Engine()
+{
+    const char* sl[] = { "MIC", "SOUNDS", "APP 1", "APP 2", "APP 3", "AUX IN" };
+    const char* bl[] = { "A1", "A2", "B1", "B2" };
+    for (int i = 0; i < NumStrips; ++i) { strips[i].label = sl[i]; stripBuf[i].setSize (2, kMaxBlock); }
+    for (int i = 0; i < NumBuses; ++i)  { buses[i].label = bl[i]; busBuf[i].setSize (2, kMaxBlock); }
+    fxBus.setSize (2, kMaxBlock);
+    for (auto* rb : { &recMic, &recSounds, &recMix, &micMon }) rb->setSize (2, kMaxBlock);
+    labBuf.setSize (2, kMaxBlock);
+    appMix.setSize (2, kMaxBlock);
+    previewBuf.setSize (2, kMaxBlock);
+
+    // Defaults. B1 = Discord mic (everything), B2 = clean mic for games / Chrome (no app audio, so nothing hears itself).
+    strips[StripMic].route[BusB1] = true;
+    strips[StripMic].route[BusB2] = true;
+    strips[StripSounds].route[BusA1] = true;
+    strips[StripSounds].route[BusB1] = true;
+    strips[StripSounds].route[BusB2] = true;
+    // the 3 channels default to A1 only (you hear them); send them to Discord yourself with B1
+    for (int a = 0; a < NumApps; ++a) strips[StripApp1 + a].route[BusA1] = true;
+    strips[StripAux].route[BusA1] = true;
+
+    // Voicemeeter-style channels on the VB virtual devices (they accept audio even with Voicemeeter closed).
+    // applyDevices() falls back to other silent sinks if a VB device isn't installed.
+    devices.apps[0] = { "DESKTOP", kAppDefaultDevices[0], true };
+    devices.apps[1] = { "DISCORD", kAppDefaultDevices[1], true };
+    devices.apps[2] = { "SPOTIFY", kAppDefaultDevices[2], true };
+    for (int a = 0; a < NumApps; ++a) strips[StripApp1 + a].label = devices.apps[a].label;
+
+    micChain.onChange = [this] { markDirty(); };
+    soundsChain.onChange = [this] { markDirty(); };
+    soundboard.onChange = [this] { markDirty(); rebuildHotkeys(); };
+
+    deviceManager.initialise (0, 0, nullptr, false);
+    deviceManager.addAudioCallback (this);
+    startTimer (1000);
+}
+
+Engine::~Engine()
+{
+    stopTimer();
+    sessionWriter.removeAllJobs (false, 4000);
+    deviceManager.removeAudioCallback (this);
+    deviceManager.closeAudioDevice();
+    for (auto& c : appCapture) c.stop();
+    outA1.close(); outA2.close(); outB1.close(); outB2.close(); auxIn.close();
+}
+
+juce::String Engine::defaultOutputName()
+{
+    std::unique_ptr<juce::AudioIODeviceType> t (juce::AudioIODeviceType::createAudioIODeviceType_WASAPI (juce::WASAPIDeviceMode::shared));
+    t->scanForDevices();
+    return t->getDeviceNames (false)[t->getDefaultDeviceIndex (false)];
+}
+
+juce::String Engine::appDeviceName (int app)
+{
+    const auto& a = devices.apps[app];
+    return a.device.isNotEmpty() ? a.device : defaultOutputName();
+}
+
+juce::String Engine::appStatus (int app) const
+{
+    const auto& a = devices.apps[app];
+    if (! a.on) return "off";
+    return appCapture[app].isRunning() ? appCapture[app].getStatus() : juce::String ("not capturing");
+}
+
+juce::StringArray Engine::echoWarnings()
+{
+    juce::StringArray w;
+    if (devices.a1Out.isEmpty()) return w;
+    for (int a = 0; a < NumApps; ++a)
+        if (devices.apps[a].on && strips[StripApp1 + a].route[BusA1].load() && appDeviceName (a) == devices.a1Out)
+            w.add (devices.apps[a].label + " captures " + devices.a1Out + ", which is also A1 - routing it back to A1 would echo forever, so A1 was switched off for that strip.");
+    return w;
+}
+
+juce::StringArray Engine::inputNames()
+{
+    std::unique_ptr<juce::AudioIODeviceType> t (juce::AudioIODeviceType::createAudioIODeviceType_WASAPI (juce::WASAPIDeviceMode::shared));
+    t->scanForDevices();
+    return t->getDeviceNames (true);
+}
+
+juce::StringArray Engine::asioDriverNames()
+{
+   #if JUCE_ASIO
+    std::unique_ptr<juce::AudioIODeviceType> t (juce::AudioIODeviceType::createAudioIODeviceType_ASIO());
+    if (t == nullptr) return {};
+    t->scanForDevices();   // lists installed drivers from the registry; doesn't open any of them
+    return t->getDeviceNames (true);
+   #else
+    return {};
+   #endif
+}
+
+juce::StringArray Engine::typeNames()
+{
+    juce::StringArray t { "Windows Audio (Low Latency Mode)", "Windows Audio", "Windows Audio (Exclusive Mode)" };
+   #if JUCE_ASIO
+    t.add ("ASIO");
+   #endif
+    return t;
+}
+
+juce::StringArray Engine::outputNames()
+{
+    std::unique_ptr<juce::AudioIODeviceType> t (juce::AudioIODeviceType::createAudioIODeviceType_WASAPI (juce::WASAPIDeviceMode::shared));
+    t->scanForDevices();
+    return t->getDeviceNames (false);
+}
+
+juce::StringArray Engine::applyDevices()
+{
+    DriftFifo::safeMargin = devices.safeMode ? 1024 : 0;   // every bridge keeps ~21 ms more in hand
+    juce::StringArray problems;
+    deviceManager.closeAudioDevice();
+    for (auto& c : appCapture) c.stop();
+    outA1.close(); outA2.close(); outB1.close(); outB2.close(); auxIn.close();
+    const bool asio = isAsio();
+    asioActive = asio;
+    // bridged devices always use WASAPI; in ASIO mode use its low-latency flavour
+    const juce::String bridgeType = asio ? juce::String ("Windows Audio (Low Latency Mode)") : devices.type;
+
+    // The Steam Streaming Microphone cable adds +30 dB, so trim B2 when it's pointed there for the first time.
+    const bool b2IsSteamMic = devices.b2Out.containsIgnoreCase ("Steam Streaming Microphone");
+    if (b2IsSteamMic && (devices.b2Out != lastB2Out || ! b2GainSaved) && std::abs (buses[BusB2].gainDb.load()) < 0.01f)
+        buses[BusB2].gainDb = -30.0f;
+    lastB2Out = devices.b2Out;
+    b2GainSaved = true;
+
+    // a default VB channel device that isn't installed falls back to another silent sink (or off)
+    {
+        juce::StringArray outs;
+        for (int a = 0; a < NumApps; ++a)
+        {
+            auto& app = devices.apps[a];
+            if (! app.on || app.device != kAppDefaultDevices[a]) continue;
+            if (outs.isEmpty()) outs = outputNames();
+            if (outs.contains (app.device)) continue;
+            const juce::String fb (kAppFallbackDevices[a]);
+            if (fb.isNotEmpty() && outs.contains (fb)) app.device = fb;
+            else app.on = false;
+        }
+    }
+
+    // an app strip that captures the A1 device must not also play to A1
+    for (int a = 0; a < NumApps; ++a)
+        if (devices.apps[a].on && devices.a1Out.isNotEmpty() && appDeviceName (a) == devices.a1Out)
+            strips[StripApp1 + a].route[BusA1] = false;
+
+    if (simulatedClock)
+    {
+        // test mode: behave like ASIO (B1 bridged), but the test thread is the clock
+        asioActive = true;
+        const double ssr = devices.sampleRate > 0 ? devices.sampleRate : 48000.0;
+        const int sbs = devices.bufferSize > 0 ? devices.bufferSize : 256;
+        rate = ssr; block = sbs;
+        prepareAll (ssr, sbs);
+        const int sbb = (devices.safeMode || bridgeDefaultPeriods) ? 0 : 128;
+        auto e0 = outB1.open ("Windows Audio (Low Latency Mode)", devices.b1Out, ssr, sbb); if (e0.isNotEmpty()) problems.add ("B1: " + e0);
+        auto e3 = outB2.open ("Windows Audio (Low Latency Mode)", devices.b2Out, ssr, sbb); if (e3.isNotEmpty()) problems.add ("B2: " + e3);
+        for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) o->getFifo().setProducerRate (ssr);
+        for (int a = 0; a < NumApps; ++a) if (devices.apps[a].on) appCapture[a].start (devices.apps[a].device);
+        return problems;
+    }
+
+    // the main device (mic in + B1 out) is the master clock for everything
+    if (deviceManager.getCurrentAudioDeviceType() != devices.type)
+        deviceManager.setCurrentAudioDeviceType (devices.type, false);
+
+    if (safeOutputs) { devices.b1Out = {}; devices.a1Out = {}; devices.a2Out = {}; devices.b2Out = {}; }
+
+    // Main device = the master clock. WASAPI: mic in + B1 out. ASIO: the interface's driver for mic in
+    // AND A1 out (outputs 1-2), so the path you monitor on is as short as the driver allows; B1 is bridged.
+    const juce::String mainIn = asio ? devices.asioDriver : devices.micIn;
+    juce::AudioDeviceManager::AudioDeviceSetup setup;
+    setup.inputDeviceName = mainIn;
+    setup.outputDeviceName = asio ? devices.asioDriver : devices.b1Out;
+    setup.sampleRate = devices.sampleRate;
+    setup.bufferSize = devices.bufferSize;
+    setup.useDefaultInputChannels = false;
+    setup.useDefaultOutputChannels = false;
+    setup.inputChannels.setRange (0, 2, mainIn.isNotEmpty());
+    setup.outputChannels.setRange (0, 2, setup.outputDeviceName.isNotEmpty() && ! (asio && safeOutputs));
+
+    if (mainIn.isNotEmpty() || setup.outputDeviceName.isNotEmpty())
+    {
+        auto err = deviceManager.setAudioDeviceSetup (setup, true);
+        if (err.isNotEmpty())
+        {
+            // retry at the device's own rate
+            setup.sampleRate = 0;
+            err = deviceManager.setAudioDeviceSetup (setup, true);
+        }
+        if (err.isNotEmpty() && setup.bufferSize != 0)
+        {
+            // ...and at the device's default buffer size
+            setup.bufferSize = 0;
+            err = deviceManager.setAudioDeviceSetup (setup, true);
+        }
+        if (err.isNotEmpty()) problems.add ("Main device: " + err);
+    }
+    else
+    {
+        problems.add ("Pick a microphone (or a B1 output) in Settings - it drives the whole mixer.");
+    }
+
+    const double sr = rate.load();
+    // ASIO: ask the bridged WASAPI outputs for small periods (128 = 2.7 ms; the device falls back if it can't),
+    // unless Gaming / safe wants the roomy default
+    const int bb = asio ? (devices.safeMode ? 0 : 128) : devices.bufferSize;
+    if (! asio) { auto e1 = outA1.open (bridgeType, devices.a1Out, sr, bb); if (e1.isNotEmpty()) problems.add ("A1: " + e1); }
+    else        { auto e0 = outB1.open (bridgeType, devices.b1Out, sr, bb); if (e0.isNotEmpty()) problems.add ("B1: " + e0); }
+    auto e2 = outA2.open (bridgeType, devices.a2Out, sr, bb); if (e2.isNotEmpty()) problems.add ("A2: " + e2);
+    auto e3 = outB2.open (bridgeType, devices.b2Out, sr, bb); if (e3.isNotEmpty()) problems.add ("B2: " + e3);
+    auto e4 = auxIn.open (bridgeType, devices.auxIn, sr, bb); if (e4.isNotEmpty()) problems.add ("Aux: " + e4);
+    for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) o->getFifo().setProducerRate (sr);
+    for (int a = 0; a < NumApps; ++a)
+        if (devices.apps[a].on) appCapture[a].start (devices.apps[a].device);
+
+    markDirty();
+    return problems;
+}
+
+void Engine::prepareAll (double sr, int bs)
+{
+    micChain.prepare (sr, bs);
+    soundsChain.prepare (sr, bs);
+    soundboard.prepare (sr, bs);
+    lab.prepare (sr, bs);
+    playlist.prepare (sr, bs);
+    micPrep.prepare (sr);
+    metro.prepare (sr);
+    for (auto& s : busSound) s.prepare (sr);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        kShelf[ch].setCoefficients (juce::IIRCoefficients::makeHighShelf (sr, 1681.97, 0.7071, juce::Decibels::decibelsToGain (4.0f)));
+        kHigh[ch].setCoefficients (juce::IIRCoefficients::makeHighPass (sr, 38.13, 0.5));
+        kShelf[ch].reset(); kHigh[ch].reset();
+    }
+    lufsBlockLen = juce::jmax (64, (int) (sr * 0.1));
+    lastCbTicks = 0;
+    lufsBlockSum = 0.0; lufsBlockFill = 0;
+    for (auto& v : lufsBlocks) v = 0.0;
+}
+
+int Engine::glitchCount()
+{
+    int total = cbOverruns.load() + cbLate.load();
+    if (auto* d = deviceManager.getCurrentAudioDevice()) total += juce::jmax (0, d->getXRunCount());
+    for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) if (o->isOpen()) total += o->getFifo().getUnderruns();
+    if (auxIn.isOpen()) total += auxIn.getFifo().getUnderruns();
+    for (auto& a : appCapture) if (a.isRunning()) total += a.getFifo().getUnderruns();
+    return total;
+}
+
+juce::String Engine::glitchReport()
+{
+    juce::StringArray lines;
+    lines.add ("Main callback: " + juce::String (cbOverruns.load()) + " over budget (too much processing), " + juce::String (cbLate.load()) + " late (driver / system)");
+    if (auto* d = deviceManager.getCurrentAudioDevice())
+    {
+        const int x = d->getXRunCount();
+        lines.add (d->getName() + " (main): " + (x < 0 ? juce::String ("driver doesn't report xruns") : juce::String (x) + " xruns"));
+    }
+    const char* names[] = { "A1", "A2", "B1", "B2" };
+    int i = 0;
+    for (auto* o : { &outA1, &outA2, &outB1, &outB2 })
+    {
+        if (o->isOpen()) lines.add (juce::String (names[i]) + " bridge (" + o->getName() + "): " + juce::String (o->getFifo().getUnderruns()) + " underruns");
+        ++i;
+    }
+    if (auxIn.isOpen()) lines.add ("AUX in bridge: " + juce::String (auxIn.getFifo().getUnderruns()) + " underruns");
+    for (int a = 0; a < NumApps; ++a)
+        if (appCapture[a].isRunning()) lines.add (strips[StripApp1 + a].label + " capture: " + juce::String (appCapture[a].getFifo().getUnderruns()) + " underruns");
+    return lines.joinIntoString ("\n");
+}
+
+juce::String Engine::glitchSummary()
+{
+    // short per-source counters for the HARDWARE OUT panel: tells ASIO-side pops from bridge underruns
+    juce::String s;
+    int dev = 0;
+    if (auto* d = deviceManager.getCurrentAudioDevice()) dev = juce::jmax (0, d->getXRunCount());
+    s << (asioActive.load() ? "ASIO " : "Main ") << (dev + cbOverruns.load() + cbLate.load());
+    const char* names[] = { "A1", "A2", "B1", "B2" };
+    int i = 0;
+    for (auto* o : { &outA1, &outA2, &outB1, &outB2 })
+    {
+        if (o->isOpen()) s << "   " << names[i] << " " << o->getFifo().getUnderruns();
+        ++i;
+    }
+    int apps = 0; bool any = false;
+    for (auto& a : appCapture) if (a.isRunning()) { apps += a.getFifo().getUnderruns(); any = true; }
+    if (any) s << "   APPS " << apps;
+    return s;
+}
+
+void Engine::copyAnalysis (float* dest, int n) const
+{
+    const int w = analysisWrite.load();
+    for (int i = 0; i < n; ++i) dest[i] = analysisRing[(w - n + i + analysisSize * 2) % analysisSize];
+}
+
+void Engine::renderMetronome (double before, double after, int n)
+{
+    // count-in: free-running clicks before the transport starts (REC with "Count-in 1 bar")
+    if (const int ci = countInBeats.load(); ci > 0)
+    {
+        if (! countInRunning) { countInRunning = true; countInPos = 0.0; countInDoneBeats = 0; }
+        const double spb = countInSpb.load();
+        while (countInDoneBeats < ci)
+        {
+            const double at = countInDoneBeats * spb - countInPos;
+            if (at >= n) break;
+            metro.trigger ((int) std::llround (juce::jmax (0.0, at)), countInDoneBeats % juce::jmax (1, arrangementBeatsPerBar) == 0);
+            ++countInDoneBeats;
+        }
+        countInPos += n;
+        if (countInPos >= ci * spb) { countInBeats = 0; countInRunning = false; countInDone = true; }
+    }
+    else countInRunning = false;
+
+    const bool on = metronome.load() && playlist.isPlaying() && (! metroOnlyRec.load() || recorder.isRecording());
+    if (on && after > before) lastSpb = n / (after - before);
+    // into previewBuf: A1 only, never Discord, never through Sounds FX
+    metro.render (previewBuf, n, before, after, on ? lastSpb : 0.0, arrangementBeatsPerBar);
+}
+void Engine::measureLoudness (const juce::AudioBuffer<float>& b, int n)
+{
+    // spectrum tap (mono)
+    int w = analysisWrite.load();
+    const float* l = b.getReadPointer (0);
+    const float* r = b.getReadPointer (1);
+    for (int i = 0; i < n; ++i) { analysisRing[w] = 0.5f * (l[i] + r[i]); w = (w + 1) % analysisSize; }
+    analysisWrite = w;
+
+    // BS.1770: K-weight, mean square per 100 ms block, short-term = last 3 s, momentary = last 400 ms
+    for (int i = 0; i < n; ++i)
+    {
+        const float kl = kHigh[0].processSingleSampleRaw (kShelf[0].processSingleSampleRaw (l[i]));
+        const float kr = kHigh[1].processSingleSampleRaw (kShelf[1].processSingleSampleRaw (r[i]));
+        lufsBlockSum += (double) kl * kl + (double) kr * kr;
+        if (++lufsBlockFill >= lufsBlockLen)
+        {
+            lufsBlocks[lufsBlockIdx] = lufsBlockSum / lufsBlockLen;
+            lufsBlockIdx = (lufsBlockIdx + 1) % 30;
+            lufsBlockSum = 0.0; lufsBlockFill = 0;
+            double st = 0.0, mo = 0.0;
+            for (int k = 0; k < 30; ++k) st += lufsBlocks[k];
+            for (int k = 1; k <= 4; ++k) mo += lufsBlocks[(lufsBlockIdx - k + 30) % 30];
+            auto toLufs = [] (double ms) { return ms > 1.0e-10 ? (float) (-0.691 + 10.0 * std::log10 (ms)) : -70.0f; };
+            lufsShort = juce::jmax (-70.0f, toLufs (st / 30.0));
+            lufsMomentary = juce::jmax (-70.0f, toLufs (mo / 4.0));
+        }
+    }
+}
+
+void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
+{
+    const double sr = d->getCurrentSampleRate();
+    const int bs = d->getCurrentBufferSizeSamples();
+    rate = sr; block = bs;
+    for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) o->getFifo().setProducerRate (sr);
+    prepareAll (sr, juce::jmin (bs, kMaxBlock));
+    load_.reset (sr, bs);
+    mainStatus = d->getName() + " @ " + juce::String ((int) sr) + " Hz / " + juce::String (bs);
+}
+
+void Engine::audioDeviceStopped() { block = 0; }
+
+float Engine::cpu() const { return (float) const_cast<juce::AudioProcessLoadMeasurer&> (load_).getLoadAsProportion(); }
+
+juce::String Engine::statusText() const
+{
+    juce::String s = block.load() > 0 ? mainStatus : juce::String ("Audio stopped");
+    int running = 0, on = 0;
+    for (int a = 0; a < NumApps; ++a) { if (devices.apps[a].on) ++on; if (appCapture[a].isRunning()) ++running; }
+    if (on > 0) s << "  |  Apps " << running << "/" << on << " capturing";
+    return s;
+}
+
+static void applyGainSmooth (juce::AudioBuffer<float>& b, int n, float& smooth, float target)
+{
+    for (int c = 0; c < 2; ++c) b.applyGainRamp (c, 0, n, smooth, target);
+    smooth = target;
+}
+
+void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
+                                               const juce::AudioIODeviceCallbackContext&)
+{
+    juce::ScopedNoDenormals nd;
+    RtThread::boostOncePerThread (true);   // MMCSS Pro Audio / critical for whichever driver thread calls us
+    ++callbacks;
+    // callback health: a block that arrives late (ASIO) or takes longer than its own duration is a pop
+    const auto cbStart = juce::Time::getHighResolutionTicks();
+    const double periodSec = n / juce::jmax (8000.0, rate.load());
+    if (lastCbTicks != 0 && asioActive.load() && juce::Time::highResolutionTicksToSeconds (cbStart - lastCbTicks) > periodSec * 1.75) ++cbLate;
+    lastCbTicks = cbStart;
+    struct CbTimer
+    {
+        std::atomic<int>& over; juce::int64 start; double budget;
+        ~CbTimer() { if (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start) > budget) ++over; }
+    } cbTimer { cbOverruns, cbStart, periodSec * 0.95 };
+    juce::AudioProcessLoadMeasurer::ScopedTimer timer (load_, n);
+    if (n > kMaxBlock) { for (int c = 0; c < numOut; ++c) if (out[c]) juce::FloatVectorOperations::clear (out[c], n); return; }
+    const double sr = rate.load();
+
+    // ---- round-trip probe: listen for our click on the raw input
+    if (rtPhase.load() == 2)
+    {
+        const auto clock = sampleClock.load();
+        for (int c = 0; c < juce::jmin (2, numIn) && rtPhase.load() == 2; ++c)
+            if (in[c] != nullptr)
+                for (int i = 0; i < n; ++i)
+                    if (std::abs (in[c][i]) > 0.2f) { rtResult = clock + i - rtEmitAt; rtPhase = 0; break; }
+        if (rtPhase.load() == 2 && clock - rtEmitAt > (juce::int64) rate.load()) { rtResult = -2; rtPhase = 0; }
+    }
+
+    // ---- MIC
+    {
+        auto& b = stripBuf[StripMic];
+        const float* i0 = numIn > 0 ? in[0] : nullptr;
+        const float* i1 = numIn > 1 ? in[1] : nullptr;
+        if (i1 == nullptr) i1 = i0;
+        switch (devices.micChannels)
+        {
+            case 1:  if (i1) { b.copyFrom (0, 0, i1, n); b.copyFrom (1, 0, i1, n); } else b.clear (0, n); break;
+            case 2:  if (i0) { b.copyFrom (0, 0, i0, n); b.copyFrom (1, 0, i1, n); } else b.clear (0, n); break;
+            case 3:  if (i0) { b.copyFrom (0, 0, i0, n, 0.5f); b.addFrom (0, 0, i1, n, 0.5f); b.copyFrom (1, 0, b, 0, 0, n); } else b.clear (0, n); break;
+            default: if (i0) { b.copyFrom (0, 0, i0, n); b.copyFrom (1, 0, i0, n); } else b.clear (0, n); break;
+        }
+        micPrep.process (b, n);
+        const int mon = monitorMode.load();
+        if (micFxBypass.load()) { if (mon != 0) for (int c = 0; c < 2; ++c) micMon.copyFrom (c, 0, b, c, 0, n); }
+        else if (mon != 0) micChain.process (b, n, micMon, mon);   // A1 monitor tapped before the lookahead (or dry)
+        else micChain.process (b, n);
+        lab.captureMic (b, n);   // rolling 60 s buffer for "grab" / "rec mic" in the Play Area
+        if (recorder.isRecording()) for (int c = 0; c < 2; ++c) recMic.copyFrom (c, 0, b, c, 0, n);   // REC taps (mixed below)
+    }
+
+    // ---- SOUNDS
+    {
+        auto& b = stripBuf[StripSounds];
+        // One insert for the whole strip, like an FL mixer track: pads, channel rack, playlist and Play Area
+        // all go through Sounds FX. Only pads set to "Bypass Sounds FX" (and previews) skip it.
+        b.clear (0, n); fxBus.clear (0, n); previewBuf.clear (0, n);
+        soundboard.render (b, fxBus, previewBuf, n);
+        const double beatsBefore = playlist.positionBeats();
+        playlist.render (fxBus, n);
+        renderMetronome (beatsBefore, playlist.positionBeats(), n);   // into previewBuf: A1 only
+        labBuf.clear (0, n);
+        lab.render (labBuf, n);
+        if (! lab.previewOnly.load())
+            for (int c = 0; c < 2; ++c) fxBus.addFrom (c, 0, labBuf, c, 0, n);
+        if (! soundsFxBypass.load()) soundsChain.process (fxBus, n);
+        for (int c = 0; c < 2; ++c) b.addFrom (c, 0, fxBus, c, 0, n);
+        if (recorder.isRecording()) for (int c = 0; c < 2; ++c) recSounds.copyFrom (c, 0, b, c, 0, n);
+    }
+
+    // ---- APP strips (loopback of each app's own playback device) / AUX
+    {
+        bool anyApp = false;
+        appMix.clear (0, n);
+        for (int ap = 0; ap < NumApps; ++ap)
+        {
+            auto& d = stripBuf[StripApp1 + ap];
+            if (appCapture[ap].isRunning())
+            {
+                appCapture[ap].getFifo().pull (d.getWritePointer (0), d.getWritePointer (1), n, sr);
+                for (int c = 0; c < 2; ++c) appMix.addFrom (c, 0, d, c, 0, n);
+                anyApp = true;
+            }
+            else d.clear (0, n);
+        }
+        if (anyApp) lab.captureDesktop (appMix, n);   // Play Area "grab / rec apps"
+        auto& a = stripBuf[StripAux];
+        if (auxIn.isOpen()) auxIn.getFifo().pull (a.getWritePointer (0), a.getWritePointer (1), n, sr);
+        else a.clear (0, n);
+    }
+
+    // ---- PLAY AREA: into the SOUNDS strip, or straight to A1 when previewing
+    const bool labPreview = lab.previewOnly.load();   // rendered with SOUNDS above; previews go to A1 only
+
+
+    // ---- latency probes (only while --latencytest has armed them)
+    if (probeArmed.load())
+    {
+        const auto clock = sampleClock.load();
+        for (int s = 0; s < NumStrips; ++s)
+        {
+            if (probeAt[s].load() >= 0) continue;
+            const float* d = stripBuf[s].getReadPointer (0);
+            for (int i = 0; i < n; ++i)
+                if (std::abs (d[i]) > probeThreshold) { probeAt[s] = clock + i; break; }
+        }
+    }
+
+    // ---- strip gain / mute / meters
+    for (int s = 0; s < NumStrips; ++s)
+    {
+        auto& st = strips[s];
+        const float g = st.mute.load() ? 0.0f : juce::Decibels::decibelsToGain (st.gainDb.load(), -60.0f);
+        if (s == StripMic && monitorMode.load() != 0) applyGainSmooth (micMon, n, monSmoothGain, g);   // same fader / mute for the monitor
+        applyGainSmooth (stripBuf[s], n, st.smoothGain, g);
+        st.meter.feed (stripBuf[s], n);
+    }
+
+    // ---- buses
+    for (int b = 0; b < NumBuses; ++b)
+    {
+        auto& bb = busBuf[b];
+        bb.clear (0, n);
+        for (int s = 0; s < NumStrips; ++s)
+            if (strips[s].route[b].load())
+            {
+                // A1 hears the low-latency monitor of the mic; everything else hears the full chain
+                const auto& srcBuf = (s == StripMic && b == BusA1 && monitorMode.load() != 0) ? micMon : stripBuf[s];
+                for (int c = 0; c < 2; ++c) bb.addFrom (c, 0, srcBuf, c, 0, n);
+            }
+        if (labPreview && b == BusA1)
+            for (int c = 0; c < 2; ++c) bb.addFrom (c, 0, labBuf, c, 0, n);
+        if (b == BusA1)   // browser previews: only you hear them
+            for (int c = 0; c < 2; ++c) bb.addFrom (c, 0, previewBuf, c, 0, n);
+        auto& bs = buses[b];
+        const float g = bs.mute.load() ? 0.0f : juce::Decibels::decibelsToGain (bs.gainDb.load(), -60.0f);
+        applyGainSmooth (bb, n, bs.smoothGain, g);
+        busSound[b].process (bb, n);
+        bs.meter.feed (bb, n);
+    }
+
+    measureLoudness (busBuf[BusB1], n);
+
+    // ---- toolbar REC: the chosen source, written on the recorder's own thread
+    if (recorder.isRecording())
+    {
+        const int src = recordSource.load();
+        for (int c = 0; c < 2; ++c)
+        {
+            if (src == 3) recMix.copyFrom (c, 0, busBuf[BusB1], c, 0, n);
+            else if (src == 4) recMix.copyFrom (c, 0, labBuf, c, 0, n);   // the Play Area on its own
+            else
+            {
+                if (src == 1) recMix.clear (c, 0, n); else recMix.copyFrom (c, 0, recMic, c, 0, n);
+                if (src >= 1) recMix.addFrom (c, 0, recSounds, c, 0, n);
+            }
+        }
+        recorder.write (recMix, n);
+    }
+
+    // ---- round-trip probe: while measuring, only a click on A1 goes out (Discord / games hear nothing)
+    if (const int ph = rtPhase.load(); ph != 0)
+    {
+        for (auto& bb : busBuf) bb.clear (0, n);
+        if (ph == 1)
+        {
+            for (int i = 0; i < juce::jmin (n, 24); ++i)
+            {
+                const float v = 0.8f * (1.0f - i / 24.0f);
+                busBuf[BusA1].setSample (0, i, v); busBuf[BusA1].setSample (1, i, v);
+            }
+            rtEmitAt = sampleClock.load();
+            rtPhase = 2;
+        }
+    }
+
+    // ---- outputs (main device carries B1 with WASAPI, A1 with ASIO)
+    const int mainBus = asioActive.load() ? BusA1 : BusB1;
+    for (int c = 0; c < numOut; ++c)
+        if (out[c] != nullptr)
+        {
+            if (c < 2) juce::FloatVectorOperations::copy (out[c], busBuf[mainBus].getReadPointer (c), n);
+            else juce::FloatVectorOperations::clear (out[c], n);
+        }
+
+    if (outA1.isOpen()) outA1.getFifo().push (busBuf[BusA1].getReadPointer (0), busBuf[BusA1].getReadPointer (1), n);
+    if (outB1.isOpen()) outB1.getFifo().push (busBuf[BusB1].getReadPointer (0), busBuf[BusB1].getReadPointer (1), n);
+    if (outA2.isOpen()) outA2.getFifo().push (busBuf[BusA2].getReadPointer (0), busBuf[BusA2].getReadPointer (1), n);
+    if (outB2.isOpen()) outB2.getFifo().push (busBuf[BusB2].getReadPointer (0), busBuf[BusB2].getReadPointer (1), n);
+    sampleClock += n;
+}
+
+int Engine::fifoTarget (int bus) const
+{
+    const SecondaryOutput* o = bus == BusA1 ? &outA1 : bus == BusA2 ? &outA2 : bus == BusB1 ? &outB1 : &outB2;
+    return o->isOpen() ? const_cast<SecondaryOutput*> (o)->getFifo().getTarget() : -1;
+}
+
+int Engine::fifoFill (int bus) const
+{
+    const SecondaryOutput* o = bus == BusA1 ? &outA1 : bus == BusA2 ? &outA2 : bus == BusB1 ? &outB1 : &outB2;
+    return o->isOpen() ? const_cast<SecondaryOutput*> (o)->getFifo().getFill() : -1;
+}
+
+int Engine::mainOutputLatency() const
+{
+    auto* d = const_cast<juce::AudioDeviceManager&> (deviceManager).getCurrentAudioDevice();
+    return d != nullptr ? d->getOutputLatencyInSamples() : 0;
+}
+
+int Engine::mainInputLatency() const
+{
+    auto* d = const_cast<juce::AudioDeviceManager&> (deviceManager).getCurrentAudioDevice();
+    return d != nullptr ? d->getInputLatencyInSamples() : 0;
+}
+
+void Engine::rebuildHotkeys()
+{
+    hotkeys.clear();
+    for (auto& p : soundboard.pads)
+        if (p.hotkey.isSet())
+        {
+            const int uid = p.uid;
+            hotkeys.add (p.hotkey, [this, uid] { soundboard.trigger (uid); if (onHotkeyAction) onHotkeyAction(); });
+        }
+    hotkeys.add (micMuteKey, [this] { strips[StripMic].mute = ! strips[StripMic].mute.load(); if (onHotkeyAction) onHotkeyAction(); });
+    hotkeys.add (stopAllKey, [this] { soundboard.stopAll(); if (onHotkeyAction) onHotkeyAction(); });
+}
+
+//==============================================================================
+static juce::File findVst3ByName (const juce::String& name)
+{
+    if (name.isEmpty()) return {};
+    juce::File root ("C:\\Program Files\\Common Files\\VST3");
+    juce::File best;
+    for (const auto& e : juce::RangedDirectoryIterator (root, true, "*.vst3", juce::File::findFilesAndDirectories))
+    {
+        auto f = e.getFile();
+        if (f.getFullPathName().containsIgnoreCase (".vst3\\")) continue;
+        auto stem = f.getFileNameWithoutExtension();
+        if (stem.equalsIgnoreCase (name) || stem.removeCharacters (" _-").equalsIgnoreCase (name.removeCharacters (" _-")))
+            return f;
+        if (best == juce::File() && stem.containsIgnoreCase (name)) best = f;
+    }
+    return best;
+}
+
+static bool is64BitDll (const juce::File& f)
+{
+    juce::FileInputStream in (f);
+    if (! in.openedOk()) return false;
+    char mz[2]; in.read (mz, 2);
+    if (mz[0] != 'M' || mz[1] != 'Z') return false;
+    in.setPosition (0x3c);
+    const int peOff = in.readInt();
+    in.setPosition (peOff + 4);
+    const auto machine = (juce::uint16) in.readShort();
+    return machine == 0x8664;
+}
+
+// FL wraps a VST2 plugin's own chunk as: int32 -9, int32 -499, u8, u32 size, 8 bytes, <chunk>.
+// JUCE restores VST2 state from an .fxb/.fxp image, so splice FL's chunk into one.
+static bool applyVst2Chunk (juce::AudioProcessor& p, const juce::MemoryBlock& blob)
+{
+    auto* b = (const juce::uint8*) blob.getData();
+    if (blob.getSize() < 21 || (int) juce::ByteOrder::littleEndianInt (b) != -9) return false;
+    const auto size = (size_t) juce::ByteOrder::littleEndianInt (b + 9);
+    if (size == 0 || 21 + size > blob.getSize()) return false;
+
+    juce::MemoryBlock cur;
+    p.getStateInformation (cur);
+    auto* c = (const char*) cur.getData();
+    if (cur.getSize() < 60 || std::memcmp (c, "CcnK", 4) != 0) return false;
+    const bool bank = std::memcmp (c + 8, "FBCh", 4) == 0;
+    const bool prog = std::memcmp (c + 8, "FPCh", 4) == 0;
+    if (! bank && ! prog) return false;
+    const size_t hdr = bank ? 160 : 60;
+    if (cur.getSize() < hdr) return false;
+
+    juce::MemoryBlock out (cur.getData(), hdr);
+    out.append (b + 21, size);
+    auto* o = (juce::uint8*) out.getData();
+    const auto total = (juce::uint32) (out.getSize() - 8);
+    o[4] = (juce::uint8) (total >> 24); o[5] = (juce::uint8) (total >> 16); o[6] = (juce::uint8) (total >> 8); o[7] = (juce::uint8) total;
+    const auto cs = (juce::uint32) size;
+    o[hdr - 4] = (juce::uint8) (cs >> 24); o[hdr - 3] = (juce::uint8) (cs >> 16); o[hdr - 2] = (juce::uint8) (cs >> 8); o[hdr - 1] = (juce::uint8) cs;
+    p.setStateInformation (out.getData(), (int) out.getSize());
+    return true;
+}
+
+std::shared_ptr<FxSlot> Engine::slotFromFl (const FlpImport::Slot& s, FxChain& chain, juce::StringArray& notes)
+{
+    const juce::String state = s.enabled ? "on" : "off";
+
+    if (s.internalName == "VoxDeck Gain")
+    {
+        auto slot = chain.makeGainSlot (s.gainDb);
+        slot->name = s.insert == 0 ? "Master fader (FL)" : "Insert " + juce::String (s.insert) + " fader (FL)";
+        notes.add (slot->name + ": " + (s.gainDb >= 0 ? "+" : "") + juce::String (s.gainDb, 1) + " dB, same level as in FL");
+        return slot;
+    }
+    if (s.internalName == "Effector")
+    {
+        // FL's Effector data can't be mapped reliably (a wrong guess turned the voice into a stutter),
+        // so it comes in switched off and neutral: Distort, 0% wet. Turn it on and set it by ear.
+        auto slot = chain.makeEffectorSlot();
+        if (auto* fx = dynamic_cast<EffectorLite*> (slot->proc.get()))
+        {
+            fx->mode->setValueNotifyingHost (fx->mode->convertTo0to1 (0.0f));
+            fx->mix->setValueNotifyingHost (0.0f);
+        }
+        slot->enabled = false;
+        slot->mix = s.mix;
+        notes.add ("Effector (was " + state + " in FL): added switched OFF - FL Effector settings can't be read reliably; turn it on and set it by ear");
+        return slot;
+    }
+    if (s.internalName != "Fruity Wrapper")
+    {
+        notes.add (s.internalName + " (" + state + "): FL Studio-only plugin, skipped");
+        return nullptr;
+    }
+
+    juce::File file (s.vstPath);
+    juce::String name = s.vstName;
+    bool substituted = false;
+
+    if (! s.isVst3)
+    {
+        if (file.existsAsFile() && is64BitDll (file))
+        {
+            // load the exact VST2 that FL used - its settings chunk can be restored byte-for-byte
+        }
+        else if (auto alt = findVst3ByName (name); alt.exists())
+        {
+            file = alt; substituted = true;
+        }
+        else if (name.containsIgnoreCase ("Auto-Tune")
+                 && juce::File ("C:\\Program Files\\Common Files\\VST3\\Antares\\Auto-Tune Pro.vst3").exists())
+        {
+            file = juce::File ("C:\\Program Files\\Common Files\\VST3\\Antares\\Auto-Tune Pro.vst3");
+            substituted = true;
+            notes.add (name + " (" + state + "): 32-bit only, replaced with Auto-Tune Pro - set your key/retune speed again");
+            name = "Auto-Tune Pro";
+        }
+        else
+        {
+            notes.add (name + " (" + state + "): can't load (missing or 32-bit), skipped");
+            return nullptr;
+        }
+    }
+    if (! file.exists()) file = findVst3ByName (name);
+    if (! file.exists()) { notes.add (name + ": plugin file not found, skipped"); return nullptr; }
+
+    auto descs = PluginHost::get().describe (file.getFullPathName());
+    if (descs.isEmpty()) { notes.add (name + ": couldn't open " + file.getFullPathName()); return nullptr; }
+    juce::PluginDescription d = descs[0];
+    for (auto& x : descs) if (x.name.equalsIgnoreCase (name)) d = x;
+
+    juce::String err;
+    auto slot = chain.makePluginSlot (d, err);
+    slot->enabled = s.enabled; slot->mix = s.mix;
+    if (slot->proc == nullptr) { notes.add (name + ": " + slot->loadError); return slot; }
+
+    if (s.isVst3 && s.vst3Component.getSize() > 0)
+    {
+        juce::XmlElement st ("VST3PluginState");
+        st.createNewChildElement ("IComponent")->addTextElement (s.vst3Component.toBase64Encoding());
+        if (s.vst3Controller.getSize() > 0)
+            st.createNewChildElement ("IEditController")->addTextElement (s.vst3Controller.toBase64Encoding());
+        juce::MemoryBlock mb;
+        juce::AudioProcessor::copyXmlToBinary (st, mb);
+        slot->proc->setStateInformation (mb.getData(), (int) mb.getSize());
+        notes.add (name + " (" + state + "): exact settings imported");
+    }
+    else if (! s.isVst3 && ! substituted && applyVst2Chunk (*slot->proc, s.vst2Blob))
+    {
+        notes.add (name + " (" + state + "): exact settings imported (VST2)");
+    }
+    else if (substituted)
+    {
+        notes.add (name + " (" + state + "): loaded the VST3 version with default settings - set it once");
+    }
+    else
+    {
+        notes.add (name + " (" + state + "): loaded with default settings");
+    }
+    slot->name = name;
+    return slot;
+}
+
+juce::StringArray Engine::importFlp (const FlpImport::Project& P, bool chains, bool sounds)
+{
+    juce::StringArray notes;
+    if (chains)
+    {
+        micChain.clear();
+        for (auto& s : P.micChain)
+            if (auto slot = slotFromFl (s, micChain, notes)) micChain.add (slot);
+        soundsChain.clear();
+        if (P.soundsInsert > 0)
+        {
+            notes.add ("--- Sounds FX (FL insert " + juce::String (P.soundsInsert) + ")");
+            for (auto& s : P.soundsChain)
+                if (auto slot = slotFromFl (s, soundsChain, notes)) soundsChain.add (slot);
+        }
+    }
+    if (sounds)
+    {
+        soundboard.stopAll();
+        soundboard.pads.clear();
+        int missing = 0;
+        for (auto& s : P.samples)
+        {
+            if (s.rawPath.isEmpty()) continue;
+            Pad p;
+            p.name = s.name;
+            p.file = s.file;
+            p.gain = s.gain;
+            p.bypassFx = false;   // the Sounds FX insert covers the whole SOUNDS strip
+            auto c = s.colour;
+            p.colour = (c.getBrightness() < 0.12f || c.getSaturation() < 0.08f) ? juce::Colour (0xff3a4252) : c.withMultipliedBrightness (0.8f);
+            p.group = s.found ? juce::String() : "Missing";
+            if (! s.found) ++missing;
+            p.uid = soundboard.nextUid++;
+            soundboard.pads.push_back (p);
+        }
+        notes.add (juce::String ((int) soundboard.pads.size()) + " sounds imported" + (missing > 0 ? ", " + juce::String (missing) + " files not found (grouped as Missing)" : juce::String()));
+        if (soundboard.onChange) soundboard.onChange();
+    }
+    markDirty();
+    // switched-off plugins from the FL project: keep their state, free their memory until they're switched on
+    for (auto* ch : { &micChain, &soundsChain })
+        for (int i = 0; i < ch->size(); ++i) if (auto s = ch->get (i)) if (! s->enabled.load()) ch->setPowered (s, false);
+    return notes;
+}
+
+//==============================================================================
+juce::File Engine::sessionFile() const
+{
+    if (sessionOverride != juce::File()) return sessionOverride;
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("VoxDeck").getChildFile ("session.xml");
+}
+
+void Engine::saveAll()
+{
+    for (auto* ch : { &micChain, &soundsChain })
+        for (int i = 0; i < ch->size(); ++i) if (auto s = ch->get (i)) s->stateDirty = true;
+    save (true);
+}
+
+void Engine::save (bool synchronous)
+{
+    juce::XmlElement x ("VoxDeck");
+    x.setAttribute ("layout", 2);   // 2 = MIC, SOUNDS, APP1-3, AUX strip ids
+    auto* d = x.createNewChildElement ("Devices");
+    d->setAttribute ("type", devices.type);
+    d->setAttribute ("mic", devices.micIn);
+    d->setAttribute ("asio", devices.asioDriver);
+    d->setAttribute ("micChannels", devices.micChannels);
+    d->setAttribute ("b1", devices.b1Out);
+    d->setAttribute ("a1", devices.a1Out);
+    d->setAttribute ("a2", devices.a2Out);
+    d->setAttribute ("b2", devices.b2Out);
+    d->setAttribute ("aux", devices.auxIn);
+    for (int a = 0; a < NumApps; ++a)
+    {
+        auto* e = d->createNewChildElement ("App");
+        e->setAttribute ("index", a);
+        e->setAttribute ("label", devices.apps[a].label);
+        e->setAttribute ("device", devices.apps[a].device);
+        e->setAttribute ("on", devices.apps[a].on);
+    }
+    d->setAttribute ("rate", devices.sampleRate);
+    d->setAttribute ("buffer", devices.bufferSize);
+    if (devices.safeMode) d->setAttribute ("safe", true);
+
+    auto* m = x.createNewChildElement ("Mixer");
+    for (int s = 0; s < NumStrips; ++s)
+    {
+        auto* e = m->createNewChildElement ("Strip");
+        e->setAttribute ("id", s);
+        e->setAttribute ("gain", (double) strips[s].gainDb.load());
+        e->setAttribute ("mute", strips[s].mute.load());
+        juce::String r; for (int b = 0; b < NumBuses; ++b) r << (strips[s].route[b].load() ? "1" : "0");
+        e->setAttribute ("route", r);
+    }
+    for (int b = 0; b < NumBuses; ++b)
+    {
+        auto* e = m->createNewChildElement ("Bus");
+        e->setAttribute ("id", b);
+        e->setAttribute ("gain", (double) buses[b].gainDb.load());
+        e->setAttribute ("mute", buses[b].mute.load());
+    }
+    m->setAttribute ("monitor", monitorMode.load());
+    auto* k = x.createNewChildElement ("Keys");
+    k->setAttribute ("micMute", micMuteKey.serialise());
+    k->setAttribute ("stopAll", stopAllKey.serialise());
+
+    x.addChildElement (micChain.toXml ("MicChain").release());
+    x.addChildElement (soundsChain.toXml ("SoundsChain").release());
+    x.addChildElement (soundboard.toXml().release());
+    x.addChildElement (arrangement.toXml().release());
+    {
+        auto* snd = x.createNewChildElement ("Sound");
+        snd->setAttribute ("resampler", playlist.highQuality.load() ? "sinc" : "standard");
+        snd->setAttribute ("recFormat", recorder.format.load());
+        snd->addChildElement (micPrep.toXml().release());
+        for (int b = 0; b < NumBuses; ++b) snd->addChildElement (busSound[b].toXml (b).release());
+    }
+    if (uiState != nullptr) x.addChildElement (new juce::XmlElement (*uiState));
+
+    auto f = sessionFile();
+    dirty = false;
+    auto write = [f, text = x.toString()]
+    {
+        f.getParentDirectory().createDirectory();
+        auto tmp = f.getSiblingFile ("session.tmp");
+        if (tmp.replaceWithText (text)) tmp.moveFileTo (f);
+    };
+    if (synchronous) { sessionWriter.removeAllJobs (false, 2000); write(); }
+    else { sessionWriter.removeAllJobs (false, 0); sessionWriter.addJob (std::move (write)); }   // newest wins; disk I/O off the UI thread
+}
+
+bool Engine::load()
+{
+    auto x = juce::XmlDocument::parse (sessionFile());
+    if (x == nullptr) return false;
+    if (auto* d = x->getChildByName ("Devices"))
+    {
+        devices.type = d->getStringAttribute ("type", devices.type);
+        devices.micIn = d->getStringAttribute ("mic");
+        devices.asioDriver = d->getStringAttribute ("asio");
+        devices.micChannels = d->getIntAttribute ("micChannels");
+        devices.b1Out = d->getStringAttribute ("b1");
+        devices.a1Out = d->getStringAttribute ("a1");
+        devices.a2Out = d->getStringAttribute ("a2");
+        devices.b2Out = d->getStringAttribute ("b2");
+        devices.auxIn = d->getStringAttribute ("aux");
+        devices.sampleRate = d->getDoubleAttribute ("rate", 48000.0);
+        devices.bufferSize = d->getIntAttribute ("buffer");
+        devices.safeMode = d->getBoolAttribute ("safe", false);
+
+        bool hadApps = false;
+        for (auto* e : d->getChildWithTagNameIterator ("App"))
+        {
+            const int a = e->getIntAttribute ("index", -1); if (a < 0 || a >= NumApps) continue;
+            devices.apps[a].label = e->getStringAttribute ("label", devices.apps[a].label);
+            devices.apps[a].device = e->getStringAttribute ("device");
+            devices.apps[a].on = e->getBoolAttribute ("on");
+            hadApps = true;
+        }
+        // older sessions had one DESKTOP loopback: it becomes the DESKTOP channel (APP 1)
+        if (! hadApps && d->getBoolAttribute ("desktopOn"))
+            devices.apps[0] = { "DESKTOP", d->getStringAttribute ("desktop"), true };
+    }
+    for (int a = 0; a < NumApps; ++a) strips[StripApp1 + a].label = devices.apps[a].label;
+    if (auto* snd = x->getChildByName ("Sound"))   // newer sessions only; older ones keep everything off
+    {
+        playlist.highQuality = snd->getStringAttribute ("resampler") == "sinc";
+        recorder.format = juce::jlimit (0, 3, snd->getIntAttribute ("recFormat", 1));
+        micPrep.fromXml (snd->getChildByName ("MicPrep"));
+        for (auto* e : snd->getChildWithTagNameIterator ("BusSound"))
+        {
+            const int b = e->getIntAttribute ("bus", -1);
+            if (b >= 0 && b < NumBuses) busSound[b].fromXml (e);
+        }
+    }
+    lastB2Out = devices.b2Out;
+
+    if (auto* m = x->getChildByName ("Mixer"))
+    {
+        monitorMode = juce::jlimit (0, 2, m->getIntAttribute ("monitor", 0));   // existing sessions keep the full chain on A1
+        const bool newLayout = x->getIntAttribute ("layout", 1) >= 2;
+        for (auto* e : m->getChildWithTagNameIterator ("Strip"))
+        {
+            int s = e->getIntAttribute ("id", -1);
+            if (! newLayout)   // old ids: 0 mic, 1 sounds, 2 desktop, 3 aux
+            {
+                if (s == 2) s = StripApp1;   // DESKTOP channel
+                else if (s == 3) s = StripAux;
+                else if (s > 3) s = -1;
+            }
+            if (s < 0 || s >= NumStrips) continue;
+            strips[s].gainDb = (float) e->getDoubleAttribute ("gain");
+            strips[s].mute = e->getBoolAttribute ("mute");
+            auto r = e->getStringAttribute ("route");
+            for (int b = 0; b < NumBuses && b < r.length(); ++b) strips[s].route[b] = r[b] == '1';
+        }
+        for (auto* e : m->getChildWithTagNameIterator ("Bus"))
+        {
+            const int b = e->getIntAttribute ("id", -1); if (b < 0 || b >= NumBuses) continue;
+            buses[b].gainDb = (float) e->getDoubleAttribute ("gain");
+            buses[b].mute = e->getBoolAttribute ("mute");
+            if (b == BusB2 && e->hasAttribute ("gain")) b2GainSaved = true;
+        }
+    }
+    if (auto* k = x->getChildByName ("Keys"))
+    {
+        micMuteKey = Hotkey::parse (k->getStringAttribute ("micMute"));
+        stopAllKey = Hotkey::parse (k->getStringAttribute ("stopAll"));
+    }
+    if (auto* c = x->getChildByName ("MicChain")) micChain.fromXml (*c);
+    if (auto* c = x->getChildByName ("SoundsChain")) soundsChain.fromXml (*c);
+    if (auto* sb = x->getChildByName ("Soundboard")) soundboard.fromXml (*sb);
+    if (auto* pl = x->getChildByName ("Playlist")) { arrangement.fromXml (*pl); playlist.sync (arrangement); }
+    if (auto* ui = x->getChildByName ("UI")) uiState = std::make_unique<juce::XmlElement> (*ui);
+    rebuildHotkeys();
+    dirty = false;
+    return true;
+}
+
+void Engine::timerCallback()
+{
+    // only when something changed, and only once it's been quiet for 3 s (no periodic saves, no hitches)
+    if (FxSlot::anyStateChanged.exchange (false)) markDirty();
+    if (dirty.load() && juce::Time::getMillisecondCounter() - dirtyAtMs.load() > 3000) save();
+}
+
+Engine::Latency Engine::latency()
+{
+    Latency L;
+    const double sr = juce::jmax (1.0, rate.load());
+    const int bs = block.load();
+    double fx = 0;
+    for (int i = 0; i < micChain.size(); ++i)
+        if (auto s = micChain.get (i)) if (s->enabled.load() && s->proc != nullptr) fx += s->proc->getLatencySamples();
+    const double inLat = mainInputLatency(), outLat = mainOutputLatency();
+    // mic -> processed block -> output device buffer (+ bridge if that bus is bridged)
+    const double direct = inLat + bs + outLat + fx;
+    const auto bridged = [&] (int bus) { const int t = fifoTarget (bus); return t > 0 ? inLat + bs + t + bs + fx : direct; };
+    L.micToB1 = (asioActive.load() ? bridged (BusB1) : direct) * 1000.0 / sr;
+    {
+        // the A1 monitor may skip the lookahead (zero-latency FX) or the whole chain (dry)
+        const double fxA1 = monitorMode.load() != 0 ? 0.0 : fx;
+        const double directA1 = inLat + bs + outLat + fxA1;
+        const int t = fifoTarget (BusA1);
+        L.micToA1 = (asioActive.load() ? directA1 : (t > 0 ? inLat + bs + t + bs + fxA1 : directA1)) * 1000.0 / sr;
+    }
+    L.fxChain = fx * 1000.0 / sr;
+    L.block = bs * 1000.0 / sr;
+    L.driver = (inLat + outLat) * 1000.0 / sr;
+    L.bridgeB1 = asioActive.load() ? fifoTarget (BusB1) * 1000.0 / sr : 0.0;
+    for (int i = 0; i < micChain.size(); ++i)
+        if (auto s = micChain.get (i)) if (s->enabled.load() && s->proc != nullptr)
+        {
+            const double ms = s->proc->getLatencySamples() * 1000.0 / sr;
+            if (ms > L.worstPluginMs) { L.worstPluginMs = ms; L.worstPlugin = s->name; }
+        }
+    return L;
+}

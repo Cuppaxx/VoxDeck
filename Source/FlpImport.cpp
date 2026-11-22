@@ -1,0 +1,348 @@
+#include "FlpImport.h"
+#include <map>
+
+namespace FlpImport
+{
+namespace
+{
+    struct Event { int id; juce::uint32 value; const juce::uint8* data; size_t size; };
+
+    juce::String text (const juce::uint8* d, size_t n)
+    {
+        if (n == 0) return {};
+        size_t zeros = 0;
+        for (size_t i = 0; i < n; ++i) if (d[i] == 0) ++zeros;
+        juce::String s;
+        if (n >= 2 && zeros >= n / 3)
+            s = juce::String (juce::CharPointer_UTF16 ((const juce::CharPointer_UTF16::CharType*) d), juce::CharPointer_UTF16 ((const juce::CharPointer_UTF16::CharType*) (d + (n & ~(size_t) 1))));
+        else
+            s = juce::String::fromUTF8 ((const char*) d, (int) n);
+        const int nul = s.indexOfChar (0);
+        return (nul >= 0 ? s.substring (0, nul) : s).trim();
+    }
+
+    bool parseEvents (const juce::MemoryBlock& file, std::vector<Event>& out, juce::String& err)
+    {
+        auto* p = (const juce::uint8*) file.getData();
+        const size_t size = file.getSize();
+        if (size < 22 || std::memcmp (p, "FLhd", 4) != 0) { err = "Not an FL Studio project"; return false; }
+        const auto hl = juce::ByteOrder::littleEndianInt (p + 4);
+        size_t pos = 8 + hl;
+        if (pos + 8 > size || std::memcmp (p + pos, "FLdt", 4) != 0) { err = "FL project data chunk missing"; return false; }
+        const size_t dl = juce::ByteOrder::littleEndianInt (p + pos + 4);
+        pos += 8;
+        const size_t end = juce::jmin (size, pos + dl);
+        while (pos < end)
+        {
+            const int id = p[pos++];
+            Event e { id, 0, nullptr, 0 };
+            if (id < 64)       { if (pos + 1 > end) break; e.value = p[pos]; pos += 1; }
+            else if (id < 128) { if (pos + 2 > end) break; e.value = juce::ByteOrder::littleEndianShort (p + pos); pos += 2; }
+            else if (id < 192) { if (pos + 4 > end) break; e.value = juce::ByteOrder::littleEndianInt (p + pos); pos += 4; }
+            else
+            {
+                size_t len = 0; int shift = 0;
+                while (pos < end)
+                {
+                    const auto b = p[pos++];
+                    len |= (size_t) (b & 0x7f) << shift; shift += 7;
+                    if ((b & 0x80) == 0) break;
+                }
+                if (pos + len > end) break;
+                e.data = p + pos; e.size = len; pos += len;
+            }
+            out.push_back (e);
+        }
+        return true;
+    }
+
+    // VST wrapper data: u32 type, then records of (u32 id, u64 size, bytes)
+    std::map<int, juce::MemoryBlock> vstRecords (const juce::uint8* d, size_t n)
+    {
+        std::map<int, juce::MemoryBlock> r;
+        size_t i = 4;
+        while (i + 12 <= n)
+        {
+            const int id = (int) juce::ByteOrder::littleEndianInt (d + i);
+            const auto sz = (size_t) juce::ByteOrder::littleEndianInt64 (d + i + 4);
+            i += 12;
+            if (sz > n - i) break;
+            r[id] = juce::MemoryBlock (d + i, sz);
+            i += sz;
+        }
+        return r;
+    }
+
+    juce::String recText (const std::map<int, juce::MemoryBlock>& r, int id)
+    {
+        auto it = r.find (id);
+        return it == r.end() ? juce::String() : text ((const juce::uint8*) it->second.getData(), it->second.getSize());
+    }
+
+    void fillVst (Slot& s, const juce::uint8* d, size_t n)
+    {
+        auto r = vstRecords (d, n);
+        s.vstName = recText (r, 54);
+        s.vstPath = recText (r, 55);
+        s.vendor  = recText (r, 56);
+        s.isVst3  = r.count (52) > 0;
+        auto st = r.find (53);
+        if (st == r.end()) return;
+        auto* b = (const juce::uint8*) st->second.getData();
+        const size_t bn = st->second.getSize();
+        if (s.isVst3)
+        {
+            // FL VST3 state: 80-byte header, then (u32 id, u64 size) records; 3 = component, 2 = controller
+            size_t i = 80;
+            while (i + 12 <= bn)
+            {
+                const int id = (int) juce::ByteOrder::littleEndianInt (b + i);
+                const auto sz = (size_t) juce::ByteOrder::littleEndianInt64 (b + i + 4);
+                i += 12;
+                if (sz > bn - i) break;
+                if (id == 3) s.vst3Component = juce::MemoryBlock (b + i, sz);
+                if (id == 2) s.vst3Controller = juce::MemoryBlock (b + i, sz);
+                i += sz;
+            }
+        }
+        else
+        {
+            s.vst2Blob = st->second;
+        }
+    }
+
+    juce::File flInstallDir()
+    {
+        juce::File base ("C:\\Program Files\\Image-Line");
+        juce::File best;
+        for (const auto& e : juce::RangedDirectoryIterator (base, false, "FL Studio*", juce::File::findDirectories))
+            if (e.getFile().getChildFile ("Data").isDirectory() && e.getFile().getFileName() > best.getFileName())
+                best = e.getFile();
+        return best;
+    }
+
+    juce::File resolve (juce::String raw)
+    {
+        auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+        raw = raw.replace ("%FLStudioFactoryData%", flInstallDir().getFullPathName(), true)
+                 .replace ("%FLStudioUserData%", docs.getChildFile ("Image-Line\\FL Studio").getFullPathName(), true)
+                 .replace ("%USERPROFILE%", juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName(), true);
+        if (! juce::File::isAbsolutePath (raw)) return {};
+        return juce::File (raw);
+    }
+}
+
+float faderToDb (float pos)
+{
+    // FL's mixer fader: 80% = 0 dB, 100% = +5.6 dB, silent at 0. A power curve through those
+    // two points (exponent ~2.89 on amplitude) is a close approximation of FL's taper.
+    if (pos <= 0.0001f) return -60.0f;
+    const float exponent = 5.6f / (20.0f * std::log10 (1.25f));
+    return juce::jmax (-60.0f, exponent * 20.0f * std::log10 (pos / 0.8f));
+}
+
+std::vector<float> effectorParams (const juce::MemoryBlock& d)
+{
+    std::vector<float> f;
+    if (d.getSize() < 316 || std::memcmp (d.getData(), "SSLF", 4) != 0) return f;
+    auto* p = (const juce::uint8*) d.getData();
+    for (int i = 0; i < 12; ++i)
+    {
+        float v; std::memcpy (&v, p + 268 + i * 4, 4);
+        f.push_back (juce::jlimit (0.0f, 1.0f, v));
+    }
+    return f;
+}
+
+juce::File findDefaultProject()
+{
+    auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+    auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    juce::Array<juce::File> dirs { home.getChildFile ("Desktop"), docs.getChildFile ("Image-Line\\FL Studio\\Projects"),
+                                   docs.getChildFile ("Image-Line\\FL Studio\\Projects\\Backup"), docs };
+    juce::File best;
+    for (auto& d : dirs)
+        for (const auto& e : juce::RangedDirectoryIterator (d, false, "FL SETTINGS*.flp", juce::File::findFiles))
+            if (best == juce::File() || e.getFile().getLastModificationTime() > best.getLastModificationTime())
+                best = e.getFile();
+    return best;
+}
+
+bool load (const juce::File& flp, Project& P, juce::String& err)
+{
+    juce::MemoryBlock data;
+    if (! flp.loadFileAsData (data)) { err = "Can't read " + flp.getFullPathName(); return false; }
+    std::vector<Event> ev;
+    if (! parseEvents (data, ev, err)) return false;
+
+    bool inMixer = false;
+    int chIdx = -1;
+    Insert cur;
+    Slot pending;
+    bool hasPending = false;
+    juce::String pendingInternal;
+    const juce::uint8* mixerParams = nullptr; size_t mixerParamsSize = 0;
+
+    for (auto& e : ev)
+    {
+        if (e.id == 199) P.flVersion = text (e.data, e.size);
+
+        if (! inMixer)
+        {
+            if (e.id == 236) { inMixer = true; cur = {}; cur.index = 0; }
+            else
+            {
+                if (e.id == 64) { P.samples.push_back ({}); chIdx = (int) P.samples.size() - 1; continue; }
+                if (chIdx < 0) continue;
+                auto* ch = &P.samples[(size_t) chIdx];
+                switch (e.id)
+                {
+                    case 203: ch->name = text (e.data, e.size); break;
+                    case 196: ch->rawPath = text (e.data, e.size); break;
+                    case 22:  ch->targetInsert = (int) e.value; break;
+                    case 128: ch->colour = juce::Colour ((juce::uint8) (e.value & 0xff), (juce::uint8) ((e.value >> 8) & 0xff), (juce::uint8) ((e.value >> 16) & 0xff)); break;
+                    case 219:
+                        if (e.size >= 8)
+                        {
+                            const int vol = (int) juce::ByteOrder::littleEndianInt (e.data + 4);
+                            ch->gain = juce::jlimit (0.0f, 2.0f, (float) vol / 10000.0f);
+                        }
+                        break;
+                    default: break;
+                }
+                continue;
+            }
+        }
+
+        // ---- mixer ----
+        switch (e.id)
+        {
+            case 236: break;
+            case 201: pending = {}; hasPending = true; pending.internalName = text (e.data, e.size); break;
+            case 213:
+                if (hasPending)
+                {
+                    if (pending.internalName == "Fruity Wrapper") fillVst (pending, e.data, e.size);
+                    else pending.nativeData = juce::MemoryBlock (e.data, e.size);
+                }
+                break;
+            case 98:
+                if (hasPending)
+                {
+                    pending.insert = cur.index; pending.index = (int) e.value;
+                    cur.slots.push_back (pending);
+                }
+                hasPending = false;
+                break;
+            case 204: cur.name = text (e.data, e.size); break;
+            case 235:
+                for (size_t k = 0; k < e.size; ++k) if (e.data[k] != 0) cur.routesTo.add ((int) k);
+                break;
+            case 154: cur.audioInput = (int) e.value; break;
+            case 147:
+            {
+                cur.audioOutput = (int) e.value;
+                const int next = cur.index + 1;
+                P.inserts.push_back (cur);
+                cur = {}; cur.index = next;
+                break;
+            }
+            case 225: mixerParams = e.data; mixerParamsSize = e.size; break;
+            default: break;
+        }
+    }
+
+    // slot enable + mix live in the mixer params blob: 12-byte records
+    if (mixerParams != nullptr)
+    {
+        for (size_t k = 0; k + 12 <= mixerParamsSize; k += 12)
+        {
+            const int pid = mixerParams[k + 4];
+            const int cd = juce::ByteOrder::littleEndianShort (mixerParams + k + 6);
+            const int msg = (int) juce::ByteOrder::littleEndianInt (mixerParams + k + 8);
+            const int ins = (cd >> 6) & 0x7f, slot = cd & 0x3f;
+            if (ins >= (int) P.inserts.size()) continue;
+            if (pid == 0xc0) { P.inserts[(size_t) ins].volume = juce::jlimit (0.0f, 1.25f, (float) msg / 12800.0f); continue; }
+            if (pid != 0 && pid != 1) continue;
+            for (auto& s : P.inserts[(size_t) ins].slots)
+                if (s.index == slot)
+                {
+                    if (pid == 0) s.enabled = msg != 0;
+                    else s.mix = juce::jlimit (0.0f, 1.0f, (float) msg / 12800.0f);
+                }
+        }
+    }
+
+    // resolve sample files, search common folders for anything that moved
+    std::map<juce::String, juce::File> index;
+    bool indexed = false;
+    for (auto& s : P.samples)
+    {
+        if (s.rawPath.isEmpty()) continue;
+        s.file = resolve (s.rawPath);
+        s.found = s.file.existsAsFile();
+        if (! s.found)
+        {
+            if (! indexed)
+            {
+                indexed = true;
+                auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+                for (auto dirName : { "Downloads", "Desktop", "Documents", "Music" })
+                {
+                    auto root = home.getChildFile (dirName);
+                    juce::RangedDirectoryIterator it (root, true, "*.mp3;*.wav;*.ogg;*.flac;*.m4a;*.aif;*.aiff;*.wma", juce::File::findFiles);
+                    int count = 0;
+                    for (const auto& f : it)
+                    {
+                        index.emplace (f.getFile().getFileName().toLowerCase(), f.getFile());
+                        if (++count > 200000) break;
+                    }
+                }
+            }
+            auto fname = s.rawPath.fromLastOccurrenceOf ("\\", false, false).toLowerCase();
+            auto it = index.find (fname);
+            if (it != index.end()) { s.file = it->second; s.found = true; }
+        }
+        if (s.name.isEmpty()) s.name = s.file.getFileNameWithoutExtension();
+    }
+
+    // signal chain: inserts with an audio input that route into master, then master
+    // Each insert's fader sits after its effects, so it becomes a gain stage right after them.
+    auto faderSlot = [] (const Insert& in)
+    {
+        Slot g;
+        g.internalName = "VoxDeck Gain";
+        g.insert = in.index;
+        g.gainDb = faderToDb (in.volume);
+        return g;
+    };
+    auto appendInsert = [&] (std::vector<Slot>& chain, const Insert& in)
+    {
+        for (auto& s : in.slots) chain.push_back (s);
+        if (std::abs (faderToDb (in.volume)) > 0.05f) chain.push_back (faderSlot (in));
+    };
+
+    if (! P.inserts.empty())
+    {
+        for (size_t i = 1; i < P.inserts.size(); ++i)
+        {
+            auto& in = P.inserts[i];
+            if (in.audioInput >= 0 && in.routesTo.contains (0) && ! in.slots.empty())
+                appendInsert (P.micChain, in);
+        }
+        appendInsert (P.micChain, P.inserts[0]);
+
+        // where do most sounds go?
+        std::map<int, int> counts;
+        for (auto& s : P.samples) if (s.rawPath.isNotEmpty()) counts[s.targetInsert]++;
+        int bestIns = -1, bestCount = 0;
+        for (auto& [ins, c] : counts) if (ins > 0 && c > bestCount && ins < (int) P.inserts.size()) { bestIns = ins; bestCount = c; }
+        if (bestIns > 0)
+        {
+            P.soundsInsert = bestIns;
+            appendInsert (P.soundsChain, P.inserts[(size_t) bestIns]);
+        }
+    }
+    return true;
+}
+}
