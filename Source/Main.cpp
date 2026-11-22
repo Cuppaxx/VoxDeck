@@ -4,6 +4,7 @@
 #include "Style.h"
 #include "Anim.h"
 #include "CrashHandler.h"
+std::size_t processPrivateBytes();   // ProcStats.cpp
 
 //==============================================================================
 // Intro: a power-on sequence on a brushed plate. The emblem's LED bars sweep up and the tile powers on with a glow,
@@ -374,6 +375,35 @@ public:
             quit();
             return;
         }
+        if (cmd.contains ("--uifuzz"))
+        {
+            // --uifuzz "<log>" [seconds] [seed]: random valid actions on the real window. Silent devices, temp session.
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            for (auto& a : args) a = a.unquoted();
+            const int i = args.indexOf ("--uifuzz");
+            fuzzLog = juce::File (args[i + 1]);
+            fuzzSeconds = juce::jmax (10, args[i + 2].getIntValue() > 0 ? args[i + 2].getIntValue() : 600);
+            fuzzRandom.setSeed (args[i + 3].getLargeIntValue() != 0 ? args[i + 3].getLargeIntValue() : juce::Time::currentTimeMillis());
+            CrashHandler::install ("uifuzz", fuzzLog.getParentDirectory());
+            fuzzLogger = std::make_unique<juce::FileLogger> (fuzzLog.withFileExtension ("assertions.txt"), "uifuzz assertions (debug builds log JUCE assertions here)");
+            juce::Logger::setCurrentLogger (fuzzLogger.get());
+            auto session = fuzzLog.withFileExtension ("session.xml");
+            session.deleteFile();
+            Engine::sessionOverride = session;
+            Engine::safeOutputs = true;
+            Engine::noInputs = true;
+            MainComponent::headless = true;
+            offscreen = std::make_unique<MainComponent>();
+            offscreen->setSize (1280, 800);
+            offscreen->setTopLeftPosition (40, 40);
+            offscreen->addToDesktop (juce::ComponentPeer::windowAppearsOnTaskbar | juce::ComponentPeer::windowIsResizable);
+            offscreen->setVisible (true);
+            fuzzOut = std::make_unique<juce::FileOutputStream> (fuzzLog);
+            if (fuzzOut->openedOk()) { fuzzOut->setPosition (0); fuzzOut->truncate(); }
+            fuzzStart = juce::Time::getMillisecondCounterHiRes();
+            juce::Timer::callAfterDelay (4000, [this] { fuzzStep (0); });
+            return;
+        }
         if (cmd.contains ("--menutest"))
         {
             // --menutest "<log>" [N]: a real desktop window (silent: no devices), every popup opened / dismissed N times
@@ -738,7 +768,39 @@ public:
     std::unique_ptr<juce::Component> animProbe;
     struct AnimTicker : juce::Timer { AnimTicker() { startTimer (16); } void timerCallback() override { if (Animator::get().busy()) Animator::get().tick(); } };
     std::unique_ptr<AnimTicker> animTicker;
-    juce::File snapshotFile, menuLog;
+    juce::File snapshotFile, menuLog, fuzzLog;
+    int fuzzSeconds = 600;
+    double fuzzStart = 0.0;
+    juce::Random fuzzRandom;
+    std::unique_ptr<juce::FileOutputStream> fuzzOut;
+    std::unique_ptr<juce::FileLogger> fuzzLogger;
+    double memAt60 = 0.0, memPeak = 0.0;
+    void fuzzWrite (const juce::String& s) { if (fuzzOut != nullptr) { fuzzOut->writeText (s + "\r\n", false, false, nullptr); fuzzOut->flush(); } }
+    void fuzzStep (int i)
+    {
+        if (offscreen == nullptr) return;
+        const double t = (juce::Time::getMillisecondCounterHiRes() - fuzzStart) / 1000.0;
+        const double mb = (double) processPrivateBytes() / (1024.0 * 1024.0);
+        memPeak = juce::jmax (memPeak, mb);
+        if (memAt60 == 0.0 && t >= 60.0) memAt60 = mb;
+        if (t >= fuzzSeconds)
+        {
+            juce::PopupMenu::dismissAllActiveMenus();
+            const double growth = memAt60 > 0.0 ? mb - memAt60 : 0.0;
+            fuzzWrite ("UIFUZZ DONE " + juce::String (i) + " actions in " + juce::String (t, 0) + " s; private memory " + juce::String (memAt60, 0) + " MB at 60 s -> "
+                       + juce::String (mb, 0) + " MB at the end (peak " + juce::String (memPeak, 0) + "), growth " + juce::String (growth, 0) + " MB "
+                       + (growth < 50.0 ? "ok" : "FAIL"));
+            offscreen.reset();
+            juce::Logger::setCurrentLogger (nullptr);
+            fuzzOut.reset();
+            setApplicationReturnValue (growth < 50.0 ? 0 : 2);
+            quit();
+            return;
+        }
+        const auto what = offscreen->fuzzStep (fuzzRandom);
+        fuzzWrite (juce::String (i) + " " + juce::String (t, 1) + "s " + juce::String ((int) mb) + "MB: " + what);
+        juce::Timer::callAfterDelay (25 + fuzzRandom.nextInt (60), [this, i] { fuzzStep (i + 1); });
+    }
     int menuSteps = 400;
     void menuStep (int i)
     {

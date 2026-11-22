@@ -136,6 +136,8 @@ juce::StringArray Engine::applyDevices()
     outA1.close(); outA2.close(); outB1.close(); outB2.close(); auxIn.close();
     const bool asio = isAsio();
     asioActive = asio;
+    applying = true;
+    struct Done { std::atomic<bool>& f; ~Done() { f = false; } } done { applying };
     // bridged devices always use WASAPI; in ASIO mode use its low-latency flavour
     const juce::String bridgeType = asio ? juce::String ("Windows Audio (Low Latency Mode)") : devices.type;
 
@@ -198,8 +200,20 @@ juce::StringArray Engine::applyDevices()
     setup.bufferSize = devices.bufferSize;
     setup.useDefaultInputChannels = false;
     setup.useDefaultOutputChannels = false;
-    setup.inputChannels.setRange (0, 2, mainIn.isNotEmpty());
-    setup.outputChannels.setRange (0, 2, setup.outputDeviceName.isNotEmpty() && ! (asio && safeOutputs));
+    // any channel or pair: only the mic's inputs are enabled (the callback gets them compacted, see inPosA / inPosB)
+    auto chooseChannels = [&]
+    {
+        setup.inputChannels.clear();
+        setup.outputChannels.clear();
+        if (mainIn.isNotEmpty())
+        {
+            setup.inputChannels.setBit (juce::jmax (0, devices.micInA));
+            if (devices.micChannels != 0) setup.inputChannels.setBit (juce::jmax (0, devices.micInB));
+        }
+        if (setup.outputDeviceName.isNotEmpty() && ! (asio && safeOutputs))
+            setup.outputChannels.setRange (asio ? juce::jmax (0, devices.outPair) : 0, 2, true);
+    };
+    chooseChannels();
 
     if (mainIn.isNotEmpty() || setup.outputDeviceName.isNotEmpty())
     {
@@ -217,6 +231,33 @@ juce::StringArray Engine::applyDevices()
             err = deviceManager.setAudioDeviceSetup (setup, true);
         }
         if (err.isNotEmpty()) problems.add ("Main device: " + err);
+        // the driver may number its channels differently now (another interface, a changed setup): follow the names
+        if (err.isEmpty())
+            if (auto* d = deviceManager.getCurrentAudioDevice())
+            {
+                const auto ins = d->getInputChannelNames(), outs = d->getOutputChannelNames();
+                bool moved = false;
+                auto follow = [&] (int& idx, const juce::String& name, const juce::StringArray& names)
+                {
+                    const int want = resolveChannel (idx, name, names);
+                    if (want != idx) { idx = want; moved = true; }
+                };
+                if (! ins.isEmpty()) { follow (devices.micInA, devices.micInAName, ins); follow (devices.micInB, devices.micInBName, ins); }
+                if (asio && outs.size() >= 2)
+                {
+                    follow (devices.outPair, devices.outPairName, outs);
+                    devices.outPair = juce::jmin (devices.outPair, outs.size() - 2);
+                }
+                if (moved)
+                {
+                    chooseChannels();
+                    setup.sampleRate = d->getCurrentSampleRate();
+                    setup.bufferSize = d->getCurrentBufferSizeSamples();
+                    const auto e2 = deviceManager.setAudioDeviceSetup (setup, true);
+                    if (e2.isNotEmpty()) problems.add ("Main device: " + e2);
+                }
+            }
+        refreshDeviceInfo (deviceManager.getCurrentAudioDevice());
     }
     else
     {
@@ -482,6 +523,130 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     prepareAll (sr, juce::jmin (bs, kMaxBlock));
     load_.reset (sr, bs);
     mainStatus = d->getName() + " @ " + juce::String ((int) sr) + " Hz / " + juce::String (bs);
+    if (! applying.load())
+    {
+        // the driver restarted us (ASIO reset request, rate / buffer changed in its own panel): adapt, keep the bridges
+        refreshDeviceInfo (d);
+        restartInfo = juce::String (sr / 1000.0, sr == std::floor (sr / 1000.0) * 1000.0 ? 0 : 1) + " kHz / " + juce::String (bs);
+        ++deviceRestarts;
+    }
+}
+
+int Engine::resolveChannel (int index, const juce::String& name, const juce::StringArray& names)
+{
+    if (names.isEmpty()) return juce::jmax (0, index);
+    const int byName = name.isNotEmpty() ? names.indexOf (name) : -1;
+    if (byName >= 0) return byName;
+    return juce::jlimit (0, names.size() - 1, index);   // fewer channels on this interface: the nearest one
+}
+
+int Engine::compactPos (const juce::BigInteger& active, int channel)
+{
+    if (channel < 0 || ! active[channel]) return 0;
+    int pos = 0;
+    for (int i = 0; i < channel; ++i) if (active[i]) ++pos;
+    return pos;
+}
+
+bool Engine::lockedFrom (const juce::Array<int>& available, int requested, int actual)
+{
+    if (available.size() <= 1) return true;                       // the driver offers exactly one size / rate
+    return requested > 0 && actual > 0 && requested != actual;    // we asked, it said no
+}
+
+bool Engine::latencyLooksOdd (int inSamples, int outSamples, double sampleRate)
+{
+    // drivers that don't report (0), or report nonsense (negative, or more than half a second)
+    const double maxSamples = sampleRate * 0.5;
+    return inSamples <= 0 || outSamples <= 0 || inSamples > maxSamples || outSamples > maxSamples;
+}
+
+void Engine::refreshDeviceInfo (juce::AudioIODevice* d)
+{
+    if (d == nullptr) return;
+    const auto activeIn = d->getActiveInputChannels();
+    inPosA = compactPos (activeIn, devices.micInA);
+    inPosB = devices.micChannels != 0 ? compactPos (activeIn, devices.micInB) : inPosA.load();
+    const auto ins = d->getInputChannelNames(), outs = d->getOutputChannelNames();
+    if (devices.micInA >= 0 && devices.micInA < ins.size()) devices.micInAName = ins[devices.micInA];
+    if (devices.micInB >= 0 && devices.micInB < ins.size()) devices.micInBName = ins[devices.micInB];
+    if (asioActive.load() && devices.outPair >= 0 && devices.outPair < outs.size()) devices.outPairName = outs[devices.outPair];
+    juce::Array<int> rates;
+    for (auto r : d->getAvailableSampleRates()) rates.add ((int) r);
+    bufferLocked = lockedFrom (d->getAvailableBufferSizes(), devices.bufferSize, d->getCurrentBufferSizeSamples());
+    rateLocked = lockedFrom (rates, (int) devices.sampleRate, (int) d->getCurrentSampleRate());
+}
+
+juce::StringArray Engine::inputChannelNames()
+{
+    if (auto* d = deviceManager.getCurrentAudioDevice())
+    {
+        auto n = d->getInputChannelNames();
+        if (! n.isEmpty()) return n;
+    }
+    return { "Input 1", "Input 2" };
+}
+
+juce::StringArray Engine::outputChannelNames()
+{
+    if (auto* d = deviceManager.getCurrentAudioDevice())
+    {
+        auto n = d->getOutputChannelNames();
+        if (! n.isEmpty()) return n;
+    }
+    return { "Output 1", "Output 2" };
+}
+
+bool Engine::hasDriverPanel()
+{
+    auto* d = deviceManager.getCurrentAudioDevice();
+    return d != nullptr && d->hasControlPanel();
+}
+
+void Engine::showDriverPanel()
+{
+    auto* d = deviceManager.getCurrentAudioDevice();
+    if (d == nullptr || ! d->hasControlPanel()) return;
+    // JUCE closes and reopens the device around the panel when the driver needs it; re-apply so our channels,
+    // bridges and flags follow whatever was changed in there
+    if (d->showControlPanel()) applyDevices();
+    else refreshDeviceInfo (deviceManager.getCurrentAudioDevice());
+}
+
+void Engine::checkDevice()
+{
+    if (safeOutputs || noInputs || simulatedClock || applying.load()) return;   // test modes never open a real device
+    const bool asio = isAsio();
+    const juce::String want = asio ? devices.asioDriver : (devices.micIn.isNotEmpty() ? devices.micIn : devices.b1Out);
+    if (want.isEmpty()) return;
+    auto* d = deviceManager.getCurrentAudioDevice();
+    const auto setup = deviceManager.getAudioDeviceSetup();
+    const bool ours = d != nullptr && (asio ? d->getName() == devices.asioDriver
+                                            : (devices.micIn.isEmpty() || setup.inputDeviceName == devices.micIn));
+    if (ours && d->isPlaying())
+    {
+        lostChecks = 0;
+        if (deviceLost.exchange (false)) ++deviceReconnects;
+        return;
+    }
+    if (++lostChecks < 2) return;   // one bad look can be a restart in progress
+    if (! deviceLost.load())
+    {
+        deviceLost = true;
+        lostDeviceName = want;
+        // never let some other device take over (it could be a virtual cable to Discord): stay silent instead
+        if (d != nullptr && ! ours) deviceManager.closeAudioDevice();
+    }
+    // every other second: is it back?
+    if (lostChecks % 2 != 0) return;
+    for (auto* t : deviceManager.getAvailableDeviceTypes())
+        if (t->getTypeName() == devices.type)
+        {
+            t->scanForDevices();
+            if (t->getDeviceNames (true).contains (want) || t->getDeviceNames (false).contains (want))
+                applyDevices();
+            break;
+        }
 }
 
 void Engine::audioDeviceStopped() { block = 0; }
@@ -536,8 +701,9 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
     // ---- MIC
     {
         auto& b = stripBuf[StripMic];
-        const float* i0 = numIn > 0 ? in[0] : nullptr;
-        const float* i1 = numIn > 1 ? in[1] : nullptr;
+        const int pa = inPosA.load(), pb = inPosB.load();
+        const float* i0 = numIn > pa ? in[pa] : (numIn > 0 ? in[0] : nullptr);
+        const float* i1 = numIn > pb ? in[pb] : nullptr;
         if (i1 == nullptr) i1 = i0;
         switch (devices.micChannels)
         {
@@ -1016,6 +1182,9 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
     d->setAttribute ("mic", devices.micIn);
     d->setAttribute ("asio", devices.asioDriver);
     d->setAttribute ("micChannels", devices.micChannels);
+    d->setAttribute ("micInA", devices.micInA); d->setAttribute ("micInAName", devices.micInAName);
+    d->setAttribute ("micInB", devices.micInB); d->setAttribute ("micInBName", devices.micInBName);
+    d->setAttribute ("outPair", devices.outPair); d->setAttribute ("outPairName", devices.outPairName);
     d->setAttribute ("b1", devices.b1Out);
     d->setAttribute ("a1", devices.a1Out);
     d->setAttribute ("a2", devices.a2Out);
@@ -1107,6 +1276,9 @@ bool Engine::loadFrom (const juce::XmlElement& root)
         devices.micIn = d->getStringAttribute ("mic");
         devices.asioDriver = d->getStringAttribute ("asio");
         devices.micChannels = d->getIntAttribute ("micChannels");
+        devices.micInA = juce::jmax (0, d->getIntAttribute ("micInA", 0)); devices.micInAName = d->getStringAttribute ("micInAName");
+        devices.micInB = juce::jmax (0, d->getIntAttribute ("micInB", 1)); devices.micInBName = d->getStringAttribute ("micInBName");
+        devices.outPair = juce::jmax (0, d->getIntAttribute ("outPair", 0)); devices.outPairName = d->getStringAttribute ("outPairName");
         devices.b1Out = d->getStringAttribute ("b1");
         devices.a1Out = d->getStringAttribute ("a1");
         devices.a2Out = d->getStringAttribute ("a2");
@@ -1200,6 +1372,7 @@ bool Engine::loadFrom (const juce::XmlElement& root)
 
 void Engine::timerCallback()
 {
+    checkDevice();
     if (++statusTick % 5 == 0) writeStatus();
     // only when something changed, and only once it's been quiet for 3 s (no periodic saves, no hitches)
     if (FxSlot::anyStateChanged.exchange (false)) markDirty();
@@ -1214,7 +1387,10 @@ Engine::Latency Engine::latency()
     double fx = 0;
     for (int i = 0; i < micChain.size(); ++i)
         if (auto s = micChain.get (i)) if (s->enabled.load() && s->proc != nullptr) fx += s->proc->getLatencySamples();
-    const double inLat = mainInputLatency(), outLat = mainOutputLatency();
+    double inLat = mainInputLatency(), outLat = mainOutputLatency();
+    // drivers that report nothing (or nonsense): assume about a buffer each way and say it's an estimate
+    L.estimated = deviceManager.getCurrentAudioDevice() != nullptr && latencyLooksOdd ((int) inLat, (int) outLat, sr);
+    if (L.estimated) { inLat = bs; outLat = bs; }
     // mic -> processed block -> output device buffer (+ bridge if that bus is bridged)
     const double direct = inLat + bs + outLat + fx;
     const auto bridged = [&] (int bus) { const int t = fifoTarget (bus); return t > 0 ? inLat + bs + t + bs + fx : direct; };

@@ -32,7 +32,25 @@ juce::Array<juce::PluginDescription> PluginHost::describe (const juce::String& p
 
 std::unique_ptr<juce::AudioPluginInstance> PluginHost::create (const juce::PluginDescription& d, double sr, int bs, juce::String& err)
 {
-    return formats.createPluginInstance (d, sr, bs, err);
+    auto inst = formats.createPluginInstance (d, sr, bs, err);
+    if (inst == nullptr) err = explainLoadError (d, err);
+    return inst;
+}
+
+// What a failed load means, in words a person can act on (UAD hardware / licence, iLok, a moved file...).
+juce::String PluginHost::explainLoadError (const juce::PluginDescription& d, const juce::String& raw)
+{
+    juce::String why = raw.isEmpty() ? juce::String ("The plugin didn't load.") : raw;
+    const juce::File f (d.fileOrIdentifier);
+    const auto all = (d.manufacturerName + " " + d.name + " " + d.fileOrIdentifier + " " + raw).toLowerCase();
+    if (d.fileOrIdentifier.isNotEmpty() && juce::File::isAbsolutePath (d.fileOrIdentifier) && ! f.exists())
+        return "The plugin file isn't there any more:\n" + d.fileOrIdentifier + "\nReinstall it, or remove this slot.";
+    if (all.contains ("universal audio") || d.name.startsWithIgnoreCase ("UAD") || all.contains ("uad-2") || all.contains ("uad spark"))
+        return why + "\n\nUAD plugins need the UA software (UA Connect / UAD Console) running and a UAD device connected "
+                     "(Apollo, Satellite, Arrow...), or a UAD Spark / Native licence on this PC. Start UA Connect, then switch this slot off and on.";
+    if (all.contains ("licen") || all.contains ("authori") || all.contains ("ilok") || all.contains ("activat") || all.contains ("trial"))
+        return why + "\n\nIt says it isn't licensed on this PC: activate it in its own app (or iLok License Manager), then switch this slot off and on.";
+    return why;
 }
 
 juce::StringArray PluginHost::findPluginFiles()

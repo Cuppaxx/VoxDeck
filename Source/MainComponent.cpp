@@ -948,11 +948,21 @@ void StripComp::showSourceMenu()
             m.addItem (100 + i, names[i], true, names[i] == (idx == StripMic ? d.micIn : d.auxIn));
         if (idx == StripMic)
         {
-            PopupMenu ch;
-            const char* modes[] = { "Input 1 (mono)", "Input 2 (mono)", "Inputs 1+2 (stereo)", "Inputs 1+2 (summed mono)" };
-            for (int k = 0; k < 4; ++k) ch.addItem (10 + k, modes[k], true, d.micChannels == k);
+            // any input of the interface, by the driver's own names (Apollo: Mic/Line 1-8, virtual, S/PDIF, ADAT...)
+            const auto chNames = engine.inputChannelNames();
+            auto label = [&chNames] (int i) { return i >= 0 && i < chNames.size() ? chNames[i] : "Input " + String (i + 1); };
+            PopupMenu ch, first, second;
+            for (int i = 0; i < chNames.size(); ++i) first.addItem (2000 + i, chNames[i], true, d.micInA == i);
+            for (int i = 0; i < chNames.size(); ++i) second.addItem (3000 + i, chNames[i], true, d.micInB == i);
+            ch.addItem (10, "Mono: " + label (d.micInA), true, d.micChannels == 0);
+            ch.addItem (11, "Mono: " + label (d.micInB), true, d.micChannels == 1);
+            ch.addItem (12, "Stereo: " + label (d.micInA) + " + " + label (d.micInB), true, d.micChannels == 2);
+            ch.addItem (13, "Summed mono: " + label (d.micInA) + " + " + label (d.micInB), true, d.micChannels == 3);
+            ch.addSeparator();
+            ch.addSubMenu ("First channel", first);
+            ch.addSubMenu ("Second channel (stereo / summed)", second);
             m.addSeparator();
-            m.addSubMenu ("Mic channel", ch);
+            m.addSubMenu ("Mic channel  (" + (d.micChannels == 1 ? label (d.micInB) : label (d.micInA)) + (d.micChannels >= 2 ? " + " + label (d.micInB) : String()) + ")", ch);
             // what you hear of yourself on A1: the full chain, or skip the slots that add lookahead (B1/B2 always get everything)
             const auto L = engine.latency();
             const double fullA1 = engine.monitorMode.load() == 0 ? L.micToA1 : L.micToA1 + L.fxChain;
@@ -986,7 +996,9 @@ void StripComp::showSourceMenu()
         {
             if (r >= 30 && r <= 32) { engine.monitorMode = r - 30; engine.markDirty(); return; }
             if (r >= 10 && r < 14) d.micChannels = r - 10;
-            else if (r >= 100) d.micIn = names[r - 100];
+            else if (r >= 3000) { d.micInB = r - 3000; d.micInBName = {}; if (d.micChannels == 0) d.micChannels = 2; }
+            else if (r >= 2000) { d.micInA = r - 2000; d.micInAName = {}; }
+            else if (r >= 100 && r < 2000) d.micIn = names[r - 100];
         }
         else if (idx == StripAux)
         {
@@ -1280,10 +1292,22 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     {
         if (engine.asioActive.load())
         {
+            // A1 on any output pair of the interface (monitor outs, HP1 / HP2 virtual outs, outputs 3-4...)
             PopupMenu m;
-            m.addSectionHeader ("A1 = outputs 1-2 of " + engine.devices.asioDriver + " (ASIO)");
-            m.addItem (1, "Change the driver / buffer with the DRIVER button below", false, false);
-            m.showMenuAsync (PopupMenu::Options().withTargetComponent (&a1));
+            const auto outs = engine.outputChannelNames();
+            m.addSectionHeader ("A1 on " + engine.devices.asioDriver + " (ASIO): which outputs?");
+            for (int i = 0; i + 1 < outs.size(); i += 2)
+                m.addItem (500 + i, outs[i] + " + " + outs[i + 1], true, engine.devices.outPair == i);
+            m.addSeparator();
+            m.addItem (1, "Driver / buffer: the DRIVER and BUFFER buttons below", false, false);
+            m.showMenuAsync (PopupMenu::Options().withTargetComponent (&a1), [this] (int r)
+            {
+                if (r < 500) return;
+                engine.devices.outPair = r - 500;
+                engine.devices.outPairName = {};
+                engine.applyDevices();
+                if (devicesChanged) devicesChanged();
+            });
             return;
         }
         pick (BusA1, a1);
@@ -1362,7 +1386,11 @@ void HwOutComp::showBufferMenu()
         for (auto s : dev->getAvailableBufferSizes()) if (s >= 32 && s <= 2048) sizes.addIfNotAlreadyThere (s);
     if (sizes.size() < 2) sizes = { 64, 128, 256, 480, 512, 1024 };
     PopupMenu m;
-    m.addSectionHeader ("Buffer size (smaller = less delay)");
+    m.addSectionHeader (engine.bufferLocked.load() ? "Buffer size: set by the driver" : "Buffer size (smaller = less delay)");
+    if (engine.hasDriverPanel())
+        m.addItem (4, "Open the driver's control panel...");
+    if (engine.bufferLocked.load() || engine.rateLocked.load())
+        m.addItem (5, "This interface sets its buffer / rate in its own panel (UA Console, Focusrite Control...)", false, false);
     m.addItem (3, "Find the lowest safe buffer...", onTuneBuffer != nullptr);
     m.addItem (2, "Gaming / safe  (more delay, no pops)", true, engine.devices.safeMode);
     m.addSeparator();
@@ -1373,6 +1401,7 @@ void HwOutComp::showBufferMenu()
     {
         if (r == 0) return;
         if (r == 3) { if (onTuneBuffer) onTuneBuffer(); return; }
+        if (r == 4) { engine.showDriverPanel(); refresh(); if (devicesChanged) devicesChanged(); return; }
         if (r == 2)
         {
             // one click: a roomy buffer (512 with ASIO / 960 with WASAPI) and deeper bridges
@@ -1392,7 +1421,12 @@ void HwOutComp::showBufferMenu()
 void HwOutComp::refresh()
 {
     auto& d = engine.devices;
-    if (engine.asioActive.load()) a1.setText ("A1   " + d.asioDriver + "  (ASIO 1-2)");
+    if (engine.asioActive.load())
+    {
+        const auto outs = engine.outputChannelNames();
+        const int p = d.outPair;
+        a1.setText ("A1   " + d.asioDriver + "  (" + (p + 1 < outs.size() ? outs[p] + " + " + outs[p + 1] : "outputs " + String (p + 1) + "-" + String (p + 2)) + ")");
+    }
     else a1.setText ("A1   " + (d.a1Out.isEmpty() ? String ("pick a device") : d.a1Out));
     a2.setText ("A2   " + (d.a2Out.isEmpty() ? String ("not used") : d.a2Out));
     a1.setTooltip ("A1 - what you hear. Click to change.");
@@ -1400,7 +1434,8 @@ void HwOutComp::refresh()
     String drv = d.type == "ASIO" ? "ASIO: " + d.asioDriver : d.type.replace ("Windows Audio", "WASAPI").replace ("(Low Latency Mode)", "low latency").replace ("(Exclusive Mode)", "exclusive");
     driver.setText ("DRIVER  " + drv);
     const int bs = engine.currentBlock();
-    buffer.setText ("BUFFER  " + (bs > 0 ? String (bs) + "  (" + String (bs * 1000.0 / jmax (1.0, engine.currentRate()), 1) + " ms)" : String ("-")));
+    buffer.setText ("BUFFER  " + (bs > 0 ? String (bs) + "  (" + String (bs * 1000.0 / jmax (1.0, engine.currentRate()), 1) + " ms)" : String ("-"))
+                    + (engine.bufferLocked.load() ? "  set by driver" : String()));
 }
 
 void HwOutComp::tick()
@@ -1450,7 +1485,7 @@ void HwOutComp::tick()
         latency.setTooltip (t);
         latency.setMouseCursor (MouseCursor::PointingHandCursor);
     }
-    latency.setText ("Mic > B1 " + String (L.micToB1, 1) + " ms   Mic > A1 " + String (L.micToA1, 1) + " ms   FX " + String (L.fxChain, 1) + " ms", dontSendNotification);
+    latency.setText ("Mic > B1 " + String (L.micToB1, 1) + " ms   Mic > A1 " + String (L.micToA1, 1) + " ms   FX " + String (L.fxChain, 1) + " ms" + (L.estimated ? "   (estimated: the driver doesn't report its latency - MEASURE for the real number)" : ""), dontSendNotification);
     if (tickCount % 60 == 1) refresh();
 }
 
@@ -4647,6 +4682,31 @@ void MainComponent::timerCallback()
         return;
     }
     toastComp.tick();
+    {
+        // interfaces come and go (unplugged, driver restarted, rate changed in its own panel): say so, keep running
+        static int seenRestarts = 0, seenReconnects = 0;
+        static uint32 lostShownAt = 0;
+        if (engine.deviceLost.load())
+        {
+            if (Time::getMillisecondCounter() - lostShownAt > 6000)
+            {
+                lostShownAt = Time::getMillisecondCounter();
+                toast (engine.lostDeviceName + " is gone - VoxDeck keeps running silent and reconnects when it's back", 3, 5.5);
+            }
+        }
+        if (engine.deviceReconnects.load() != seenReconnects)
+        {
+            seenReconnects = engine.deviceReconnects.load();
+            toast (engine.lostDeviceName + " is back", 1);
+            refreshAll();
+        }
+        if (engine.deviceRestarts.load() != seenRestarts)
+        {
+            seenRestarts = engine.deviceRestarts.load();
+            toast ("The driver restarted the interface (" + engine.restartInfo + ") - VoxDeck followed", 0, 3.5);
+            if (hwOut) hwOut->refresh();
+        }
+    }
     if (startupNotice.isNotEmpty() && frameCount > 20) { toast (startupNotice, startupNoticeKind, 7.0); startupNotice.clear(); }
     auto& anim = Animator::get();
     {
@@ -5171,4 +5231,152 @@ String MainComponent::menuStressStep (int step)
     if (auto* cb = dynamic_cast<ComboBox*> (p)) { cb->showPopup(); return "combo " + cb->getText() + " (" + String (cb->getNumItems()) + " items)"; }
     if (auto* sb = dynamic_cast<SourceButton*> (p)) { sb->triggerClick(); return "picker " + sb->getName(); }
     return "?";
+}
+bool ChainComp::openFirstBuiltInEditor()
+{
+    if (chain == nullptr) return false;
+    for (int i = 0; i < chain->size(); ++i)
+        if (auto s = chain->get (i))
+            if ((s->kind == "effector" || s->kind == "voicefx" || s->kind == "gain") && s->isLoaded()) { openEditor (i); return true; }
+    return false;
+}
+
+//==============================================================================
+// --uifuzz: random but valid user actions on the real window (silent devices, temp session).
+String MainComponent::fuzzStep (Random& r)
+{
+    auto closeExtraWindows = [this]
+    {
+        int n = 0;
+        for (int i = Desktop::getInstance().getNumComponents(); --i >= 0;)
+            if (auto* c = Desktop::getInstance().getComponent (i))
+            {
+                if (c == this || c == getTopLevelComponent()) continue;
+                if (c->isCurrentlyModal()) { c->exitModalState (0); ++n; }
+                else if (auto* cb = dynamic_cast<CallOutBox*> (c)) { cb->dismiss(); ++n; }
+                else if (auto* dw = dynamic_cast<DocumentWindow*> (c)) { dw->closeButtonPressed(); ++n; }
+            }
+        return n;
+    };
+    auto padFiles = [this]
+    {
+        Array<File> fs;
+        for (auto& p : engine.soundboard.pads) if (p.file.existsAsFile() && p.file.getSize() < 3000000) fs.add (p.file);
+        return fs;
+    };
+    auto& arr = engine.arrangement;
+    switch (r.nextInt (30))
+    {
+        case 0: case 1: return "menu: " + menuStressStep (r.nextInt (60) * 2);
+        case 2: PopupMenu::dismissAllActiveMenus(); return "dismiss menus";
+        case 3: case 4: { const int m = r.nextInt ((int) ToolbarComp::NumModes); setMode (m); return "mode " + String (m); }
+        case 5: setDeckOpen (! deckOpen); return String ("deck ") + (deckOpen ? "open" : "folded");
+        case 6: setPanel (ToolbarComp::PanelBrowser, ! browserOn); return "browser";
+        case 7: showView (ToolbarComp::ViewPlayArea); return "play area drawer";
+        case 8: if (r.nextInt (6) == 0) { setSkin (1 - Theme::skin); return "skin " + String (Theme::skin); } return "skip";
+        case 9:
+        {
+            auto* top = getTopLevelComponent();
+            const int w = 900 + r.nextInt (1021), h = 600 + r.nextInt (481);
+            top->setSize (w, h);
+            return "resize " + String (w) + "x" + String (h);
+        }
+        case 10:
+        {
+            if (engine.soundboard.pads.empty()) return "no pads";
+            if (r.nextInt (4) == 0) { engine.soundboard.stopAll(); return "stop all pads"; }
+            const auto& p = engine.soundboard.pads[(size_t) r.nextInt ((int) engine.soundboard.pads.size())];
+            engine.soundboard.trigger (p.uid);
+            return "trigger pad " + p.name;
+        }
+        case 11: case 12:
+        {
+            auto fs = padFiles();
+            if (fs.isEmpty()) return "no files";
+            playlist.pushUndo();
+            arr.addFile (fs[r.nextInt (fs.size())], r.nextInt (8), r.nextInt (64) * 0.25, engine.soundboard.formats, Colour (0xff4f7d8c));
+            playlist.changed();
+            return "add clip (" + String ((int) arr.clips.size()) + ")";
+        }
+        case 13:
+        {
+            if (arr.clips.empty()) return "no clips";
+            playlist.pushUndo();
+            arr.clips.erase (arr.clips.begin() + r.nextInt ((int) arr.clips.size()));
+            playlist.changed();
+            return "delete clip (" + String ((int) arr.clips.size()) + ")";
+        }
+        case 14:
+        {
+            if (arr.clips.empty()) return "no clips";
+            playlist.pushUndo();
+            auto& c = arr.clips[(size_t) r.nextInt ((int) arr.clips.size())];
+            c.startBeat = jmax (0.0, c.startBeat + (r.nextInt (17) - 8) * 0.5);
+            c.track = jlimit (0, 15, c.track + r.nextInt (3) - 1);
+            playlist.changed();
+            return "move clip";
+        }
+        case 15: if (r.nextBool()) { playlist.undo(); return "undo"; } playlist.redo(); return "redo";
+        case 16:
+        {
+            const int k = r.nextInt (3);
+            if (k == 0) { togglePlay(); return "play/stop"; }
+            if (k == 1) { stopTransport(); return "stop"; }
+            arr.loopOn = ! arr.loopOn; playlist.changed(); return "loop";
+        }
+        case 17:
+        {
+            const int s = r.nextInt (NumStrips);
+            const int k = r.nextInt (3);
+            if (k == 0) engine.strips[s].gainDb = (float) (r.nextInt (73) - 60);
+            else if (k == 1) engine.strips[s].route[r.nextInt (NumBuses)] = r.nextBool();
+            else engine.strips[s].mute = r.nextBool();
+            for (auto* sc : strips) sc->refresh();
+            return "strip " + String (s);
+        }
+        case 18:
+        {
+            const int b = r.nextInt (NumBuses);
+            engine.buses[b].gainDb = (float) (r.nextInt (73) - 60);
+            for (auto* bc : buses) bc->refresh();
+            return "bus " + String (b);
+        }
+        case 19:
+        {
+            if (r.nextBool()) { engine.monitorMode = r.nextInt (3); return "monitor " + String (engine.monitorMode.load()); }
+            engine.micChain.setLowLatency (! engine.micChain.isLowLatency()); chain.rebuild(); return "low lat";
+        }
+        case 20: if (shortcuts.isVisible()) { shortcuts.close(); return "shortcuts off"; } showShortcuts(); return "shortcuts";
+        case 21: showAbout(); return "about";
+        case 22: if (soundWin != nullptr) { soundWin.reset(); return "sound settings closed"; } openSoundSettings(); return "sound settings";
+        case 23:
+        {
+            if (arr.clips.empty()) return "no clips";
+            playlist.openClipSettings (arr.clips[(size_t) r.nextInt ((int) arr.clips.size())].id);
+            return "clip settings";
+        }
+        case 24: return chain.openFirstBuiltInEditor() || chain2.openFirstBuiltInEditor() ? String ("built-in fx window") : String ("no built-in fx");
+        case 25: case 26: return "closed " + String (closeExtraWindows()) + " windows";
+        case 27: toast ("fuzz " + String (r.nextInt (1000)), r.nextInt (4)); return "toast";
+        case 28:
+        {
+            if (engine.soundboard.pads.empty()) return "no pads";
+            openPadInPlayArea (engine.soundboard.pads[(size_t) r.nextInt ((int) engine.soundboard.pads.size())].uid);
+            return "open in play area";
+        }
+        default:
+        {
+            auto fs = padFiles();
+            if (fs.isEmpty()) return "no files";
+            const auto f = fs[r.nextInt (fs.size())].getFullPathName();
+            if (playlist.isShowing() && r.nextBool())
+            {
+                playlist.filesDropped ({ f }, r.nextInt (jmax (1, playlist.getWidth())), r.nextInt (jmax (1, playlist.getHeight())));
+                return "drop on playlist";
+            }
+            if (board.isShowing() && engine.soundboard.pads.size() < 600) { board.filesDropped ({ f }, 10, 10); return "drop on board"; }
+            openDuck (*this);
+            return "duck panel";
+        }
+    }
 }

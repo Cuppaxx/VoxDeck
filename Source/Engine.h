@@ -65,7 +65,11 @@ struct DeviceSettings
     juce::String micIn, b1Out, a1Out, a2Out, b2Out, auxIn;
     juce::String asioDriver;   // used when type == "ASIO": mic in + A1 out on this driver
     AppSource apps[NumApps];
-    int micChannels = 0;   // 0 = input 1 mono, 1 = input 2 mono, 2 = 1+2 stereo, 3 = 1+2 summed mono
+    int micChannels = 0;   // 0 = first channel mono, 1 = second channel mono, 2 = first+second stereo, 3 = first+second summed mono
+    int micInA = 0, micInB = 1;            // which inputs of the main device: any channel or pair (Apollo: Mic/Line 1-8, virtual, ADAT...)
+    juce::String micInAName, micInBName;   // their driver names: kept by name, the index is the fallback
+    int outPair = 0;                       // ASIO: first output of the A1 pair (0 = outputs 1-2; monitor vs HP outs, 3-4...)
+    juce::String outPairName;
     double sampleRate = 48000.0;
     int bufferSize = 0;    // 0 = device default
     bool safeMode = false; // BUFFER > Gaming / safe: bigger buffer + deeper bridges (more delay, no pops)
@@ -87,8 +91,24 @@ public:
     bool isAsio() const { return devices.type == "ASIO"; }
     std::atomic<bool> asioActive { false };   // main device is an ASIO driver (mic in + A1 out)
 
+    // ---- any interface (simple API: the setup wizard uses these too)
+    juce::StringArray inputChannelNames();    // the main device's inputs: driver names, or "Input N"
+    juce::StringArray outputChannelNames();
+    std::atomic<bool> bufferLocked { false }, rateLocked { false };   // the driver decides (its own control panel / UA Console...)
+    bool hasDriverPanel();
+    void showDriverPanel();                   // the driver's control panel; re-applies whatever it changed
+    std::atomic<bool> deviceLost { false };   // the main device went away: running silent, reconnecting by itself
+    juce::String lostDeviceName;
+    std::atomic<int> deviceRestarts { 0 }, deviceReconnects { 0 };   // the driver restarted us / the device came back
+    juce::String restartInfo;                 // e.g. "96 kHz / 64": what the driver changed to
+    std::atomic<int> inPosA { 0 }, inPosB { 1 };   // where micInA / micInB sit in the callback's (compacted) input array
+    static int compactPos (const juce::BigInteger& active, int channel);   // index among the enabled channels
+    static int resolveChannel (int index, const juce::String& name, const juce::StringArray& names);   // by name, else the index (clamped)
+    static bool latencyLooksOdd (int inSamples, int outSamples, double sampleRate);
+    static bool lockedFrom (const juce::Array<int>& available, int requested, int actual);
+
     // what the status bar shows
-    struct Latency { double micToB1 = 0, micToA1 = 0, fxChain = 0, block = 0, driver = 0, bridgeB1 = 0, worstPluginMs = 0; juce::String worstPlugin; };
+    struct Latency { double micToB1 = 0, micToA1 = 0, fxChain = 0, block = 0, driver = 0, bridgeB1 = 0, worstPluginMs = 0; juce::String worstPlugin; bool estimated = false; };
     Latency latency();
     juce::String statusText() const;
     double currentRate() const { return rate.load(); }
@@ -159,6 +179,10 @@ public:
 
     void rebuildHotkeys();
     float updateDuck (const juce::AudioBuffer<float>& mic, int n);   // audio thread: returns the duck gain for this block
+    void refreshDeviceInfo (juce::AudioIODevice*);   // channel positions, names, locked flags after a (re)start
+    void checkDevice();                               // 1 Hz watchdog: device lost / back
+    std::atomic<bool> applying { false };
+    int lostChecks = 0;
 
     // FL import
     juce::StringArray importFlp (const FlpImport::Project&, bool chains, bool sounds);

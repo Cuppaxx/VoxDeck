@@ -15,6 +15,7 @@ public:
     // Describe the plugin(s) inside a .vst3 / .dll file (instantiates briefly).
     juce::Array<juce::PluginDescription> describe (const juce::String& path);
     std::unique_ptr<juce::AudioPluginInstance> create (const juce::PluginDescription&, double sr, int bs, juce::String& err);
+    static juce::String explainLoadError (const juce::PluginDescription&, const juce::String& raw);   // UAD / licence / missing-file hints
 
     // Fast listing of plugin files in the usual folders (no instantiation).
     juce::StringArray findPluginFiles();

@@ -181,6 +181,7 @@ public:
     void rebuild();
     void closeWindowsFor (FxSlot*);
     void closeAllWindows();
+    bool openFirstBuiltInEditor();   // --uifuzz: the window of a VoxDeck effect (never a third-party plugin)
 private:
     struct Row : public juce::Component, public juce::SettableTooltipClient
     {
@@ -361,6 +362,7 @@ public:
     void openDuck (juce::Component& from);
     void exportSettings();
     juce::String menuStressStep (int step);   // --menutest: opens / closes every menu and dropdown in turn
+    juce::String fuzzStep (juce::Random&);    // --uifuzz: one random, valid user action
     void importSettings();
     static inline juce::String startupNotice;   // shown as a toast once the window is up (safe mode, crash recovery)
     static inline int startupNoticeKind = 0;
