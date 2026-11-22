@@ -1,0 +1,23 @@
+/* Property inspector: compact, dark, Stream Deck-like (self-contained, no external CSS). */
+:root { --bg: #2d2d2d; --field: #1d1d1d; --line: #4a4a4a; --text: #d8d8d8; --dim: #9a9a9a; --accent: #27d3c3; --good: #6ee06a; --bad: #ff4b55; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 11px/1.4 "Segoe UI", Tahoma, sans-serif; }
+#app { padding: 6px 10px 12px; }
+.row { display: flex; align-items: center; min-height: 30px; gap: 8px; }
+.row > label:first-child { flex: 0 0 76px; color: var(--dim); text-align: right; }
+.field { flex: 1; display: flex; gap: 4px; align-items: center; min-width: 0; }
+select, input[type=number], input[type=password], input[type=text] {
+  flex: 1; min-width: 0; height: 24px; padding: 0 6px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 3px; outline: none; font: inherit;
+}
+select:focus, input:focus { border-color: var(--accent); }
+button { height: 24px; padding: 0 12px; color: var(--text); background: #4a4a4a; border: 1px solid #5a5a5a; border-radius: 3px; cursor: pointer; font: inherit; }
+button:hover { background: #585858; }
+button.small { padding: 0 7px; flex: 0 0 auto; }
+.check { display: flex; align-items: center; gap: 6px; color: var(--text); }
+.group { margin: 12px 0 2px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--accent); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; font-size: 10px; }
+.hint { margin: 4px 0 2px 84px; color: var(--dim); }
+.status { margin-left: 6px; }
+.status.ok { color: var(--good); }
+.status.off { color: var(--dim); }
+.status.bad { color: var(--bad); }
+[hidden] { display: none !important; }

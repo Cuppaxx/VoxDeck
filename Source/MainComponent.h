@@ -4,6 +4,7 @@
 #include "PlayArea.h"
 #include "Style.h"
 #include "FlUi.h"
+#include "ControlUi.h"
 
 class VoxLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -174,6 +175,7 @@ public:
     explicit ChainComp (Engine&);
     ~ChainComp() override;
     void setChain (FxChain* c, const juce::String& title);
+    void syncToggles();   // INSERT ON / LOW LAT follow the engine again (changed from outside)
     std::function<void (int strip)> onSelectStrip;   // MIC / SOUNDS selector
     void setFixed (bool f) { micSel.setVisible (! f); soundsSel.setVisible (! f); resized(); }   // FX mode: one chain per panel
     void paint (juce::Graphics&) override;
@@ -231,6 +233,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override { repaint(); }
     void resized() override;
     void makeRack();                     // switch this pad to an FL channel-rack row
+    void syncFromEngine();               // volume / pan changed from outside (MIDI, remote API)
     BoardComp& board; int uid;
     double progress = -1.0;
     juce::uint32 volumeShownUntil = 0;   // the dB bar stays up briefly after a wheel change
@@ -255,6 +258,7 @@ public:
     void rebuild();
     void relayout();
     void tick();
+    void syncPads();   // pad volumes changed from outside (MIDI, remote API): move the knobs, no rebuild
     void padMenu (int uid);
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
     void filesDropped (const juce::StringArray&, int, int) override;
@@ -347,7 +351,8 @@ public:
     void resized() override;
 
     void importFlp (bool askForFile);
-    void openSettings();
+    void openSettings (int tab = 0);   // 0 audio devices & hotkeys, 1 MIDI & remote control
+    juce::Image renderControlSettings();   // snapshots
     Engine engine;
     static inline bool headless = false;      // snapshot/test mode: no dialogs
     static inline juce::StringArray headlessLog;
@@ -438,6 +443,7 @@ private:
     juce::String lastHint;
     std::unique_ptr<juce::FileChooser> chooser;
     ToastComp toastComp;
+    std::unique_ptr<ControlUi::LearnListener> learnListener;
     ShortcutOverlay shortcuts { engine };
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
     juce::TooltipWindow tips { this, 600 };

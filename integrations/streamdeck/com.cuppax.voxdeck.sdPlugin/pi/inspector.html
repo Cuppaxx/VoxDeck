@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>VoxDeck</title>
+  <link rel="stylesheet" href="inspector.css">
+</head>
+<body>
+  <div id="app">
+    <!-- per-key settings -->
+    <div class="row" data-for="pad">
+      <label>Sound pad</label>
+      <div class="field">
+        <select id="padSel"><option value="">(connect first)</option></select>
+        <button id="padRefresh" class="small" title="Reload the list from VoxDeck">&#8635;</button>
+      </div>
+    </div>
+    <div class="row" data-for="route">
+      <label>Strip</label>
+      <select id="stripSel">
+        <option value="mic">MIC</option><option value="sounds">SOUNDS</option>
+        <option value="app1">APP 1</option><option value="app2">APP 2</option><option value="app3">APP 3</option>
+        <option value="aux">AUX</option>
+      </select>
+    </div>
+    <div class="row" data-for="route">
+      <label>Bus</label>
+      <select id="busSel">
+        <option value="b1">B1 &ndash; Discord mic</option><option value="b2">B2 &ndash; game / browser mic</option>
+        <option value="a1">A1 &ndash; headphones</option><option value="a2">A2 &ndash; second output</option>
+      </select>
+    </div>
+    <div class="row" data-for="scene">
+      <label>Scene</label>
+      <div class="field">
+        <select id="sceneSel"><option value="">(connect first)</option></select>
+        <button id="sceneRefresh" class="small" title="Reload the list from VoxDeck">&#8635;</button>
+      </div>
+    </div>
+    <div class="row" data-for="ptt">
+      <label>Behaviour</label>
+      <select id="pttMode">
+        <option value="talk">Hold to talk (mic closed otherwise)</option>
+        <option value="mute">Hold to mute</option>
+      </select>
+    </div>
+    <div class="hint" data-for="ptt">Hold to talk switches VoxDeck's push-to-talk mode on the first time you press the key: the mic stays closed until a PTT key is held. Turn it off again with the Push-to-talk mode key in VoxDeck (Learn MIDI / Settings) or by restarting VoxDeck.</div>
+    <div class="row" data-for="panic">
+      <label>Safety</label>
+      <label class="check"><input type="checkbox" id="panicHold"> Hold the key for 1 second</label>
+    </div>
+
+    <!-- connection (shared by every VoxDeck key) -->
+    <div class="group">VoxDeck connection</div>
+    <div class="row">
+      <label>Port</label>
+      <input id="port" type="number" min="1024" max="65535" value="47800">
+    </div>
+    <div class="row">
+      <label>Token</label>
+      <div class="field">
+        <input id="token" type="password" spellcheck="false" placeholder="paste from VoxDeck > Settings > MIDI &amp; remote control">
+        <button id="show" class="small" title="Show / hide">&#128065;</button>
+      </div>
+    </div>
+    <div class="row">
+      <label></label>
+      <div class="field"><button id="connect">Save &amp; connect</button><span id="status" class="status off">not connected</span></div>
+    </div>
+    <div class="hint">In VoxDeck: menu &rarr; MIDI &amp; remote control &rarr; tick <b>Allow Stream Deck / remote control</b>, then copy the token here. VoxDeck only listens on this PC.</div>
+  </div>
+  <script src="../shared/voxdeck-api.js"></script>
+  <script src="inspector.js"></script>
+</body>
+</html>

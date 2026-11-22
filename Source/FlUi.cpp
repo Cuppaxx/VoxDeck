@@ -214,6 +214,17 @@ String ToolbarComp::getTooltip()
 {
     // the readout explains the dropout count per device; elsewhere the toolbar has no tooltip of its own
     if (cpuArea.contains (getMouseXYRelative())) return cpuTip;
+    if (midiArea.contains (getMouseXYRelative()))
+    {
+        auto& m = engine.midi;
+        String t = "# MIDI & REMOTE\n";
+        t << "@" << (m.enabledDevices().isEmpty() ? "d" : "g") << "|MIDI inputs on|" << String (m.enabledDevices().size()) << "\n";
+        t << "@d|Bindings|" << String ((int) m.all().size()) << "\n";
+        if (m.lastMessageText.isNotEmpty()) t << "@d|Last message|" << m.lastMessageText << "\n";
+        t << "@" << (engine.remote.isRunning() ? "g" : "d") << "|Stream Deck / remote|" << engine.remote.status() << "\n";
+        t << "~Menu > MIDI & remote control. Right-click a fader, key or pad > Learn MIDI.";
+        return t;
+    }
     return {};
 }
 
@@ -246,6 +257,11 @@ void ToolbarComp::tick()
     play.setToggleState (engine.playlist.isPlaying(), dontSendNotification);
     bpm.refresh();
     time.refresh();
+    {   // MIDI LED: amber flash on every message, red blink while learning, faint teal when an input is on
+        const bool learning = engine.midi.isLearning();
+        const int key = (int) (engine.midi.activity() * 8.0f) + (learning ? 100 + (int) ((Time::getMillisecondCounter() / 300) % 2) * 50 : 0) + (engine.midi.enabledDevices().isEmpty() ? 0 : 1000);
+        if (key != midiKey) { midiKey = key; repaint (midiArea); }
+    }
     const float c = engine.cpu();
     if (std::abs (c - cpuShown) > 0.005f) { cpuShown = c; repaint (cpuArea); }
     if (ramTick-- <= 0)   // the frame timer runs ~30 Hz and stops while minimised, so this pauses too
@@ -272,6 +288,24 @@ void ToolbarComp::paint (Graphics& g)
     g.drawHorizontalLine (getHeight() - 2, 0.0f, r.getRight());
     Style::screw (g, { 7.0f, r.getCentreY() }, 3.0f, 0.5f);
     Style::screw (g, { r.getRight() - 7.0f, r.getCentreY() }, 3.0f, 1.6f);
+
+    // MIDI activity LED
+    if (! midiArea.isEmpty())
+    {
+        auto mr = midiArea.toFloat();
+        Style::well (g, mr, 4.0f);
+        const bool learning = engine.midi.isLearning(), armed = ! engine.midi.enabledDevices().isEmpty();
+        const float act = engine.midi.activity();
+        const bool blink = (Time::getMillisecondCounter() / 300) % 2 == 0;
+        const Colour col = learning ? Theme::danger : Theme::accent2;
+        const float lvl = learning ? (blink ? 1.0f : 0.25f) : act > 0.0f ? 0.45f + 0.55f * act : 0.0f;
+        const auto ledBox = Rectangle<float> (mr.getX() + 8.0f, mr.getCentreY() - 4.5f, 9.0f, 9.0f);
+        if (lvl > 0.0f) Style::led (g, ledBox, col, lvl);
+        else Style::led (g, ledBox, armed ? Theme::accent : Theme::dim, armed ? 0.3f : 0.0f);
+        g.setColour (learning ? Theme::danger : Theme::dim);
+        g.setFont (fl (9.5f, true));
+        g.drawText (learning ? "LEARN" : "MIDI", mr.withTrimmedLeft (21.0f).toNearestInt(), Justification::centredLeft);
+    }
 
     // CPU meter: a small LED bar
     auto cr = cpuArea.toFloat();
@@ -311,6 +345,7 @@ void ToolbarComp::resized()
     tap.setBounds (r.removeFromLeft (40).reduced (0, 4)); r.removeFromLeft (4);
     time.setBounds (r.removeFromLeft (104)); r.removeFromLeft (4);
     metro.setBounds (r.removeFromLeft (narrow ? 52 : 60).reduced (0, 4)); r.removeFromLeft (6);
+    midiArea = r.removeFromLeft (narrow ? 52 : 58); r.removeFromLeft (4);
     cpuArea = r.removeFromLeft (narrow ? 100 : 118); r.removeFromLeft (8);
 
     // window buttons on the right, hint bar takes what's left

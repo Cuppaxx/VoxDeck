@@ -50,7 +50,12 @@ target_sources(VoxDeck PRIVATE
     Source/Metronome.cpp
     Source/MainComponent.cpp
     Source/SelfTest.cpp
-    Source/CrashHandler.cpp)
+    Source/CrashHandler.cpp
+    Source/Actions.cpp
+    Source/MidiControl.cpp
+    Source/RemoteApi.cpp
+    Source/ControlUi.cpp
+    Source/ControlTest.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 

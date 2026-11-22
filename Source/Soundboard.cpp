@@ -68,9 +68,27 @@ Pad* Soundboard::find (int uid)
     return nullptr;
 }
 
+Pad* Soundboard::findByKey (const juce::String& key)
+{
+    for (auto& p : pads) if (p.key == key) return &p;
+    return nullptr;
+}
+
+static juce::String newPadKey (const std::vector<Pad>& pads)
+{
+    for (;;)
+    {
+        const auto k = juce::String::toHexString ((int) (juce::Random::getSystemRandom().nextInt() & 0x7fffffff)).paddedLeft ('0', 8);
+        bool taken = false;
+        for (auto& p : pads) if (p.key == k) taken = true;
+        if (! taken) return k;
+    }
+}
+
 void Soundboard::addPad (Pad p)
 {
     p.uid = nextUid++;
+    if (p.key.isEmpty()) p.key = newPadKey (pads);
     pads.push_back (std::move (p));
     if (onChange) onChange();
 }
@@ -263,6 +281,7 @@ std::unique_ptr<juce::XmlElement> Soundboard::toXml() const
     {
         auto* e = x->createNewChildElement ("Pad");
         e->setAttribute ("name", p.name);
+        if (p.key.isNotEmpty()) e->setAttribute ("key", p.key);
         e->setAttribute ("file", p.file.getFullPathName());
         e->setAttribute ("gain", (double) p.gain);
         if (std::abs (p.pan) > 0.001f) e->setAttribute ("pan", (double) p.pan);
@@ -298,6 +317,8 @@ void Soundboard::fromXml (const juce::XmlElement& x)
         p.colour = juce::Colour::fromString (e->getStringAttribute ("colour", "ff3a4252"));
         p.group = e->getStringAttribute ("group");
         p.uid = nextUid++;
+        p.key = e->getStringAttribute ("key");
+        if (p.key.isEmpty()) p.key = newPadKey (pads);   // sessions from before the control API: a key from now on
         pads.push_back (p);
     }
     if (onChange) onChange();

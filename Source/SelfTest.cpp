@@ -685,6 +685,8 @@ int runSelfTest (const String& flpPath, const File& logFile)
         out ("Extras: " + res.joinIntoString (", ") + (ok ? "  ok" : "  FAIL"));
         if (! ok) bad = true;
     }
+    out ("Control (registry, MIDI, local API):");
+    if (! runControlChecks (out)) bad = true;
     out ("ASIO drivers: " + Engine::asioDriverNames().joinIntoString (" | "));
     out ("Formats: " + [&] { String s; for (auto* f : PluginHost::get().formats.getFormats()) s << f->getName() << " "; return s; }());
     engine.micChain.clear();
