@@ -376,20 +376,17 @@ void VoxLookAndFeel::drawScrollbar (Graphics& g, ScrollBar&, int x, int y, int w
     g.drawRoundedRectangle (thumb, 2.5f, 1.0f);
 }
 
+void VoxLookAndFeel::preparePopupMenuWindow (Component& menuWindow)
+{
+    // called once per menu / dropdown window, before it's on screen: start it transparent, the frame timer fades it in
+    if (Animator::get().enabled) Animator::get().fadeIn (menuWindow, 130);
+}
+
 void VoxLookAndFeel::drawPopupMenuBackground (Graphics& g, int w, int h)
 {
-    // Menus (and ComboBox dropdowns) are separate desktop windows that JUCE shows instantly, with no animation hook.
-    // The first time a new one paints, find it on the desktop and fade it in.
-    if (Animator::get().enabled)
-        for (int i = Desktop::getInstance().getNumComponents(); --i >= 0;)
-            if (auto* mw = Desktop::getInstance().getComponent (i))
-                if (mw->getWidth() == w && mw->getHeight() == h && ! mw->getProperties().contains ("vdFaded")
-                     && String (typeid (*mw).name()).contains ("MenuWindow"))
-                {
-                    mw->getProperties().set ("vdFaded", true);
-                    Animator::get().fadeIn (*mw, 130);
-                    break;
-                }
+    // NEVER change a window's alpha from inside its own paint: with JUCE 8's Direct2D renderer that rebuilds the
+    // window's render context mid-paint and the next draw call hits a dead object (pure virtual call -> abort ->
+    // 0xc0000409, the "MENU crashes everything" bug). Menus fade from preparePopupMenuWindow, before they're shown.
     g.fillAll (Theme::panel.darker (0.15f));
     g.setTiledImageFill (Style::noiseTile(), 0, 0, 1.0f);
     g.fillAll();
@@ -673,17 +670,7 @@ namespace RichTip
 
 void VoxLookAndFeel::drawTooltip (Graphics& g, const String& text, int w, int h)
 {
-    // fade each new tip in (the tooltip window is reused, so key it on the text)
-    if (Animator::get().enabled)
-        for (int i = Desktop::getInstance().getNumComponents(); --i >= 0;)
-            if (auto* tw = Desktop::getInstance().getComponent (i))
-                if (tw->getWidth() == w && tw->getHeight() == h && dynamic_cast<TooltipWindow*> (tw) != nullptr
-                     && tw->getProperties()["vdTip"].toString() != text)
-                {
-                    tw->getProperties().set ("vdTip", text);
-                    Animator::get().fadeIn (*tw, 100);
-                    break;
-                }
+    // (no fade: changing a desktop window's alpha inside its own paint crashes the Direct2D renderer)
     auto r = Rectangle<float> (0.0f, 0.0f, (float) w, (float) h);
     RichTip::paintPanel (g, r);
     RichTip::paintContent (g, text, r);
@@ -5155,4 +5142,33 @@ void MainComponent::importSettings()
                 mc.toast ("Imported " + f.getFileName(), 1);
             }));
     });
+}
+
+//==============================================================================
+// --menutest: every popup in turn (main menu, every ComboBox, the HW OUT driver / buffer menus), opened and dismissed.
+String MainComponent::menuStressStep (int step)
+{
+    if ((step & 1) == 1) { PopupMenu::dismissAllActiveMenus(); return "dismiss"; }
+    // everything that pops up a menu in the current mode: ComboBoxes and the device / driver / buffer pickers
+    Array<Component*> poppers;
+    std::function<void (Component&)> collect = [&] (Component& c)
+    {
+        for (auto* ch : c.getChildren())
+        {
+            if (! ch->isShowing()) continue;
+            if (auto* cb = dynamic_cast<ComboBox*> (ch)) { if (cb->getNumItems() > 0) poppers.add (cb); }
+            else if (dynamic_cast<SourceButton*> (ch) != nullptr) poppers.add (ch);
+            collect (*ch);
+        }
+    };
+    collect (*this);
+    const int n = poppers.size() + 3;
+    const int k = (step / 2) % n;
+    if (k == 0) { toolbar.menuBtn.triggerClick(); return "menu key"; }
+    if (k == 1) { showMenu(); return "main menu"; }
+    if (k == 2) { setMode (((step / 2) / n) % ToolbarComp::NumModes); return "mode " + String (mode) + " (" + String (poppers.size()) + " poppers)"; }
+    auto* p = poppers[k - 3];
+    if (auto* cb = dynamic_cast<ComboBox*> (p)) { cb->showPopup(); return "combo " + cb->getText() + " (" + String (cb->getNumItems()) + " items)"; }
+    if (auto* sb = dynamic_cast<SourceButton*> (p)) { sb->triggerClick(); return "picker " + sb->getName(); }
+    return "?";
 }

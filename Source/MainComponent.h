@@ -21,6 +21,7 @@ public:
     void drawTextEditorOutline (juce::Graphics&, int w, int h, juce::TextEditor&) override;
     void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int x, int y, int w, int h, bool vertical, int thumbStart, int thumbSize, bool over, bool down) override;
     void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
+    void preparePopupMenuWindow (juce::Component&) override;
     juce::Font getTextButtonFont (juce::TextButton&, int h) override { return Style::font (juce::jmin (13.5f, h * 0.5f), true); }
     juce::Font getComboBoxFont (juce::ComboBox&) override { return Style::font (13.5f); }
     juce::Font getPopupMenuFont() override { return Style::font (14.0f); }
@@ -359,6 +360,7 @@ public:
     void panic();   // stop the transport, every sound and preview; mute the mic
     void openDuck (juce::Component& from);
     void exportSettings();
+    juce::String menuStressStep (int step);   // --menutest: opens / closes every menu and dropdown in turn
     void importSettings();
     static inline juce::String startupNotice;   // shown as a toast once the window is up (safe mode, crash recovery)
     static inline int startupNoticeKind = 0;

@@ -3,6 +3,7 @@
 #include "SelfTest.h"
 #include "Style.h"
 #include "Anim.h"
+#include "CrashHandler.h"
 
 //==============================================================================
 // Intro: a power-on sequence on a brushed plate. The emblem's LED bars sweep up and the tile powers on with a glow,
@@ -348,11 +349,62 @@ public:
     {
         // test modes run headless next to a normal running copy
         const auto cmd = getCommandLineParameters();
-        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest");
+        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest");
     }
 
     void initialise (const juce::String& cmd) override
     {
+        {
+            // crash dumps (test runs write theirs next to their log, never into the real folder)
+            const bool test = moreThanOneInstanceAllowed();
+            CrashHandler::install ("VoxDeck " + getApplicationVersion() + " built " + juce::String (__DATE__) + " " + juce::String (__TIME__),
+                                   test ? juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("VoxDeck-test-crashes") : juce::File());
+        }
+        if (cmd.contains ("--crashtest"))
+        {
+            // --crashtest av|param|abort|terminate "<folder>": proves the dump handler works
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            for (auto& a : args) a = a.unquoted();
+            const auto kind = args[args.indexOf ("--crashtest") + 1];
+            CrashHandler::install ("crashtest", juce::File (args[args.indexOf ("--crashtest") + 2]));
+            if (kind == "param") { char buf[4]; strcpy_s (buf, 4, "too long for it"); }
+            else if (kind == "abort") std::abort();
+            else if (kind == "terminate") std::terminate();
+            else { volatile int* p = nullptr; *p = 1; }
+            quit();
+            return;
+        }
+        if (cmd.contains ("--menutest"))
+        {
+            // --menutest "<log>" [N]: a real desktop window (silent: no devices), every popup opened / dismissed N times
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            for (auto& a : args) a = a.unquoted();
+            menuLog = juce::File (args[args.indexOf ("--menutest") + 1]);
+            menuSteps = juce::jmax (2, args[args.indexOf ("--menutest") + 2].getIntValue());
+            if (menuSteps <= 2) menuSteps = 400;
+            CrashHandler::install ("menutest", menuLog.getParentDirectory());
+            auto session = menuLog.withFileExtension ("session.xml");
+            session.deleteFile();
+            Engine::sessionOverride = session;
+            Engine::safeOutputs = true;
+            Engine::noInputs = true;
+            MainComponent::headless = true;
+            offscreen = std::make_unique<MainComponent>();
+            offscreen->setSize (1280, 800);
+            offscreen->setTopLeftPosition (40, 40);
+            offscreen->addToDesktop (juce::ComponentPeer::windowAppearsOnTaskbar);
+            offscreen->setVisible (true);
+            menuLog.replaceWithText ("menutest start\r\n");
+            juce::Timer::callAfterDelay (3000, [this] { menuStep (0); });
+            return;
+        }
+        if (! moreThanOneInstanceAllowed())
+        {
+            // belt and braces on top of JUCE's own check: a named mutex per user session. A second copy
+            // (another exe name, a shortcut, a double click while loading) must never open the audio interface twice.
+            static juce::InterProcessLock single ("VoxDeck-single-instance");
+            if (! single.enter (0)) { quit(); return; }
+        }
         if (cmd.contains ("--make-icons"))
         {
             auto args = juce::StringArray::fromTokens (cmd, true);
@@ -686,7 +738,23 @@ public:
     std::unique_ptr<juce::Component> animProbe;
     struct AnimTicker : juce::Timer { AnimTicker() { startTimer (16); } void timerCallback() override { if (Animator::get().busy()) Animator::get().tick(); } };
     std::unique_ptr<AnimTicker> animTicker;
-    juce::File snapshotFile;
+    juce::File snapshotFile, menuLog;
+    int menuSteps = 400;
+    void menuStep (int i)
+    {
+        if (offscreen == nullptr) return;
+        if (i >= menuSteps)
+        {
+            juce::PopupMenu::dismissAllActiveMenus();
+            menuLog.appendText ("MENUTEST DONE " + juce::String (i) + " steps\r\n");
+            offscreen.reset();
+            quit();
+            return;
+        }
+        const auto what = offscreen->menuStressStep (i);
+        if (i < 40 || i % 50 == 0) menuLog.appendText (juce::String (i) + ": " + what + "\r\n");
+        juce::Timer::callAfterDelay ((i & 1) == 0 ? 120 : 40, [this, i] { menuStep (i + 1); });
+    }
     std::unique_ptr<MainComponent> offscreen;
     void shutdown() override
     {
