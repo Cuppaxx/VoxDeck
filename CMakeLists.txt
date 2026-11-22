@@ -108,7 +108,9 @@ target_sources(VoxDeck PRIVATE
     Source/MidiControl.cpp
     Source/RemoteApi.cpp
     Source/ControlUi.cpp
-    Source/ControlTest.cpp)
+    Source/ControlTest.cpp
+    Source/SetupWizard.cpp
+    Source/Tour.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 

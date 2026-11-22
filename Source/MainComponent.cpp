@@ -3493,13 +3493,71 @@ MainComponent::MainComponent()
     loadUiState();
     startTimerHz (30);
 
+    installWizardHooks();
+    const bool wizardShowing = Guide::attach (*this, hadSession);   // SetupWizard.cpp: first-run wizard (or --setup-wizard) + missing tooltips
     if (! hadSession)
     {
         engine.monitorMode = 1;   // new users: hear yourself through the zero-latency part of the chain
-        MessageManager::callAsync ([this] { firstRunSetup(); });
+        if (! wizardShowing) MessageManager::callAsync ([this] { firstRunSetup(); });   // the wizard does this job when it's up
     }
-    else if (! problems.isEmpty())
+    else if (! problems.isEmpty() && ! wizardShowing)
         MessageManager::callAsync ([this, problems] { showReport ("Audio device problems", problems); });
+}
+
+// The setup wizard was written against stubs; these connect it to the real engine (any interface, per-app capture).
+void MainComponent::installWizardHooks()
+{
+    AudioIfaceHooks::inputChannelNames = [] (Engine& e) { return e.inputChannelNames(); };
+    AudioIfaceHooks::outputChannelNames = [] (Engine& e) { return e.outputChannelNames(); };
+    AudioIfaceHooks::setMicChannels = [] (Engine& e, int first, bool stereo)
+    {
+        auto& d = e.devices;
+        d.micInA = jmax (0, first); d.micInAName = {};
+        d.micInB = d.micInA + 1;    d.micInBName = {};
+        d.micChannels = stereo ? 2 : 0;
+        e.applyDevices();
+        return true;
+    };
+    AudioIfaceHooks::setA1Pair = [] (Engine& e, int first)
+    {
+        e.devices.outPair = jmax (0, first); e.devices.outPairName = {};
+        e.applyDevices();
+        return true;
+    };
+    // the mic's own raw input (before the chain): the channel(s) the mic currently uses
+    AudioIfaceHooks::micPeak = [] (Engine& e, int, bool) { return Decibels::decibelsToGain (e.safety.rawPeakDb.load(), -100.0f); };
+    AudioIfaceHooks::bufferLocked = [] (Engine& e) { return e.bufferLocked.load() || e.rateLocked.load(); };
+    AudioIfaceHooks::showControlPanel = [] (Engine& e) { if (! e.hasDriverPanel()) return false; e.showDriverPanel(); return true; };
+
+    AppSourceHooks::listApps = []
+    {
+        std::vector<AppSourceHooks::App> out;
+        if (! AppCap::isSupported()) return out;
+        for (auto& s : AppCap::listSessions())
+        {
+            if (s.pid == AppCap::selfPid()) continue;
+            AppSourceHooks::App a;
+            a.name = s.displayName.isNotEmpty() ? s.displayName : s.exe;
+            a.exe = s.exe; a.device = s.devices.joinIntoString (", "); a.active = s.active;
+            out.push_back (a);
+        }
+        return out;
+    };
+    AppSourceHooks::assignApp = [] (Engine& e, int app, const AppSourceHooks::App& a)
+    {
+        if (! AppCap::isSupported() || app < 0 || app >= NumApps) return false;
+        e.devices.apps[app].targets = { AppCap::Target { a.exe, {} } };
+        e.setAppSourceType (app, AppCap::SourceApps);
+        e.applyDevices();
+        return true;
+    };
+    AppSourceHooks::assignEverythingElse = [] (Engine& e, int app)
+    {
+        if (! AppCap::isSupported() || app < 0 || app >= NumApps) return false;
+        e.setAppSourceType (app, AppCap::SourceEverything);
+        e.applyDevices();
+        return true;
+    };
 }
 
 MainComponent::~MainComponent()
@@ -3875,6 +3933,13 @@ void MainComponent::showMenu()
     m.addSeparator();
     m.addItem (5, "Keyboard shortcuts  (?)");
     m.addItem (14, "Panic: stop everything, mute mic  (F12)");
+    m.addItem (40, "Run setup again...");
+    {
+        PopupMenu help;
+        help.addItem (41, "Take the tour");
+        help.addItem (42, "Open the setup guide");
+        m.addSubMenu ("Help", help);
+    }
     m.addSeparator();
     m.addItem (15, "Export settings...");
     m.addItem (16, "Import settings...");
@@ -3915,6 +3980,9 @@ void MainComponent::showMenu()
         else if (r == 13) { engine.funSounds = ! engine.funSounds; saveUiState(); engine.markDirty(); }
         else if (r == 11) { engine.minimiseToTray = ! engine.minimiseToTray; saveUiState(); engine.markDirty(); }
         else if (r == 5) showShortcuts();
+        else if (r == 40) Guide::openWizard (*this);
+        else if (r == 41) Guide::openTour (*this);
+        else if (r == 42) Guide::openGuideFile();
     });
 }
 
@@ -4871,6 +4939,7 @@ void MainComponent::saveUiState()
     x->setAttribute ("metroAccent", engine.metro.accent.load());
     x->setAttribute ("metroCountIn", engine.metroCountIn.load());
     x->setAttribute ("metroOnlyRec", engine.metroOnlyRec.load());
+    Guide::writeUiState (*x);   // wizardDone / tourDone
     engine.uiState = std::move (x);
 }
 

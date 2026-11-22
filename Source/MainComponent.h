@@ -8,6 +8,7 @@
 #include "MicPresets.h"
 #include "ExtrasUi.h"
 #include "ControlUi.h"
+#include "SetupWizard.h"
 
 class VoxLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -414,6 +415,7 @@ public:
     // Every part of the app (wizard, tour, mic coach, plugin notices...) shows its tips through this.
     bool tip (const juce::String& id, Tips::Category, const juce::String& text, int kind = 0, double seconds = 5.0);
     void openTipsSettings (int highlightCategory = -1);
+    static void installWizardHooks();
     juce::Image renderTipsSettings (int highlightCategory);   // snapshots
     static inline juce::String startupNoticeId;
     void showShortcuts();
@@ -497,6 +499,10 @@ public:
     void setMode (int m);
     void setDeckOpen (bool);
     void settleLayout() { drawerShown = drawerOn ? 1.0f : 0.0f; resized(); }   // snapshots: skip the slide
+    int currentMode() const { return mode; }
+    bool deckIsOpen() const { return deckOpen; }
+    bool browserIsOn() const { return browserOn; }
+    bool drawerIsOn() const { return drawerOn; }
 private:
     bool browserOn = true, fxOn = true, mixerOn = true;
     bool recArmed = false;
