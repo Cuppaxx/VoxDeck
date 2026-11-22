@@ -55,6 +55,7 @@ target_sources(VoxDeck PRIVATE
     Source/ClipThat.cpp
     Source/Scenes.cpp
     Source/MicSafety.cpp
+    Source/ExtrasUi.cpp
     Source/ExtrasTest.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)

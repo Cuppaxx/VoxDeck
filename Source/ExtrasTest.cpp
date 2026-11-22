@@ -71,6 +71,13 @@ bool runExtrasSelfTest (Engine& engine, const std::function<void (const String&)
         check ("-26 dBFS sine", rq.ok && std::abs (rq.lufs + 26.0f) < 0.2f, String (rq.lufs, 2) + " LUFS");
         check ("-6 dBFS sine", rl.ok && std::abs (rl.lufs + 6.0f) < 0.2f, String (rl.lufs, 2));
         check ("mono plays as dual-mono", rm.ok && std::abs (rm.lufs + 20.0f) < 0.2f, String (rm.lufs, 2));
+        {
+            auto longFile = writeSine (tmp.getChildFile ("long.wav"), sr, 120.0, 220.0, -20.0);
+            const double t0 = Time::getMillisecondCounterHiRes();
+            const auto rr = Loudness::analyse (longFile, fm);
+            const double ms = Time::getMillisecondCounterHiRes() - t0;
+            check ("analysis speed", rr.ok && ms < 4000.0, "120 s of stereo audio in " + String (ms, 0) + " ms");
+        }
         check ("true peak sees between samples", ri.ok && std::abs (ri.truePeakDb + 6.02f) < 0.35f, String (ri.truePeakDb, 2) + " dBTP vs -6.02 (sample peak -9.0)");
         const float gQ = Loudness::gainDb (rq.lufs, rq.truePeakDb, -18.0f), gL = Loudness::gainDb (rl.lufs, rl.truePeakDb, -18.0f), gP = Loudness::gainDb (rp.lufs, rp.truePeakDb, -18.0f);
         check ("quiet pad boosted to -18", std::abs (gQ - 8.0f) < 0.25f, "+" + String (gQ, 2) + " dB");

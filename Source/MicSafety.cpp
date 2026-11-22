@@ -131,7 +131,7 @@ CoachHint LevelCoach::update (double nowMs, const Inputs& in)
     {
         quietAccum = 0.0;
         emit (CoachHint::TooQuiet, in.autoLevelOn ? CoachHint::RaiseMicFader : CoachHint::AutoLevelOn,
-              "You're quiet on Discord (" + juce::String (in.b1ShortLufs, 0) + " LUFS, aim for about -18 to -16).",
+              "You're quiet on Discord (" + juce::String (juce::roundToInt (in.b1ShortLufs)) + " LUFS, aim for about -18 to -16).",
               in.autoLevelOn ? "MIC FADER +6 dB" : "TURN ON AUTO-LEVEL");
         return h;
     }

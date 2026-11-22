@@ -58,6 +58,8 @@ public:
     static constexpr float normCeilingDb = -1.0f;       // true-peak ceiling for the normalised pad
     float normGainDb (const Pad&);                      // message thread: 0 when off / excluded / not analysed yet / silent
     float effectiveGain (const Pad& p) { return p.gain * juce::Decibels::decibelsToGain (normGainDb (p)); }
+    void markNormalizeDirty() { normDirty = true; }      // the pad list / a file changed: the 20 Hz timer queues what needs analysing (once per batch)
+    bool normDirty = false;
     void refreshNormalize();                            // pad list changed or normalize switched: queue what isn't analysed, re-apply to playing pads
     std::function<void()> onNormalizeChanged;           // an analysis result arrived (the owner marks the session dirty)
     int normSeenGeneration = 0;

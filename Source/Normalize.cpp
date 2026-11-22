@@ -51,8 +51,10 @@ void Analyser::processPeaks (bool flush)
         for (auto& h : hist)
         {
             const float* x = h.data() + c - (taps - 1);
-            samplePeak = juce::jmax (samplePeak, std::abs (h[c]));
-            truePeak = juce::jmax (truePeak, std::abs (h[c]));
+            const float a0 = std::abs (h[c]), a1 = std::abs (h[c + 1]);
+            samplePeak = juce::jmax (samplePeak, a0);
+            truePeak = juce::jmax (truePeak, a0);
+            if (juce::jmax (a0, a1) < 0.25f * truePeak) continue;   // far below the peak so far: the samples between can't beat it (saves ~90 % of the work)
             for (int p = 0; p < 3; ++p)
             {
                 float y = 0.0f;
@@ -194,6 +196,15 @@ bool PadNormalizer::lookup (const juce::File& f, Entry& out)
     }
     notify();
     return false;
+}
+
+bool PadNormalizer::peek (const juce::File& f, Entry& out) const
+{
+    const juce::ScopedLock sl (lock);
+    auto it = cache.find (keyFor (f));
+    if (it == cache.end() || ! entryValid (it->second, f)) return false;
+    out = it->second;
+    return out.ok;
 }
 
 void PadNormalizer::progress (int& done, int& total) const

@@ -395,7 +395,7 @@ namespace
             g.setFont (fl (8.5f, true));
             const int bw = (int) GlyphArrangement::getStringWidth (g.getCurrentFont(), badge) + 8;
             auto b = Rectangle<float> ((float) (w - bw - 4), (h - 13) * 0.5f, (float) bw, 13.0f);
-            const auto col = badge == "PAD" ? Theme::accent2 : badge == "MIC" ? Theme::accent : badge == "APPS" ? Colour (0xff9b7be0) : Theme::good;
+            const auto col = badge == "CLIP" ? Theme::danger.brighter (0.1f) : badge == "PAD" ? Theme::accent2 : badge == "MIC" ? Theme::accent : badge == "APPS" ? Colour (0xff9b7be0) : Theme::good;
             g.setColour (Colours::black.withAlpha (0.7f)); g.fillRoundedRectangle (b, 2.0f);
             g.setColour (col.withAlpha (0.18f)); g.fillRoundedRectangle (b.reduced (1.0f), 1.5f);
             g.setColour (col); g.drawText (badge, b, Justification::centred);
@@ -439,6 +439,7 @@ namespace
     String badgeFor (const File& f)
     {
         const auto n = f.getFileName();
+        if (n.startsWith ("Clip ")) return "CLIP";   // CLIP THAT
         if (n.contains ("(pad)") || n.contains ("(lab)")) return "PAD";
         if (n.contains ("(edit)")) return "EDIT";
         if (n.startsWith ("Play Area")) return "PLAY";
@@ -2162,7 +2163,9 @@ MiniMixerBar::MiniMixerBar (Engine& e) : engine (e)
     stopAll.setColour (TextButton::buttonColourId, Theme::danger.darker (0.55f));
     stopAll.setTooltip ("Stop every sound, the Play Area and previews");
     stopAll.onClick = [this] { engine.soundboard.stopAll(); engine.lab.stopAll(); };
-    addAndMakeVisible (expand); addAndMakeVisible (micMute); addAndMakeVisible (stopAll);
+    clipBtn.setTooltip ("CLIP THAT: save the last seconds of what you and your friends hear (Ctrl+Shift+C by default)");
+    clipBtn.onClick = [this] { if (onClip) onClip(); };
+    addAndMakeVisible (expand); addAndMakeVisible (micMute); addAndMakeVisible (stopAll); addAndMakeVisible (clipBtn);
 }
 
 void MiniMixerBar::tick()
@@ -2178,6 +2181,20 @@ void MiniMixerBar::tick()
     }
     const bool m = engine.strips[StripMic].mute.load();
     if (micMute.getToggleState() != m) micMute.setToggleState (m, dontSendNotification);
+    {
+        // MIC SAFETY: talking while muted -> the key pulses red
+        const bool tm = engine.safety.talkingMuted.load();
+        if (tm)
+        {
+            const float ph = 0.5f + 0.5f * std::sin (Time::getMillisecondCounter() * 0.0105f);
+            const auto c = Theme::danger.interpolatedWith (Colours::white, 0.4f * ph);
+            micMute.setColour (TextButton::buttonOnColourId, c);
+            micMute.setColour (TextButton::buttonColourId, c.darker (0.25f));
+            micMute.setButtonText (micMute.getWidth() >= 110 ? "YOU'RE MUTED!" : "MUTED!");
+        }
+        else if (micPulse) { micMute.setColour (TextButton::buttonOnColourId, Theme::danger); micMute.removeColour (TextButton::buttonColourId); micMute.setButtonText ("MIC MUTE"); }
+        micPulse = tm;
+    }
     if (changed) repaint();
 }
 
@@ -2187,7 +2204,7 @@ void MiniMixerBar::paint (Graphics& g)
     Style::surface (g, r, 10.0f);
     auto m = getLocalBounds().reduced (12, 6);
     m.removeFromLeft (expand.getRight() - getX() + 10);
-    m.removeFromRight (micMute.getWidth() + 16);
+    m.removeFromRight (getWidth() - clipBtn.getX() + 6);
     const int w = m.getWidth() / NumBuses;
     for (int b = 0; b < NumBuses; ++b)
     {
@@ -2211,4 +2228,6 @@ void MiniMixerBar::resized()
     micMute.setBounds (r.removeFromRight (96));
     r.removeFromRight (4);
     stopAll.setBounds (r.removeFromRight (90));
+    r.removeFromRight (4);
+    clipBtn.setBounds (r.removeFromRight (64));
 }

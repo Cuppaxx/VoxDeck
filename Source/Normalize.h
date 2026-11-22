@@ -87,6 +87,7 @@ public:
     // message thread
     void setWanted (const std::vector<juce::File>& files, bool analyse = true);   // the pads' files: queues the ones without a valid entry
     bool lookup (const juce::File&, Entry& out);                     // a valid cached result (size + mtime match); else queues it
+    bool peek (const juce::File&, Entry& out) const;                 // same, never queues (tooltips)
     void progress (int& done, int& total) const;                     // "analysed 212/449"
     bool busy() const;
     void clear();                                                    // forget everything (tests)

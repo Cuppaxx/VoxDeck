@@ -72,6 +72,7 @@ void Soundboard::addPad (Pad p)
 {
     p.uid = nextUid++;
     pads.push_back (std::move (p));
+    markNormalizeDirty();
     if (onChange) onChange();
 }
 
@@ -261,6 +262,7 @@ void Soundboard::refreshNormalize()
 
 void Soundboard::timerCallback()
 {
+    if (normDirty) { normDirty = false; refreshNormalize(); }
     if (const int g = normalizer.generation.load(); g != normSeenGeneration)
     {
         normSeenGeneration = g;
