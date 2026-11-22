@@ -5070,6 +5070,7 @@ void MainComponent::loadUiState()
         }
         rackW = jlimit (260, 900, x->getIntAttribute ("rackW", rackW));
         drawerH = jlimit (200, 900, x->getIntAttribute ("drawerH", drawerH));
+        if (drawerH == 340) drawerH = 290;   // the old default: the compact Play Area needs less, the playlist gets it
         browserOn = x->getBoolAttribute ("browser", browserOn);
         mixerOn = x->getBoolAttribute ("mixer", mixerOn);
         fxOn = x->getBoolAttribute ("fx", fxOn);

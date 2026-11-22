@@ -675,7 +675,7 @@ void PlayAreaComp::timerCallback()
 void PlayAreaComp::paint (Graphics& g)
 {
     Style::surface (g, getLocalBounds().toFloat().reduced (3.5f, 3.0f).withTrimmedBottom (3.0f), 14.0f);
-    if (keysBtn.getToggleState())
+    if (keysBtn.getToggleState() && piano->isVisible())
     {
         g.setColour (Theme::accent2);
         g.setFont (paFont (11.5f, true));
@@ -711,42 +711,80 @@ void PlayAreaComp::resized()
     }
 
     r.removeFromTop (6);
-    auto pianoArea = r.removeFromBottom (jlimit (54, 80, r.getHeight() / 6));
-    r.removeFromBottom (18);
-    auto knobRow = r.removeFromBottom (92);
-    r.removeFromBottom (6);
+
+    // knobs + piano. A short drawer (the usual case with the mixer and playlist showing) puts them side by side,
+    // so the waveform keeps real room; a tall one stacks them full width.
+    // Whatever the size, the waveform and the transport row always keep their room; the piano is the first thing to go
+    // (the typing keyboard still plays without it).
+    const int nk = knobs.size();
+    const int avail = r.getHeight(), transportH = 36, minWave = 64;
+    const bool sideBySide = avail < 400 && r.getWidth() >= nk * 50 + 14 + 340;
+    Rectangle<int> knobRow, pianoArea;
+    bool showPiano = true;
+    if (sideBySide)
+    {
+        const int bh = jlimit (60, 112, jmin (jmax (84, avail * 36 / 100), avail - transportH - minWave - 8));
+        auto bottom = r.removeFromBottom (bh);
+        r.removeFromBottom (8);
+        const int kw = jlimit (50, 74, (bottom.getWidth() - 14 - 560) / nk);
+        knobRow = bottom.removeFromLeft (kw * nk);
+        bottom.removeFromLeft (14);
+        pianoArea = bottom.withTrimmedTop (16);   // the "typing keyboard on" note sits just above the keys
+    }
+    else
+    {
+        const int pianoH = jlimit (54, 80, avail / 6);
+        showPiano = avail - transportH - minWave - 92 - 6 >= pianoH + 18;
+        if (showPiano) { pianoArea = r.removeFromBottom (pianoH); r.removeFromBottom (18); }
+        knobRow = r.removeFromBottom (jlimit (64, 92, avail - transportH - minWave - 6));
+        r.removeFromBottom (6);
+    }
+    piano->setVisible (showPiano);
     auto transport = r.removeFromBottom (30);
     r.removeFromBottom (6);
 
     wave->setBounds (r);
     statusLabel.setBounds (r.getX() + 6, r.getY() + 4, jmin (r.getWidth() - 12, 520), 18);
 
-    // transport keys, then the preset keys if they fit (at least 64 px each), else one PRESETS menu key
-    const int presetsWanted = presets.size() * 68;
-    const bool roomForPresets = transport.getWidth() - (6 * 88 + 144 + 114 + 14) >= presetsWanted;
-    const int tw = roomForPresets ? 84 : juce::jmin (84, (transport.getWidth() - 140 - 114 - 110 - 8 * 4) / 6);
-    tapeBtn.setButtonText (tw < 80 ? "TAPE" : "TAPE STOP");
-    fullBtn.setButtonText (tw < 80 ? "FULL" : "FULL LENGTH");
-    revBtn.setButtonText (tw < 70 ? "REV" : "REVERSE");
-    for (auto* b : { &playBtn, &stopBtn, &loopBtn, &revBtn, &tapeBtn, &fullBtn })
+    // transport keys sized to their names (short names when it's tight), then the preset keys if they all fit
+    // at their natural width, else one PRESETS menu key. Nothing gets squeezed until the text touches the edges.
+    const auto keyFont = Style::font (13.5f, true);
+    auto textW = [&] (const TextButton& b) { return roundToInt (GlyphArrangement::getStringWidth (keyFont, b.getButtonText())) + 24; };
+    TextButton* tkeys[] = { &playBtn, &stopBtn, &loopBtn, &revBtn, &tapeBtn, &fullBtn, &keysBtn, &followBtn };
+    auto shortNames = [&] (bool s)
     {
-        b->setBounds (transport.removeFromLeft (tw)); transport.removeFromLeft (4);
+        revBtn.setButtonText (s ? "REV" : "REVERSE");
+        tapeBtn.setButtonText (s ? "TAPE" : "TAPE STOP");
+        fullBtn.setButtonText (s ? "FULL" : "FULL LENGTH");
+        keysBtn.setButtonText (s ? "KEYBOARD" : "TYPING KEYBOARD");
+        followBtn.setButtonText (s ? "FOLLOW" : "FOLLOW RACK");
+    };
+    auto keysWidth = [&] { int w = 0; for (auto* b : tkeys) w += textW (*b) + 4; return w + 8; };
+    int presetsWidth = 0;
+    for (auto* b : presets) presetsWidth += textW (*b) + 4;
+
+    shortNames (false);
+    if (keysWidth() + presetsWidth > transport.getWidth()) shortNames (true);
+    const bool roomForPresets = keysWidth() + presetsWidth <= transport.getWidth();
+    const int menuW = textW (presetMenu);
+    const float k = jmin (1.0f, (float) (transport.getWidth() - (roomForPresets ? presetsWidth : menuW + 10)) / (float) keysWidth());
+    for (auto* b : tkeys)
+    {
+        b->setBounds (transport.removeFromLeft (roundToInt (textW (*b) * k)));
+        transport.removeFromLeft (b == &followBtn ? 12 : 4);
     }
-    keysBtn.setBounds (transport.removeFromLeft (140));
-    transport.removeFromLeft (4);
-    followBtn.setBounds (transport.removeFromLeft (110));
-    transport.removeFromLeft (10);
     presetMenu.setVisible (! roomForPresets);
     for (auto* b : presets) b->setVisible (roomForPresets);
     if (roomForPresets)
     {
-        const int pw = jmax (60, (transport.getWidth() - (presets.size() - 1) * 4) / presets.size());
-        for (auto* b : presets) { b->setBounds (transport.removeFromLeft (pw)); transport.removeFromLeft (4); }
+        // spare room is shared out, a little each, so the group reads as one row of equal-feeling keys
+        const int extra = jmin (28, jmax (0, transport.getWidth() - presetsWidth) / presets.size());
+        for (auto* b : presets) { b->setBounds (transport.removeFromLeft (textW (*b) + extra)); transport.removeFromLeft (4); }
     }
-    else presetMenu.setBounds (transport.removeFromLeft (jmin (120, transport.getWidth())));
+    else presetMenu.setBounds (transport.removeFromLeft (jmin (menuW + 10, transport.getWidth())));
 
-    const int kw = knobRow.getWidth() / knobs.size();
-    for (auto* k : knobs) k->setBounds (knobRow.removeFromLeft (kw).reduced (4, 0));
+    const int kw = knobRow.getWidth() / jmax (1, nk);
+    for (auto* kn : knobs) kn->setBounds (knobRow.removeFromLeft (kw).reduced (sideBySide ? 2 : 4, 0));
 
     piano->setBounds (pianoArea);
 }

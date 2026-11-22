@@ -498,7 +498,7 @@ private:
     void applyMode();                              // derive panes from the mode and lay them out
     // FL-style workspace: playlist in the middle, channel rack docked beside it, Play Area as a bottom drawer
     bool plOn = true, rackOn = false, drawerOn = false;
-    int rackW = 380, drawerH = 340;
+    int rackW = 380, drawerH = 290;
     float drawerShown = 0.0f;   // 0..1, the drawer slides
     class SplitBar;
     std::unique_ptr<SplitBar> rackSplit, drawerSplit;
