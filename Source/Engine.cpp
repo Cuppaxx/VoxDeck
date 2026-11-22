@@ -690,45 +690,19 @@ static bool is64BitDll (const juce::File& f)
     return machine == 0x8664;
 }
 
-// FL wraps a VST2 plugin's own chunk as: int32 -9, int32 -499, u8, u32 size, 8 bytes, <chunk>.
-// JUCE restores VST2 state from an .fxb/.fxp image, so splice FL's chunk into one.
-static bool applyVst2Chunk (juce::AudioProcessor& p, const juce::MemoryBlock& blob)
-{
-    auto* b = (const juce::uint8*) blob.getData();
-    if (blob.getSize() < 21 || (int) juce::ByteOrder::littleEndianInt (b) != -9) return false;
-    const auto size = (size_t) juce::ByteOrder::littleEndianInt (b + 9);
-    if (size == 0 || 21 + size > blob.getSize()) return false;
-
-    juce::MemoryBlock cur;
-    p.getStateInformation (cur);
-    auto* c = (const char*) cur.getData();
-    if (cur.getSize() < 60 || std::memcmp (c, "CcnK", 4) != 0) return false;
-    const bool bank = std::memcmp (c + 8, "FBCh", 4) == 0;
-    const bool prog = std::memcmp (c + 8, "FPCh", 4) == 0;
-    if (! bank && ! prog) return false;
-    const size_t hdr = bank ? 160 : 60;
-    if (cur.getSize() < hdr) return false;
-
-    juce::MemoryBlock out (cur.getData(), hdr);
-    out.append (b + 21, size);
-    auto* o = (juce::uint8*) out.getData();
-    const auto total = (juce::uint32) (out.getSize() - 8);
-    o[4] = (juce::uint8) (total >> 24); o[5] = (juce::uint8) (total >> 16); o[6] = (juce::uint8) (total >> 8); o[7] = (juce::uint8) total;
-    const auto cs = (juce::uint32) size;
-    o[hdr - 4] = (juce::uint8) (cs >> 24); o[hdr - 3] = (juce::uint8) (cs >> 16); o[hdr - 2] = (juce::uint8) (cs >> 8); o[hdr - 1] = (juce::uint8) cs;
-    p.setStateInformation (out.getData(), (int) out.getSize());
-    return true;
-}
-
-std::shared_ptr<FxSlot> Engine::slotFromFl (const FlpImport::Slot& s, FxChain& chain, juce::StringArray& notes)
+std::shared_ptr<FxSlot> Engine::slotFromFl (const FlpImport::Slot& s, FxChain& chain, juce::StringArray& notes, FlpImport::Outcome* outcome)
 {
     const juce::String state = s.enabled ? "on" : "off";
+    FlpImport::Outcome dummy;
+    auto& out = outcome != nullptr ? *outcome : dummy;
+    out = FlpImport::Outcome::Skipped;
 
     if (s.internalName == "VoxDeck Gain")
     {
         auto slot = chain.makeGainSlot (s.gainDb);
         slot->name = s.insert == 0 ? "Master fader (FL)" : "Insert " + juce::String (s.insert) + " fader (FL)";
         notes.add (slot->name + ": " + (s.gainDb >= 0 ? "+" : "") + juce::String (s.gainDb, 1) + " dB, same level as in FL");
+        out = FlpImport::Outcome::Gain;
         return slot;
     }
     if (s.internalName == "Effector")
@@ -744,6 +718,7 @@ std::shared_ptr<FxSlot> Engine::slotFromFl (const FlpImport::Slot& s, FxChain& c
         slot->enabled = false;
         slot->mix = s.mix;
         notes.add ("Effector (was " + state + " in FL): added switched OFF - FL Effector settings can't be read reliably; turn it on and set it by ear");
+        out = FlpImport::Outcome::EffectorOff;
         return slot;
     }
     if (s.internalName != "Fruity Wrapper")
@@ -791,7 +766,7 @@ std::shared_ptr<FxSlot> Engine::slotFromFl (const FlpImport::Slot& s, FxChain& c
     juce::String err;
     auto slot = chain.makePluginSlot (d, err);
     slot->enabled = s.enabled; slot->mix = s.mix;
-    if (slot->proc == nullptr) { notes.add (name + ": " + slot->loadError); return slot; }
+    if (slot->proc == nullptr) { notes.add (name + ": " + slot->loadError); out = FlpImport::Outcome::LoadFailed; return slot; }
 
     if (s.isVst3 && s.vst3Component.getSize() > 0)
     {
@@ -803,18 +778,22 @@ std::shared_ptr<FxSlot> Engine::slotFromFl (const FlpImport::Slot& s, FxChain& c
         juce::AudioProcessor::copyXmlToBinary (st, mb);
         slot->proc->setStateInformation (mb.getData(), (int) mb.getSize());
         notes.add (name + " (" + state + "): exact settings imported");
+        out = FlpImport::Outcome::Exact;
     }
-    else if (! s.isVst3 && ! substituted && applyVst2Chunk (*slot->proc, s.vst2Blob))
+    else if (! s.isVst3 && ! substituted && FlpImport::applyVst2Chunk (*slot->proc, s.vst2Blob))
     {
         notes.add (name + " (" + state + "): exact settings imported (VST2)");
+        out = FlpImport::Outcome::Exact;
     }
     else if (substituted)
     {
         notes.add (name + " (" + state + "): loaded the VST3 version with default settings - set it once");
+        out = FlpImport::Outcome::Substituted;
     }
     else
     {
         notes.add (name + " (" + state + "): loaded with default settings");
+        out = FlpImport::Outcome::Defaults;
     }
     slot->name = name;
     return slot;

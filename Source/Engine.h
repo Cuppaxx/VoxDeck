@@ -142,7 +142,7 @@ public:
 
     // FL import
     juce::StringArray importFlp (const FlpImport::Project&, bool chains, bool sounds);
-    std::shared_ptr<FxSlot> slotFromFl (const FlpImport::Slot&, FxChain& chain, juce::StringArray& notes);
+    std::shared_ptr<FxSlot> slotFromFl (const FlpImport::Slot&, FxChain& chain, juce::StringArray& notes, FlpImport::Outcome* outcome = nullptr);
 
     // persistence
     juce::File sessionFile() const;

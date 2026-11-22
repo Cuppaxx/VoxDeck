@@ -5,8 +5,6 @@ namespace FlpImport
 {
 namespace
 {
-    struct Event { int id; juce::uint32 value; const juce::uint8* data; size_t size; };
-
     juce::String text (const juce::uint8* d, size_t n)
     {
         if (n == 0) return {};
@@ -21,41 +19,47 @@ namespace
         return (nul >= 0 ? s.substring (0, nul) : s).trim();
     }
 
-    bool parseEvents (const juce::MemoryBlock& file, std::vector<Event>& out, juce::String& err)
-    {
-        auto* p = (const juce::uint8*) file.getData();
-        const size_t size = file.getSize();
-        if (size < 22 || std::memcmp (p, "FLhd", 4) != 0) { err = "Not an FL Studio project"; return false; }
-        const auto hl = juce::ByteOrder::littleEndianInt (p + 4);
-        size_t pos = 8 + hl;
-        if (pos + 8 > size || std::memcmp (p + pos, "FLdt", 4) != 0) { err = "FL project data chunk missing"; return false; }
-        const size_t dl = juce::ByteOrder::littleEndianInt (p + pos + 4);
-        pos += 8;
-        const size_t end = juce::jmin (size, pos + dl);
-        while (pos < end)
-        {
-            const int id = p[pos++];
-            Event e { id, 0, nullptr, 0 };
-            if (id < 64)       { if (pos + 1 > end) break; e.value = p[pos]; pos += 1; }
-            else if (id < 128) { if (pos + 2 > end) break; e.value = juce::ByteOrder::littleEndianShort (p + pos); pos += 2; }
-            else if (id < 192) { if (pos + 4 > end) break; e.value = juce::ByteOrder::littleEndianInt (p + pos); pos += 4; }
-            else
-            {
-                size_t len = 0; int shift = 0;
-                while (pos < end)
-                {
-                    const auto b = p[pos++];
-                    len |= (size_t) (b & 0x7f) << shift; shift += 7;
-                    if ((b & 0x80) == 0) break;
-                }
-                if (pos + len > end) break;
-                e.data = p + pos; e.size = len; pos += len;
-            }
-            out.push_back (e);
-        }
-        return true;
-    }
+}
 
+juce::String eventText (const juce::uint8* d, size_t n) { return text (d, n); }
+
+bool parseEvents (const juce::MemoryBlock& file, std::vector<Event>& out, juce::String& err)
+{
+    auto* p = (const juce::uint8*) file.getData();
+    const size_t size = file.getSize();
+    if (size < 22 || std::memcmp (p, "FLhd", 4) != 0) { err = "Not an FL Studio project"; return false; }
+    const auto hl = juce::ByteOrder::littleEndianInt (p + 4);
+    size_t pos = 8 + hl;
+    if (pos + 8 > size || std::memcmp (p + pos, "FLdt", 4) != 0) { err = "FL project data chunk missing"; return false; }
+    const size_t dl = juce::ByteOrder::littleEndianInt (p + pos + 4);
+    pos += 8;
+    const size_t end = juce::jmin (size, pos + dl);
+    while (pos < end)
+    {
+        const int id = p[pos++];
+        Event e { id, 0, nullptr, 0 };
+        if (id < 64)       { if (pos + 1 > end) break; e.value = p[pos]; pos += 1; }
+        else if (id < 128) { if (pos + 2 > end) break; e.value = juce::ByteOrder::littleEndianShort (p + pos); pos += 2; }
+        else if (id < 192) { if (pos + 4 > end) break; e.value = juce::ByteOrder::littleEndianInt (p + pos); pos += 4; }
+        else
+        {
+            size_t len = 0; int shift = 0;
+            while (pos < end)
+            {
+                const auto b = p[pos++];
+                len |= (size_t) (b & 0x7f) << shift; shift += 7;
+                if ((b & 0x80) == 0) break;
+            }
+            if (pos + len > end) break;
+            e.data = p + pos; e.size = len; pos += len;
+        }
+        out.push_back (e);
+    }
+    return true;
+}
+
+namespace
+{
     // VST wrapper data: u32 type, then records of (u32 id, u64 size, bytes)
     std::map<int, juce::MemoryBlock> vstRecords (const juce::uint8* d, size_t n)
     {
@@ -79,38 +83,42 @@ namespace
         return it == r.end() ? juce::String() : text ((const juce::uint8*) it->second.getData(), it->second.getSize());
     }
 
-    void fillVst (Slot& s, const juce::uint8* d, size_t n)
+}
+
+void fillVst (Slot& s, const juce::uint8* d, size_t n)
+{
+    auto r = vstRecords (d, n);
+    s.vstName = recText (r, 54);
+    s.vstPath = recText (r, 55);
+    s.vendor  = recText (r, 56);
+    s.isVst3  = r.count (52) > 0;
+    auto st = r.find (53);
+    if (st == r.end()) return;
+    auto* b = (const juce::uint8*) st->second.getData();
+    const size_t bn = st->second.getSize();
+    if (s.isVst3)
     {
-        auto r = vstRecords (d, n);
-        s.vstName = recText (r, 54);
-        s.vstPath = recText (r, 55);
-        s.vendor  = recText (r, 56);
-        s.isVst3  = r.count (52) > 0;
-        auto st = r.find (53);
-        if (st == r.end()) return;
-        auto* b = (const juce::uint8*) st->second.getData();
-        const size_t bn = st->second.getSize();
-        if (s.isVst3)
+        // FL VST3 state: 80-byte header, then (u32 id, u64 size) records; 3 = component, 2 = controller
+        size_t i = 80;
+        while (i + 12 <= bn)
         {
-            // FL VST3 state: 80-byte header, then (u32 id, u64 size) records; 3 = component, 2 = controller
-            size_t i = 80;
-            while (i + 12 <= bn)
-            {
-                const int id = (int) juce::ByteOrder::littleEndianInt (b + i);
-                const auto sz = (size_t) juce::ByteOrder::littleEndianInt64 (b + i + 4);
-                i += 12;
-                if (sz > bn - i) break;
-                if (id == 3) s.vst3Component = juce::MemoryBlock (b + i, sz);
-                if (id == 2) s.vst3Controller = juce::MemoryBlock (b + i, sz);
-                i += sz;
-            }
-        }
-        else
-        {
-            s.vst2Blob = st->second;
+            const int id = (int) juce::ByteOrder::littleEndianInt (b + i);
+            const auto sz = (size_t) juce::ByteOrder::littleEndianInt64 (b + i + 4);
+            i += 12;
+            if (sz > bn - i) break;
+            if (id == 3) s.vst3Component = juce::MemoryBlock (b + i, sz);
+            if (id == 2) s.vst3Controller = juce::MemoryBlock (b + i, sz);
+            i += sz;
         }
     }
+    else
+    {
+        s.vst2Blob = st->second;
+    }
+}
 
+namespace
+{
     juce::File flInstallDir()
     {
         juce::File base ("C:\\Program Files\\Image-Line");
@@ -139,6 +147,56 @@ float faderToDb (float pos)
     if (pos <= 0.0001f) return -60.0f;
     const float exponent = 5.6f / (20.0f * std::log10 (1.25f));
     return juce::jmax (-60.0f, exponent * 20.0f * std::log10 (pos / 0.8f));
+}
+
+std::vector<MixerParam> mixerParams (const juce::uint8* d, size_t n)
+{
+    std::vector<MixerParam> r;
+    for (size_t k = 0; k + 12 <= n; k += 12)
+    {
+        MixerParam m;
+        m.pid = d[k + 4];
+        const int cd = juce::ByteOrder::littleEndianShort (d + k + 6);
+        m.value = (int) juce::ByteOrder::littleEndianInt (d + k + 8);
+        m.insert = (cd >> 6) & 0x7f;
+        m.slot = cd & 0x3f;
+        r.push_back (m);
+    }
+    return r;
+}
+
+float volumeToFader (int rawVolume)
+{
+    // 12800 is FL's default insert volume = 0 dB = fader position 0.8, so the raw range is 0..16000 for 0..1.
+    return juce::jlimit (0.0f, 1.0f, (float) rawVolume / 16000.0f);
+}
+
+bool applyVst2Chunk (juce::AudioProcessor& p, const juce::MemoryBlock& blob)
+{
+    auto* b = (const juce::uint8*) blob.getData();
+    if (blob.getSize() < 21 || (int) juce::ByteOrder::littleEndianInt (b) != -9) return false;
+    const auto size = (size_t) juce::ByteOrder::littleEndianInt (b + 9);
+    if (size == 0 || 21 + size > blob.getSize()) return false;
+
+    juce::MemoryBlock cur;
+    p.getStateInformation (cur);
+    auto* c = (const char*) cur.getData();
+    if (cur.getSize() < 60 || std::memcmp (c, "CcnK", 4) != 0) return false;
+    const bool bank = std::memcmp (c + 8, "FBCh", 4) == 0;
+    const bool prog = std::memcmp (c + 8, "FPCh", 4) == 0;
+    if (! bank && ! prog) return false;
+    const size_t hdr = bank ? 160 : 60;
+    if (cur.getSize() < hdr) return false;
+
+    juce::MemoryBlock out (cur.getData(), hdr);
+    out.append (b + 21, size);
+    auto* o = (juce::uint8*) out.getData();
+    const auto total = (juce::uint32) (out.getSize() - 8);
+    o[4] = (juce::uint8) (total >> 24); o[5] = (juce::uint8) (total >> 16); o[6] = (juce::uint8) (total >> 8); o[7] = (juce::uint8) total;
+    const auto cs = (juce::uint32) size;
+    o[hdr - 4] = (juce::uint8) (cs >> 24); o[hdr - 3] = (juce::uint8) (cs >> 16); o[hdr - 2] = (juce::uint8) (cs >> 8); o[hdr - 1] = (juce::uint8) cs;
+    p.setStateInformation (out.getData(), (int) out.getSize());
+    return true;
 }
 
 std::vector<float> effectorParams (const juce::MemoryBlock& d)
@@ -181,7 +239,7 @@ bool load (const juce::File& flp, Project& P, juce::String& err)
     Slot pending;
     bool hasPending = false;
     juce::String pendingInternal;
-    const juce::uint8* mixerParams = nullptr; size_t mixerParamsSize = 0;
+    const juce::uint8* mixerParamsData = nullptr; size_t mixerParamsSize = 0;
 
     for (auto& e : ev)
     {
@@ -219,6 +277,7 @@ bool load (const juce::File& flp, Project& P, juce::String& err)
         {
             case 236: break;
             case 201: pending = {}; hasPending = true; pending.internalName = text (e.data, e.size); break;
+            case 203: if (hasPending) pending.customName = text (e.data, e.size); break;
             case 213:
                 if (hasPending)
                 {
@@ -247,28 +306,24 @@ bool load (const juce::File& flp, Project& P, juce::String& err)
                 cur = {}; cur.index = next;
                 break;
             }
-            case 225: mixerParams = e.data; mixerParamsSize = e.size; break;
+            case 225: mixerParamsData = e.data; mixerParamsSize = e.size; break;
             default: break;
         }
     }
 
     // slot enable + mix live in the mixer params blob: 12-byte records
-    if (mixerParams != nullptr)
+    if (mixerParamsData != nullptr)
     {
-        for (size_t k = 0; k + 12 <= mixerParamsSize; k += 12)
+        for (auto& m : mixerParams (mixerParamsData, mixerParamsSize))
         {
-            const int pid = mixerParams[k + 4];
-            const int cd = juce::ByteOrder::littleEndianShort (mixerParams + k + 6);
-            const int msg = (int) juce::ByteOrder::littleEndianInt (mixerParams + k + 8);
-            const int ins = (cd >> 6) & 0x7f, slot = cd & 0x3f;
-            if (ins >= (int) P.inserts.size()) continue;
-            if (pid == 0xc0) { P.inserts[(size_t) ins].volume = juce::jlimit (0.0f, 1.25f, (float) msg / 12800.0f); continue; }
-            if (pid != 0 && pid != 1) continue;
-            for (auto& s : P.inserts[(size_t) ins].slots)
-                if (s.index == slot)
+            if (m.insert >= (int) P.inserts.size()) continue;
+            if (m.pid == 0xc0) { P.inserts[(size_t) m.insert].volume = volumeToFader (m.value); continue; }   // raw 12800 = FL's default = 0 dB (fader 0.8)
+            if (m.pid != 0 && m.pid != 1) continue;
+            for (auto& s : P.inserts[(size_t) m.insert].slots)
+                if (s.index == m.slot)
                 {
-                    if (pid == 0) s.enabled = msg != 0;
-                    else s.mix = juce::jlimit (0.0f, 1.0f, (float) msg / 12800.0f);
+                    if (m.pid == 0) s.enabled = m.value != 0;
+                    else s.mix = juce::jlimit (0.0f, 1.0f, (float) m.value / 12800.0f);
                 }
         }
     }
