@@ -682,6 +682,39 @@ int runSelfTest (const String& flpPath, const File& logFile)
         const bool safeOk = sc.size() == 1 && sc.get (0)->proc == nullptr && ! sc.get (0)->enabled.load() && bs != nullptr && bs->getBoolAttribute ("enabled");
         res.add (String ("safe start ") + (safeOk ? "ok" : "FAIL")); ok &= safeOk;
 
+        // FL Studio's own plugins: an imported one becomes a bypassed "needs FL Studio" slot that keeps its FL state
+        // byte-for-byte through save / load, can't be switched on, and passes audio untouched
+        {
+            MemoryBlock blob;
+            Random br (7);
+            for (int i = 0; i < 1500; ++i) { const auto b = (uint8) br.nextInt (256); blob.append (&b, 1); }
+            FlpImport::Slot fs; fs.internalName = "Soundgoodizer"; fs.nativeData = blob; fs.enabled = true; fs.mix = 0.6f;
+            FlpImport::Slot fe; fe.internalName = "Effector"; fe.nativeData = blob; fe.enabled = false;
+            FxChain fc;
+            fc.prepare (48000.0, 480);
+            StringArray fn;
+            if (auto a = engine.slotFromFl (fs, fc, fn)) fc.add (a);
+            if (auto b = engine.slotFromFl (fe, fc, fn)) fc.add (b);
+            if (auto p0 = fc.get (0)) fc.setPowered (p0, true);
+            AudioBuffer<float> fb (2, 480), ref (2, 480);
+            for (int i = 0; i < 480; ++i) fb.setSample (0, i, std::sin (i * 0.05f) * 0.5f), fb.setSample (1, i, std::cos (i * 0.03f) * 0.5f);
+            ref.makeCopyOf (fb);
+            fc.process (fb, 480);
+            bool same = true;
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < 480; ++i) same &= fb.getSample (c, i) == ref.getSample (c, i);
+            auto fx = fc.toXml ("MicChain");
+            FxChain fc2;
+            fc2.prepare (48000.0, 480);
+            fc2.fromXml (*fx);
+            auto g0 = fc2.get (0), g1 = fc2.get (1);
+            const bool flOk = fc.size() == 2 && same && ! fc.get (0)->enabled.load()
+                && g0 != nullptr && g0->kind == "flnative" && g0->proc == nullptr && ! g0->enabled.load() && g0->flEnabled
+                && g0->flName == "Soundgoodizer" && g0->flState == blob && std::abs (g0->mix.load() - 0.6f) < 0.001f
+                && g0->name == "needs FL Studio: Soundgoodizer"
+                && g1 != nullptr && g1->kind == "effector" && g1->flName == "Effector" && g1->flState == blob && ! g1->flEnabled;
+            res.add (String ("fl placeholders ") + (flOk ? "ok" : "FAIL")); ok &= flOk;
+        }
+
         out ("Extras: " + res.joinIntoString (", ") + (ok ? "  ok" : "  FAIL"));
         if (! ok) bad = true;
     }

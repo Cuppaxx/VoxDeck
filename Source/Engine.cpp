@@ -1018,13 +1018,19 @@ std::shared_ptr<FxSlot> Engine::slotFromFl (const FlpImport::Slot& s, FxChain& c
         }
         slot->enabled = false;
         slot->mix = s.mix;
-        notes.add ("Effector (was " + state + " in FL): added switched OFF - FL Effector settings can't be read reliably; turn it on and set it by ear");
+        // the real Effector's settings ride along untouched, so they're there when FL's own plugins can be hosted
+        slot->flName = s.internalName; slot->flState = s.nativeData; slot->flEnabled = s.enabled;
+        notes.add ("Effector (was " + state + " in FL): added switched OFF - FL Effector settings can't be read reliably; turn it on and set it by ear (FL's own settings kept with it)");
         return slot;
     }
     if (s.internalName != "Fruity Wrapper")
     {
-        notes.add (s.internalName + " (" + state + "): FL Studio-only plugin, skipped");
-        return nullptr;
+        // FL Studio's own plugins (Parametric EQ, Soundgoodizer, PanOMatic, Edison ...) can't run in VoxDeck:
+        // keep each one as a bypassed placeholder holding its exact FL state, in its place in the chain
+        auto slot = FxChain::makeFlNativeSlot (s.internalName, s.nativeData, s.enabled);
+        slot->mix = s.mix;
+        notes.add (s.internalName + " (" + state + " in FL): FL Studio's own plugin - kept as a bypassed \"needs FL Studio\" slot with its FL settings");
+        return slot;
     }
 
     juce::File file (s.vstPath);

@@ -315,6 +315,7 @@ void FxChain::setPowered (const std::shared_ptr<FxSlot>& s, bool on)
 {
     if (s == nullptr) return;
     s->heldBySafeStart = false;   // the user decided
+    if (s->kind == "flnative") { s->enabled = false; return; }   // nothing to switch on: it stays bypassed, state kept
     if (! on)
     {
         s->enabled = false;
@@ -445,6 +446,21 @@ std::shared_ptr<FxSlot> FxChain::makeVoiceFxSlot (int preset)
     return s;
 }
 
+std::shared_ptr<FxSlot> FxChain::makeFlNativeSlot (const juce::String& flName, const juce::MemoryBlock& flState, bool flEnabled)
+{
+    auto s = std::make_shared<FxSlot>();
+    s->kind = "flnative";
+    s->flName = flName.isNotEmpty() ? flName : juce::String ("FL plugin");
+    s->flState = flState;
+    s->flEnabled = flEnabled;
+    s->name = "needs FL Studio: " + s->flName;
+    s->loadError = s->flName + " is one of FL Studio's own plugins, which VoxDeck can't run. Its settings from FL ("
+                   + juce::String ((int) flState.getSize()) + " bytes, " + (flEnabled ? "on" : "off")
+                   + " in FL) are kept in this bypassed slot and saved with the chain, so nothing is lost.";
+    s->enabled = false;
+    return s;
+}
+
 std::shared_ptr<FxSlot> FxChain::findKind (const juce::String& kind) const
 {
     const juce::ScopedLock sl (lock);
@@ -476,6 +492,13 @@ std::unique_ptr<juce::XmlElement> FxChain::toXml (const juce::String& tag) const
         if (! s->llSaved.empty()) { juce::String t; for (auto& [i, v] : s->llSaved) t << i << "=" << v << ";"; e->setAttribute ("llSaved", t); }
         if (s->kind == "plugin")
             e->addChildElement (s->desc.createXml().release());
+        if (s->flName.isNotEmpty())
+        {
+            auto* fl = e->createNewChildElement ("FlNative");
+            fl->setAttribute ("plugin", s->flName);
+            fl->setAttribute ("enabled", s->flEnabled);
+            if (s->flState.getSize() > 0) fl->addTextElement (s->flState.toBase64Encoding());
+        }
 
         juce::MemoryBlock state;
         if (s->proc != nullptr)
@@ -498,7 +521,18 @@ void FxChain::fromXml (const juce::XmlElement& xml)
     {
         std::shared_ptr<FxSlot> s;
         const auto kind = e->getStringAttribute ("kind");
-        if (kind == "effector")
+        juce::String flName; juce::MemoryBlock flState; bool flEnabled = true;
+        if (auto* fl = e->getChildByName ("FlNative"))
+        {
+            flName = fl->getStringAttribute ("plugin");
+            flEnabled = fl->getBoolAttribute ("enabled", true);
+            flState.fromBase64Encoding (fl->getAllSubText());
+        }
+        if (kind == "flnative")
+        {
+            s = makeFlNativeSlot (flName, flState, flEnabled);
+        }
+        else if (kind == "effector")
         {
             s = makeEffectorSlot();
         }
@@ -527,7 +561,8 @@ void FxChain::fromXml (const juce::XmlElement& xml)
             }
         }
         s->name = e->getStringAttribute ("name", s->name);
-        s->enabled = e->getBoolAttribute ("enabled", true);
+        s->enabled = kind != "flnative" && e->getBoolAttribute ("enabled", true);
+        if (kind != "flnative" && flName.isNotEmpty()) { s->flName = flName; s->flState = flState; s->flEnabled = flEnabled; }
         if (safeStart && s->kind == "plugin" && s->enabled.load()) { s->enabled = false; s->heldBySafeStart = true; }
         s->mix = (float) e->getDoubleAttribute ("mix", 1.0);
         for (auto& kv : juce::StringArray::fromTokens (e->getStringAttribute ("llSaved"), ";", {}))
