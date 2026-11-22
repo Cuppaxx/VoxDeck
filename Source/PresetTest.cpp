@@ -158,7 +158,9 @@ int runPresetTest (const File& logFile, const File& flDirArg)
         // every FL slot has a report row (+1 for the fader if it was added)
         check (b.report.items.size() == parsed[i].slots.size() + (parsed[i].hasFaderGain() ? 1u : 0u), "  one report row per slot");
         int made = 0; for (auto& it : b.report.items) if (it.status != MicPresets::ReportItem::Skipped) ++made;
-        check ((int) b.slots.size() == made, "  chain has " + String ((int) b.slots.size()) + " slots = rows that were not skipped");
+        // FL's own plugins are skipped but kept as bypassed "needs FL Studio" placeholders (fruity-host): they don't count
+        int real = 0; for (auto& s : b.slots) if (s != nullptr && s->kind != "flnative") ++real;
+        check (real == made, "  chain has " + String (real) + " slots (+ " + String ((int) b.slots.size() - real) + " FL placeholders) = rows that were not skipped");
 
         // VST3 state vs the preset, byte for byte
         size_t k = 0;

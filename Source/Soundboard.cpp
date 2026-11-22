@@ -158,7 +158,6 @@ void Soundboard::trigger (int uid, float gainMul)
 {
     auto* p = find (uid);
     if (p == nullptr || p->muted) return;
-    if (audioStalled()) { lastError = "No audio is running - pads play again once the interface is back"; return; }
 
     const bool playing = isPlaying (uid);
     if (playing && p->mode == Pad::Toggle) { release (uid); return; }
@@ -203,7 +202,6 @@ void Soundboard::setLiveGain (int uid)
 void Soundboard::preview (const juce::File& f)
 {
     stopPreview();
-    if (audioStalled()) return;
     std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f));
     if (r == nullptr) return;
     const double srcRate = r->sampleRate;
@@ -301,7 +299,7 @@ void Soundboard::timerCallback()
         for (auto it = voices.begin(); it != voices.end();)
         {
             // no audio running: a stop can't fade out in render(), so finish it here
-            if (audioStalled() && (*it)->stopRequested.load()) (*it)->finished = true;
+            if (audioStalled() && ((*it)->stopRequested.load() || juce::Time::getMillisecondCounter() - (*it)->startedMs > 2000)) (*it)->finished = true;
             if ((*it)->finished.load()) { dead.push_back (*it); it = voices.erase (it); }
             else ++it;
         }

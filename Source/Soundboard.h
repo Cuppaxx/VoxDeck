@@ -95,11 +95,12 @@ private:
         std::atomic<bool> finished { false };
         float fade = 1.0f;
         std::atomic<float> peak { 0.0f };   // output peak since the UI last looked (pad visualizer)
+        juce::uint32 startedMs = juce::Time::getMillisecondCounter();
     };
 
     juce::TimeSliceThread readThread { "VoxDeck sample reader" };
     // voices are only marked finished by render(): when no audio is running (device lost / stopped, test modes)
-    // nothing would ever finish, so the timer retires them itself and new triggers wait for audio
+    // nothing would ever finish, so the timer retires them itself (stops at once, the rest after 2 s)
     std::atomic<juce::uint32> renders { 0 };
     juce::uint32 lastRenders = 0;
     int stalledTicks = 0;
