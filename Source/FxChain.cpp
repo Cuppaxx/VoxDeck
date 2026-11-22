@@ -2,6 +2,7 @@
 #include "EffectorLite.h"
 #include "VoiceFx.h"
 #include "Style.h"
+#include "Bridge.h"
 
 PluginHost& PluginHost::get()
 {
@@ -18,6 +19,14 @@ juce::Array<juce::PluginDescription> PluginHost::describe (const juce::String& p
 {
     auto it = cache.find (path);
     if (it != cache.end()) return it->second;
+    if (Bridge::isX86Plugin (path))
+    {
+        // a 64-bit process can't open a 32-bit DLL: the bridge looks inside it
+        juce::String err;
+        auto out = Bridge::describe (path, Bridge::Arch::x86, err);
+        if (! out.isEmpty()) cache[path] = out;
+        return out;
+    }
 
     juce::OwnedArray<juce::PluginDescription> found;
     for (auto* f : formats.getFormats())
@@ -32,7 +41,8 @@ juce::Array<juce::PluginDescription> PluginHost::describe (const juce::String& p
 
 std::unique_ptr<juce::AudioPluginInstance> PluginHost::create (const juce::PluginDescription& d, double sr, int bs, juce::String& err)
 {
-    auto inst = formats.createPluginInstance (d, sr, bs, err);
+    auto inst = Bridge::needsBridge (d) ? Bridge::create (d, sr, bs, err, Bridge::Arch::x86)   // 32-bit: own process
+                                        : formats.createPluginInstance (d, sr, bs, err);
     if (inst == nullptr) err = explainLoadError (d, err);
     return inst;
 }
@@ -53,6 +63,13 @@ juce::String PluginHost::explainLoadError (const juce::PluginDescription& d, con
     return why;
 }
 
+static std::unique_ptr<juce::AudioPluginInstance> createForSlot (const juce::PluginDescription& d, bool sandbox, double sr, int bs, juce::String& err)
+{
+    if (sandbox && ! Bridge::needsBridge (d) && Bridge::hasHelper (Bridge::Arch::x64))
+        return Bridge::create (d, sr, bs, err, Bridge::Arch::x64);
+    return PluginHost::get().create (d, sr, bs, err);
+}
+
 juce::StringArray PluginHost::findPluginFiles()
 {
     juce::StringArray out;
@@ -60,7 +77,14 @@ juce::StringArray PluginHost::findPluginFiles()
                               "C:\\Program Files\\VstPlugins",
                               "C:\\Program Files\\Steinberg\\VstPlugins",
                               "C:\\Program Files\\Common Files\\VST2",
-                              "C:\\Program Files\\VST Plugins" };
+                              "C:\\Program Files\\VST Plugins",
+                              // 32-bit plugins (run through VoxDeckBridge32)
+                              "C:\\Program Files (x86)\\VstPlugins",
+                              "C:\\Program Files (x86)\\Steinberg\\VstPlugins",
+                              "C:\\Program Files (x86)\\Common Files\\VST2",
+                              "C:\\Program Files (x86)\\VST Plugins",
+                              "C:\\Program Files (x86)\\Common Files\\VST3" };
+    const bool bridge32 = Bridge::hasHelper (Bridge::Arch::x86);
     for (auto& r : roots)
     {
         juce::File root (r);
@@ -72,11 +96,13 @@ juce::StringArray PluginHost::findPluginFiles()
             {
                 // a .vst3 bundle folder contains another .vst3 inside Contents; only list the outer one
                 if (f.getFullPathName().containsIgnoreCase (".vst3\\Contents")) continue;
+                if (! bridge32 && Bridge::isX86Plugin (f.getFullPathName())) continue;
                 out.addIfNotAlreadyThere (f.getFullPathName());
             }
             else if (f.hasFileExtension ("dll") && ! f.getFullPathName().containsIgnoreCase (".vst3\\")
                      && ! f.getFullPathName().containsIgnoreCase ("Common Files\\VST3"))
             {
+                if (! bridge32 && Bridge::isX86Plugin (f.getFullPathName())) continue;
                 out.addIfNotAlreadyThere (f.getFullPathName());
             }
         }
@@ -334,7 +360,7 @@ void FxChain::setPowered (const std::shared_ptr<FxSlot>& s, bool on)
     if (s->kind == "plugin" && s->proc == nullptr && s->sleeping)
     {
         juce::String err;
-        auto inst = PluginHost::get().create (s->desc, sampleRate, blockSize, err);
+        auto inst = createForSlot (s->desc, s->sandbox, sampleRate, blockSize, err);
         if (inst == nullptr) { s->loadError = err.isEmpty() ? "Plugin failed to load" : err; return; }
         setStereo (*inst);
         if (s->savedState.getSize() > 0) inst->setStateInformation (s->savedState.getData(), (int) s->savedState.getSize());
@@ -404,13 +430,14 @@ void FxChain::clear()
     if (onChange) onChange();
 }
 
-std::shared_ptr<FxSlot> FxChain::makePluginSlot (const juce::PluginDescription& d, juce::String& err)
+std::shared_ptr<FxSlot> FxChain::makePluginSlot (const juce::PluginDescription& d, juce::String& err, bool sandbox)
 {
     auto s = std::make_shared<FxSlot>();
     s->kind = "plugin";
     s->desc = d;
     s->name = d.name;
-    auto inst = PluginHost::get().create (d, sampleRate, blockSize, err);
+    s->sandbox = sandbox && ! Bridge::needsBridge (d);
+    auto inst = createForSlot (d, s->sandbox, sampleRate, blockSize, err);
     if (inst != nullptr)
     {
         setStereo (*inst);
@@ -421,6 +448,41 @@ std::shared_ptr<FxSlot> FxChain::makePluginSlot (const juce::PluginDescription& 
         s->loadError = err.isEmpty() ? "Plugin failed to load" : err;
     }
     return s;
+}
+
+bool FxChain::setSandboxed (const std::shared_ptr<FxSlot>& s, bool on, juce::String& err)
+{
+    if (s == nullptr || s->kind != "plugin") return false;
+    if (Bridge::needsBridge (s->desc)) { err = "32-bit plugins always run in their own process"; return false; }
+    if (on && ! Bridge::hasHelper (Bridge::Arch::x64)) { err = "VoxDeckBridge64.exe is missing (it should sit next to VoxDeck.exe)"; return false; }
+    if (s->proc == nullptr) { s->sandbox = on; return true; }   // switched off: takes effect when it's switched on
+    juce::MemoryBlock state;
+    s->proc->getStateInformation (state);
+    auto inst = createForSlot (s->desc, on, sampleRate, blockSize, err);
+    if (inst == nullptr) return false;
+    setStereo (*inst);
+    if (state.getSize() > 0) inst->setStateInformation (state.getData(), (int) state.getSize());
+    inst->setRateAndBufferSizeDetails (sampleRate, blockSize);
+    inst->prepareToPlay (sampleRate, blockSize);
+    const int ch = juce::jmax (2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
+    juce::AudioBuffer<float> work (ch, blockSize * 2), dry (2, blockSize * 2);
+    s->unwatch();
+    std::unique_ptr<juce::AudioProcessor> old;
+    {
+        const juce::ScopedLock sl (lock);
+        old = std::move (s->proc);
+        s->proc = std::move (inst);
+        s->work = std::move (work);
+        s->dry = std::move (dry);
+        s->latency = s->proc->getLatencySamples();
+    }
+    old.reset();   // destroyed outside the lock
+    s->sandbox = on;
+    s->stateDirty = true;
+    FxSlot::anyStateChanged = true;
+    s->watch();
+    if (onChange) onChange();
+    return true;
 }
 
 std::shared_ptr<FxSlot> FxChain::makeGainSlot (float db)
@@ -476,6 +538,7 @@ std::unique_ptr<juce::XmlElement> FxChain::toXml (const juce::String& tag) const
         if (! s->llSaved.empty()) { juce::String t; for (auto& [i, v] : s->llSaved) t << i << "=" << v << ";"; e->setAttribute ("llSaved", t); }
         if (s->kind == "plugin")
             e->addChildElement (s->desc.createXml().release());
+        if (s->sandbox) e->setAttribute ("sandbox", true);
 
         juce::MemoryBlock state;
         if (s->proc != nullptr)
@@ -519,11 +582,12 @@ void FxChain::fromXml (const juce::XmlElement& xml)
                 // off: keep the description + state, load it only when it's switched on (saves memory and startup time)
                 s = std::make_shared<FxSlot>();
                 s->kind = "plugin"; s->desc = d; s->name = d.name; s->sleeping = true;
+                s->sandbox = e->getBoolAttribute ("sandbox", false);
             }
             else
             {
                 juce::String err;
-                s = makePluginSlot (d, err);
+                s = makePluginSlot (d, err, e->getBoolAttribute ("sandbox", false));
             }
         }
         s->name = e->getStringAttribute ("name", s->name);

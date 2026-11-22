@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "Bridge.h"
 #include "Anim.h"
 #include "VoiceFx.h"
 
@@ -1690,6 +1691,7 @@ ChainComp::Row::Row (ChainComp& o, int i) : owner (o), index (i)
     const double sr = jmax (1.0, owner.engine.currentRate());
     String label = String (index + 1) + ".  " + slot->name;
     if (lat > 0) label << String::fromUTF8 ("   \xc2\xb7 ") << String (roundToInt (lat * 1000.0 / sr)) << " ms";
+    label << Bridge::slotTag (*slot);   // [32-bit] / [sandbox] / crashed - click to reload
     name.setText (label, dontSendNotification);
     name.setFont (uiFont (14.0f, true));
     name.setMinimumHorizontalScale (0.7f);
@@ -1705,6 +1707,12 @@ ChainComp::Row::Row (ChainComp& o, int i) : owner (o), index (i)
         name.setColour (Label::textColourId, Theme::danger);
         name.setTooltip (slot->loadError);
     }
+    else if (Bridge::isCrashed (*slot))
+    {
+        name.setColour (Label::textColourId, Theme::danger);
+        name.setTooltip ("This plugin's own process crashed - audio passes dry, VoxDeck is fine. Click to reload it with its last settings.");
+    }
+    name.addMouseListener (this, false);   // clicks on the name reach Row::mouseDown
     mix.setSliderStyle (Slider::LinearHorizontal);
     mix.setRange (0.0, 1.0, 0.01);
     mix.setTextBoxStyle (Slider::NoTextBox, true, 0, 0);
@@ -1746,6 +1754,16 @@ void ChainComp::Row::paint (Graphics& g)
         g.fillRoundedRectangle (led.expanded (2.0f), 2.5f);
         g.setColour (Theme::accent);
         g.fillRoundedRectangle (led, 1.5f);
+    }
+}
+
+void ChainComp::Row::mouseDown (const MouseEvent& e)
+{
+    if (e.eventComponent != this && e.eventComponent != &name) return;
+    if (auto s = owner.chain->get (index))
+    {
+        Component::SafePointer<ChainComp> safe (&owner);
+        Bridge::handleSlotClick (*owner.chain, s, e, [safe] { MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->engine.markDirty(); safe->rebuild(); } }); });
     }
 }
 
@@ -1850,6 +1868,7 @@ std::atomic<bool>& ChainComp::bypassFlag() { return chain == &engine.soundsChain
 void ChainComp::tick()
 {
     if (chain == nullptr) return;
+    if (bridgeGen != Bridge::statusGeneration()) { bridgeGen = Bridge::statusGeneration(); rebuild(); }   // a bridged plugin crashed / came back
     auto decay = [] (float cur, float v) { return v > cur ? v : cur * 0.82f; };
     inLvl = decay (inLvl, chain->inPeak.exchange (0.0f));
     if (++loadTick % 8 == 0)
@@ -1997,7 +2016,7 @@ void ChainComp::showAddMenu()
         File f (pluginFiles[i]);
         auto parent = f.getParentDirectory().getFileName();
         if (parent.equalsIgnoreCase ("VST3") || parent.equalsIgnoreCase ("VstPlugins")) parent = "Other";
-        byVendor[parent].addItem (i + 1, f.getFileNameWithoutExtension() + (f.hasFileExtension ("dll") ? "  (VST2)" : ""));
+        byVendor[parent].addItem (i + 1, f.getFileNameWithoutExtension() + Bridge::menuTag (pluginFiles[i]));
     }
     for (auto& [vendor, sub] : byVendor) m.addSubMenu (vendor, sub);
     m.addSeparator();

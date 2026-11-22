@@ -1,6 +1,7 @@
 #include "Tips.h"
 #include "Engine.h"
 std::size_t processPrivateBytes();   // ProcStats.cpp
+#include "Bridge.h"
 #include "EffectorLite.h"
 
 static constexpr int kMaxBlock = 8192;
@@ -1034,7 +1035,7 @@ std::shared_ptr<FxSlot> Engine::slotFromFl (const FlpImport::Slot& s, FxChain& c
 
     if (! s.isVst3)
     {
-        if (file.existsAsFile() && is64BitDll (file))
+        if (file.existsAsFile() && (is64BitDll (file) || Bridge::canBridge (file.getFullPathName())))   // 32-bit: through the bridge
         {
             // load the exact VST2 that FL used - its settings chunk can be restored byte-for-byte
         }

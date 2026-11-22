@@ -188,6 +188,7 @@ private:
     {
         Row (ChainComp&, int index);
         void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override;   // bridge: crashed -> reload, right click -> sandbox menu
         void resized() override;
         ChainComp& owner; int index;
         float shownLoad = 0.0f;   // decayed peak CPU share of the block budget
@@ -210,6 +211,7 @@ private:
     juce::Rectangle<int> statusArea;
     float inLvl = 0.0f, outLvl = 0.0f;
     int loadTick = 0;
+    int bridgeGen = 0;   // Bridge::statusGeneration() the rows were built with
     std::atomic<bool>& bypassFlag();
 public:
     void tick();   // status line + in/out meters
