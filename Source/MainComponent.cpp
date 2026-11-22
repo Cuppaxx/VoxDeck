@@ -2788,6 +2788,37 @@ BoardComp::BoardComp (Engine& e) : engine (e)
     rackBtn.setToggleState (rackView, dontSendNotification);
     padsBtn.setToggleState (! rackView, dontSendNotification);
     size.setVisible (! rackView);
+
+    // workspace keys, top right: where the rack sits next to the playlist, or bringing the playlist back
+    plKey.setTooltip ("Show the playlist next to the rack (ARRANGE / F5)");
+    swapKey.setTooltip ("Swap sides: the rack goes to the other side of the playlist");
+    stackKey.setTooltip ("Stack the rack above / below the playlist, or put them side by side again");
+    hideKey.setTooltip ("Hide the channel rack (BOARD / F6, or the RACK key on the playlist, brings it back)");
+    plKey.onClick = [this] { if (onShowPlaylist) onShowPlaylist(); };
+    swapKey.onClick = [this] { if (onSwapSide) onSwapSide(); };
+    stackKey.onClick = [this] { if (onToggleStack) onToggleStack(); };
+    hideKey.onClick = [this] { if (onHide) onHide(); };
+    for (auto* k : { &plKey, &swapKey, &stackKey, &hideKey }) { k->setWantsKeyboardFocus (false); addAndMakeVisible (k); }
+    setDockState (true, false);
+}
+
+void BoardComp::setDockState (bool playlistShown, bool stacked)
+{
+    dockWithPlaylist = playlistShown;
+    plKey.setVisible (! playlistShown);
+    swapKey.setVisible (playlistShown);
+    stackKey.setVisible (playlistShown);
+    swapKey.icon = stacked ? (int) IconKey::SwapV : (int) IconKey::Swap;
+    stackKey.icon = stacked ? (int) IconKey::StackCols : (int) IconKey::StackRows;   // the key shows what it will do
+    stackKey.setTooltip (stacked ? "Put the rack beside the playlist again" : "Stack the rack below the playlist (keeps the playlist full width)");
+    swapKey.setTooltip (stacked ? "Swap: the rack goes above / below the playlist" : "Swap sides: the rack goes to the other side of the playlist");
+    // first key of the group joins the next ones like the tool strip
+    plKey.setConnectedEdges (Button::ConnectedOnRight);
+    swapKey.setConnectedEdges (Button::ConnectedOnRight);
+    stackKey.setConnectedEdges (Button::ConnectedOnLeft | Button::ConnectedOnRight);
+    hideKey.setConnectedEdges (Button::ConnectedOnLeft);
+    repaint();
+    resized();
 }
 
 void BoardComp::setRackView (bool r)
@@ -3010,16 +3041,26 @@ void BoardComp::resized()
 {
     auto r = getLocalBounds().reduced (10, 8);
     auto top = r.removeFromTop (30);
-    const bool narrow = getWidth() < 900;
-    rackBtn.setBounds (top.removeFromLeft (64)); top.removeFromLeft (2);
-    padsBtn.setBounds (top.removeFromLeft (64)); top.removeFromLeft (10);
-    addBtn.setBounds (top.removeFromRight (narrow ? 96 : 120)); top.removeFromRight (8);
+    const bool narrow = getWidth() < 900, tight = getWidth() < 400;
+    // workspace keys at the far right (same size as the playlist's), then + ADD SOUNDS
+    {
+        auto keys = top.reduced (0, 2);
+        const int kw = 24;
+        hideKey.setBounds (keys.removeFromRight (kw));
+        if (dockWithPlaylist) { stackKey.setBounds (keys.removeFromRight (kw)); swapKey.setBounds (keys.removeFromRight (kw)); }
+        else plKey.setBounds (keys.removeFromRight (kw));
+        top.removeFromRight (kw * (dockWithPlaylist ? 3 : 2) + 8);
+    }
+    rackBtn.setBounds (top.removeFromLeft (tight ? 50 : 64)); top.removeFromLeft (2);
+    padsBtn.setBounds (top.removeFromLeft (tight ? 50 : 64)); top.removeFromLeft (tight ? 6 : 10);
+    addBtn.setButtonText (tight ? "+ ADD" : "+ ADD SOUNDS");
+    addBtn.setBounds (top.removeFromRight (tight ? 62 : narrow ? 96 : 120)); top.removeFromRight (8);
     if (size.isVisible()) { size.setBounds (top.removeFromRight (80)); top.removeFromRight (8); }
     count.setVisible (! narrow);
     if (! narrow) { count.setBounds (top.removeFromRight (150)); top.removeFromRight (6); }
     // docked narrow: search and group only when there's real room for them
     group.setVisible (top.getWidth() >= 230);
-    search.setVisible (top.getWidth() >= 110);
+    search.setVisible (top.getWidth() >= 96);
     if (group.isVisible()) { group.setBounds (top.removeFromRight (narrow ? 120 : 150)); top.removeFromRight (6); }
     search.setBounds (top);
     r.removeFromTop (4);
@@ -3481,7 +3522,7 @@ MainComponent::MainComponent()
     };
     toolbar.onPatternMode = [this] (bool p) { engine.playlist.setPatternMode (p); };
     toolbar.onBpmChanged = [this] (double b) { setBpm (b); };
-    toolbar.onView = [this] (int v) { setMode (v); };
+    toolbar.onView = [this] (int v) { if (v == ToolbarComp::ModeBoard) boardRack = true; setMode (v); };   // BOARD always brings the rack
     toolbar.onPanelToggle = [this] (int p)
     {
         setPanel (p, ! (p == ToolbarComp::PanelBrowser ? browserOn : drawerOn));
@@ -3557,10 +3598,23 @@ MainComponent::MainComponent()
     drawerSplit = std::make_unique<SplitBar> (false);
     addChildComponent (*rackSplit);
     addChildComponent (*drawerSplit);
+    rackSplitH = std::make_unique<SplitBar> (false);
+    addChildComponent (*rackSplitH);
     rackSplit->onStart = [this] { rackSplit->getProperties().set ("w0", rackW); };
-    rackSplit->onDrag = [this] (int d) { rackW = jlimit (260, 900, (int) rackSplit->getProperties()["w0"] - d); resized(); };
+    rackSplit->onDrag = [this] (int d) { rackW = jlimit (280, 900, (int) rackSplit->getProperties()["w0"] + ((rackPos == RackLeft || rackPos == RackAbove) ? d : -d)); resized(); };
+    rackSplitH->onStart = [this] { rackSplitH->getProperties().set ("h0", rackH); };
+    rackSplitH->onDrag = [this] (int d) { rackH = jlimit (140, 900, (int) rackSplitH->getProperties()["h0"] + (rackPos == RackAbove ? d : -d)); resized(); };
     drawerSplit->onStart = [this] { drawerSplit->getProperties().set ("h0", drawerH); };
     drawerSplit->onDrag = [this] (int d) { drawerH = jlimit (200, 900, (int) drawerSplit->getProperties()["h0"] - d); resized(); };
+
+    // rearranging the workspace from the panels' own header keys
+    playlist.onHide = [this] { setPlaylistShown (false); };
+    playlist.onToggleRack = [this] { setRackShown (! rackOn); };
+    playlist.onHint = [this] (const String& s) { toolbar.setHint (s); };
+    board.onShowPlaylist = [this] { setPlaylistShown (true); };
+    board.onHide = [this] { setRackShown (false); };
+    board.onSwapSide = [this] { setRackPos (rackPos == RackRight ? RackLeft : rackPos == RackLeft ? RackRight : rackPos == RackBelow ? RackAbove : RackBelow); };
+    board.onToggleStack = [this] { setRackPos (rackPos == RackRight ? RackBelow : rackPos == RackLeft ? RackAbove : rackPos == RackBelow ? RackRight : RackLeft); };
 
     board.onOpenInPlayArea = [this] (int uid) { openPadInPlayArea (uid); };
     board.onVocode = [this] (const File& f) { vocodeTo (f); };
@@ -3826,9 +3880,12 @@ void MainComponent::applyMode()
 {
     mixerOn = mode == ToolbarComp::ModeMix || deckOpen;
     fxOn = mode == ToolbarComp::ModeMix || mode == ToolbarComp::ModeFx;
+    // ARRANGE = the playlist (+ the rack beside it unless hidden); BOARD = the rack alone (or nothing: the Play Area takes the middle)
+    const bool workspace = mode == ToolbarComp::ModeBoard || mode == ToolbarComp::ModeArrange;
     plOn = mode == ToolbarComp::ModeArrange;
-    rackOn = mode == ToolbarComp::ModeBoard || mode == ToolbarComp::ModeArrange;
-    drawerOn = (mode == ToolbarComp::ModeBoard || mode == ToolbarComp::ModeArrange) && drawerWanted;
+    rackOn = (mode == ToolbarComp::ModeArrange && arrRack) || (mode == ToolbarComp::ModeBoard && boardRack);
+    drawerOn = workspace && (drawerWanted || (! plOn && ! rackOn));
+    syncWorkspaceKeys();
     if (! Animator::get().enabled) drawerShown = drawerOn ? 1.0f : 0.0f;
     // FX shows MIC and SOUNDS as two fixed panels; elsewhere one panel with the MIC / SOUNDS tabs
     if (mode == ToolbarComp::ModeFx)
@@ -3866,7 +3923,7 @@ void MainComponent::setMode (int m)
     if (changed)
     {
         // the primary area of the new mode fades in; nothing else jumps
-        Component* primary = mode == ToolbarComp::ModeArrange ? (Component*) &playlist : mode == ToolbarComp::ModeBoard ? (Component*) &board : (Component*) &chain;
+        Component* primary = mode == ToolbarComp::ModeArrange ? (Component*) &playlist : mode == ToolbarComp::ModeBoard ? (rackOn ? (Component*) &board : (Component*) &playArea) : (Component*) &chain;
         Animator::get().fadeIn (*primary, 170);
         if (mode == ToolbarComp::ModeMix) { for (auto* s : strips) Animator::get().fadeIn (*s, 200); for (auto* b : buses) Animator::get().fadeIn (*b, 200); }
     }
@@ -3883,11 +3940,56 @@ void MainComponent::setDeckOpen (bool open)
     else Animator::get().fadeIn (miniMixer, 160);
 }
 
+void MainComponent::syncWorkspaceKeys()
+{
+    playlist.setRackShown (rackOn);
+    board.setDockState (plOn, rackStacked);
+}
+
+void MainComponent::setRackShown (bool on)
+{
+    if (mode == ToolbarComp::ModeArrange) arrRack = on;
+    else if (mode == ToolbarComp::ModeBoard) boardRack = on;
+    else { if (on) { boardRack = true; setMode (ToolbarComp::ModeBoard); } return; }
+    applyMode();
+    if (on) Animator::get().fadeIn (board, 160);
+    if (! plOn && ! rackOn) toolbar.setHint ("Playlist and channel rack hidden: the Play Area has the room. ARRANGE (F5) / BOARD (F6) bring them back");
+    saveUiState();
+}
+
+void MainComponent::setPlaylistShown (bool on)
+{
+    if (on)
+    {
+        if (mode == ToolbarComp::ModeBoard) arrRack = boardRack;   // the rack stays (or stays away) when the playlist comes back
+        setMode (ToolbarComp::ModeArrange);
+        return;
+    }
+    if (mode != ToolbarComp::ModeArrange) return;
+    boardRack = arrRack;   // BOARD shows what was beside the playlist: the rack, or (rack hidden too) the Play Area
+    setMode (ToolbarComp::ModeBoard);
+    if (! rackOn) toolbar.setHint ("Playlist and channel rack hidden: the Play Area has the room. ARRANGE (F5) / BOARD (F6) bring them back");
+}
+
+void MainComponent::setRackPos (int p)
+{
+    rackPos = jlimit ((int) RackRight, (int) RackAbove, p);
+    resized();
+    syncWorkspaceKeys();
+    if (rackPos >= RackBelow && ! rackStacked) toolbar.setHint ("Not enough height to stack the rack under the playlist here: it stays beside it until there's room");
+    saveUiState();
+}
+
 void MainComponent::openPane (int v)
 {
     // links between panes ("Open in Play Area", "Add to the playlist"...) make sure the target is showing
     if (v == ToolbarComp::ViewPlaylist) { if (mode != ToolbarComp::ModeArrange) setMode (ToolbarComp::ModeArrange); }
-    else if (v == ToolbarComp::ViewRack) { if (! rackOn) setMode (ToolbarComp::ModeBoard); }
+    else if (v == ToolbarComp::ViewRack)
+    {
+        if (rackOn) return;
+        if (mode == ToolbarComp::ModeArrange) setRackShown (true);   // beside the playlist, not instead of it
+        else { boardRack = true; setMode (ToolbarComp::ModeBoard); }
+    }
     else if (v == ToolbarComp::ViewPlayArea)
     {
         if (mode != ToolbarComp::ModeBoard && mode != ToolbarComp::ModeArrange) mode = ToolbarComp::ModeBoard;
@@ -3914,6 +4016,8 @@ void MainComponent::setPanel (int p, bool on)
     else   // the Play Area drawer
     {
         drawerWanted = on;
+        // the Play Area was holding the middle on its own: closing it brings the rack back rather than leaving nothing
+        if (! on && ! plOn && ! rackOn && mode == ToolbarComp::ModeBoard) boardRack = true;
         applyMode();
     }
 }
@@ -4049,7 +4153,7 @@ bool MainComponent::keyPressed (const KeyPress& k)
     if (k == KeyPress::spaceKey) { if (engine.playlist.isPlaying()) stopTransport(); else togglePlay(); return true; }
     if (k.getKeyCode() == KeyPress::F8Key && k.getModifiers().isAltDown()) { setPanel (ToolbarComp::PanelBrowser, ! browserOn); return true; }
     if (k == KeyPress::F5Key) { setMode (ToolbarComp::ModeArrange); return true; }
-    if (k == KeyPress::F6Key) { setMode (ToolbarComp::ModeBoard); return true; }
+    if (k == KeyPress::F6Key) { boardRack = true; setMode (ToolbarComp::ModeBoard); return true; }
     if (k == KeyPress::F7Key) { showView (ToolbarComp::ViewPlayArea); return true; }
     if (k == KeyPress::F8Key) { setMode (ToolbarComp::ModeFx); return true; }
     if (k == KeyPress::F9Key) { setMode (mode == ToolbarComp::ModeMix ? ToolbarComp::ModeArrange : ToolbarComp::ModeMix); return true; }
@@ -5124,6 +5228,10 @@ void MainComponent::saveUiState()
     x->setAttribute ("panes", String (plOn ? "1" : "0") + (rackOn ? "1" : "0") + (drawerOn ? "1" : "0"));
     x->setAttribute ("rackW", rackW);
     x->setAttribute ("drawerH", drawerH);
+    x->setAttribute ("arrRack", arrRack);
+    x->setAttribute ("boardRack", boardRack);
+    x->setAttribute ("rackPos", rackPos);
+    x->setAttribute ("rackH", rackH);
     x->setAttribute ("browser", browserOn);
     x->setAttribute ("mixer", mixerOn);
     x->setAttribute ("fx", fxOn);
@@ -5173,7 +5281,11 @@ void MainComponent::loadUiState()
             rackOn = centerView == ToolbarComp::ViewRack;
             drawerOn = centerView == ToolbarComp::ViewPlayArea;
         }
-        rackW = jlimit (260, 900, x->getIntAttribute ("rackW", rackW));
+        rackW = jlimit (280, 900, x->getIntAttribute ("rackW", rackW));
+        arrRack = x->getBoolAttribute ("arrRack", true);      // older sessions: the rack beside the playlist, as before
+        boardRack = x->getBoolAttribute ("boardRack", true);
+        rackPos = jlimit ((int) RackRight, (int) RackAbove, x->getIntAttribute ("rackPos", RackRight));
+        rackH = jlimit (140, 900, x->getIntAttribute ("rackH", rackH));
         drawerH = jlimit (200, 900, x->getIntAttribute ("drawerH", drawerH));
         if (drawerH == 340) drawerH = 290;   // the old default: the compact Play Area needs less, the playlist gets it
         browserOn = x->getBoolAttribute ("browser", browserOn);
@@ -5440,13 +5552,16 @@ void MainComponent::resized()
         }
         chain.setBounds (r);
         board.setVisible (false); playlist.setVisible (false); playArea.setVisible (false);
-        rackSplit->setVisible (false); drawerSplit->setVisible (false);
+        rackSplit->setVisible (false); drawerSplit->setVisible (false); rackSplitH->setVisible (false);
         return;
     }
 
-    // Play Area: a drawer along the bottom that slides open; on its own it takes the whole middle
+    // Play Area: a drawer along the bottom that slides open; on its own it takes the whole middle.
+    // The panes above keep their minimum (the playlist: header, ruler and a track and a half) unless the drawer would
+    // drop under its own 200 px, where its waveform stops being usable.
     const bool topPanes = plOn || rackOn;
-    const int drawerFull = topPanes ? jlimit (jmin (200, r.getHeight()), jmax (200, r.getHeight() - 130), drawerH) : r.getHeight();
+    const int topMin = plOn ? (rackOn && rackPos >= RackBelow ? 300 : 150) : 140;
+    const int drawerFull = topPanes ? jlimit (jmin (200, r.getHeight()), jmax (200, r.getHeight() - topMin), drawerH) : r.getHeight();
     const int dh = roundToInt (drawerFull * drawerShown);
     playArea.setVisible (dh > 6);
     drawerSplit->setVisible (dh > 6 && topPanes);
@@ -5456,21 +5571,34 @@ void MainComponent::resized()
         if (topPanes) drawerSplit->setBounds (d.removeFromTop (7));
         playArea.setBounds (d.withHeight (jmax (d.getHeight(), drawerFull - (topPanes ? 7 : 0))).withBottomY (d.getBottom()));
     }
-    // channel rack docked beside the playlist (or alone)
+    // channel rack docked beside the playlist - right or left - or stacked above / below it (or alone)
     board.setVisible (rackOn);
-    rackSplit->setVisible (rackOn && plOn);
+    const int plMinH = 150, rackMinH = 140;
+    const bool wantStack = rackPos == RackBelow || rackPos == RackAbove;
+    const bool stacked = rackOn && plOn && wantStack && r.getHeight() >= plMinH + 7 + rackMinH;   // too short: side by side until there's room
+    rackSplit->setVisible (rackOn && plOn && ! stacked);
+    rackSplitH->setVisible (stacked);
     if (rackOn)
     {
-        if (plOn)
+        if (plOn && stacked)
         {
-            const int rw = jlimit (260, jmax (260, r.getWidth() - jmax (360, r.getWidth() / 2)), rackW);   // the playlist keeps room
-            board.setBounds (r.removeFromRight (rw));
-            rackSplit->setBounds (r.removeFromRight (7));
+            const int rh = jlimit (rackMinH, jmax (rackMinH, r.getHeight() - 7 - plMinH), rackH);   // the playlist keeps its minimum
+            const bool above = rackPos == RackAbove;
+            board.setBounds (above ? r.removeFromTop (rh) : r.removeFromBottom (rh));
+            rackSplitH->setBounds (above ? r.removeFromTop (7) : r.removeFromBottom (7));
+        }
+        else if (plOn)
+        {
+            const bool left = rackPos == RackLeft || rackPos == RackAbove;
+            const int rw = jlimit (280, jmax (280, r.getWidth() - jmax (360, r.getWidth() / 2)), rackW);   // the playlist keeps room
+            board.setBounds (left ? r.removeFromLeft (rw) : r.removeFromRight (rw));
+            rackSplit->setBounds (left ? r.removeFromLeft (7) : r.removeFromRight (7));
         }
         else board.setBounds (r);
     }
     playlist.setVisible (plOn);
     if (plOn) playlist.setBounds (r);
+    if (stacked != rackStacked) { rackStacked = stacked; board.setDockState (plOn, rackStacked); }
 }
 
 //==============================================================================

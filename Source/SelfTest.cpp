@@ -232,9 +232,232 @@ static int runPlaylistStreamTest (const File& logFile)
     return bad ? 1 : 0;
 }
 
+// VoxDeck.exe --selftest playlist-tools <log>
+// The FL-style playlist tools. Part 1 runs the PlaylistTools edits on a bare Arrangement (slice, pencil, paint,
+// delete, mute, slip); part 2 drives a real PlaylistComp with mouse events - the same handlers a click goes
+// through - and checks each stroke is one undo step. No audio devices are opened.
+static int runPlaylistToolsTest (const File& logFile)
+{
+    StringArray log;
+    int fails = 0, checks = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { ++checks; if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    auto approx = [] (double a, double b) { return std::abs (a - b) < 1.0e-6; };
+    AudioFormatManager fm;
+    fm.registerBasicFormats();
+    auto dir = logFile.getParentDirectory().getChildFile ("tools-test");
+    dir.createDirectory();
+    const auto wav = dir.getChildFile ("tone-8s.wav");
+    {
+        wav.deleteFile();
+        std::unique_ptr<OutputStream> os (wav.createOutputStream().release());
+        std::unique_ptr<AudioFormatWriter> w (WavAudioFormat().createWriterFor (os.get(), 48000.0, 1, 16, {}, 0));
+        if (w == nullptr) { out ("could not write the test file"); return 1; }
+        os.release();
+        AudioBuffer<float> b (1, 48000 * 8);
+        for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, 0.3f * (float) std::sin (i * 0.05));
+        w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    using namespace PlaylistTools;
+
+    out ("Part 1: the edits on an Arrangement (120 BPM: 1 beat = 0.5 s; the file is 8 s = 16 beats)");
+    {
+        Playlist::Arrangement a;
+        a.bpm = 120.0;
+        auto* c0 = a.addFile (wav, 0, 0.0, fm);
+        check (c0 != nullptr && approx (c0->lengthBeats, 16.0), "a clip for the 8 s file is 16 beats long");
+        const int id0 = c0 != nullptr ? c0->id : -1;
+        const auto before = a.toXml()->toString();
+
+        // slice
+        const int right = split (a, id0, 4.0);
+        auto* L = a.find (id0); auto* R = a.find (right);
+        check (right > 0 && L != nullptr && R != nullptr && approx (L->lengthBeats, 4.0) && approx (R->startBeat, 4.0) && approx (R->lengthBeats, 12.0) && approx (R->offsetSec, 2.0),
+               "slice at beat 4: 4 + 12 beats, the right part starts 2 s into the file");
+        check (split (a, id0, 0.0) < 0 && split (a, id0, 4.0) < 0, "slicing on a clip's edge does nothing");
+        {
+            Playlist::Arrangement r; r.bpm = 120.0;
+            auto* rc = r.addFile (wav, 0, 0.0, fm); rc->reverse = true; const int rid = rc->id;
+            const int rr = split (r, rid, 4.0);
+            check (rr > 0 && approx (r.find (rid)->offsetSec, 6.0) && approx (r.find (rr)->offsetSec, 0.0), "slicing a reversed clip: the left part is the file's end (offset 6 s), the right its start");
+        }
+        // pencil
+        const auto brush = *a.find (right);
+        const int p1 = place (a, brush, 1, 2.0);
+        check (p1 > 0 && a.find (p1)->track == 1 && approx (a.find (p1)->startBeat, 2.0) && approx (a.find (p1)->lengthBeats, 12.0), "pencil: a copy of the brush on track 2 at beat 2, same length");
+        setLength (a, p1, brush, 3.0);
+        check (approx (a.find (p1)->lengthBeats, 3.0), "pencil drag: length set to 3 beats");
+        setLength (a, p1, brush, 100.0);
+        check (approx (a.find (p1)->lengthBeats, 12.0), "pencil drag past the file's end stops at the end (12 beats left after the 2 s offset)");
+        const int p2 = place (a, brush, 99, -3.0);
+        check (p2 > 0 && a.find (p2)->track == (int) a.tracks.size() - 1 && approx (a.find (p2)->startBeat, 0.0), "pencil off the grid lands on the last track at beat 0");
+        // paint
+        const auto four = *a.find (id0);   // 4 beats long
+        auto painted = paint (a, four, 2, 0.0, 15.0);
+        check (painted.size() == 4, "paint beats 0 -> 15 with a 4-beat clip: 4 copies back to back (got " + String (painted.size()) + ")");
+        bool backToBack = painted.size() == 4;
+        for (int i = 0; i < painted.size() && backToBack; ++i) backToBack = approx (a.find (painted[i])->startBeat, 4.0 * i);
+        check (backToBack, "painted copies sit at beats 0, 4, 8, 12");
+        check (paint (a, four, 2, 0.0, 15.0).isEmpty(), "painting over the same stretch adds nothing (slots are taken)");
+        check (paint (a, four, 3, 8.0, 1.0).size() == 3, "painting leftwards from beat 8 fills 0, 4 and 8");
+        // delete
+        const auto n = a.clips.size();
+        check (erase (a, painted) == 4 && a.clips.size() == n - 4, "delete removes the 4 painted clips");
+        // mute
+        check (setMute (a, right, true) && a.find (right)->mute, "mute: the clip is muted");
+        {
+            Playlist::Arrangement back; back.fromXml (*a.toXml());
+            check (back.find (right) != nullptr && back.find (right)->mute, "the mute survives the session / undo round trip");
+        }
+        check (! setMute (a, 99999, true), "muting a clip that isn't there is refused");
+        // slip
+        const auto orig = *a.find (right);   // offset 2 s, 6 s long, file 8 s: it can slide 0..2 s
+        check (approx (slip (a, right, orig, 2.0), 1.0), "slip +2 beats: the sound starts 1 s earlier in the file (offset 2 -> 1 s)");
+        check (approx (slip (a, right, orig, -10.0), 2.0), "slip can't run past the file's end (offset stays 2 s)");
+        check (approx (slip (a, right, orig, 10.0), 0.0), "slip can't run past the file's start (offset 0)");
+        check (approx (a.find (right)->startBeat, 4.0) && approx (a.find (right)->lengthBeats, 12.0), "slip leaves the clip where it is");
+        // undo representation: the session XML brings everything back
+        Playlist::Arrangement undone; undone.fromXml (*parseXML (before));
+        check (undone.clips.size() == 1 && undone.toXml()->toString() == before, "restoring the saved state gives back the single clip");
+        // keys
+        check (toolForKey ('p') == Pencil && toolForKey ('B') == Paint && toolForKey ('c') == Slice && toolForKey ('D') == Erase
+               && toolForKey ('t') == Mute && toolForKey ('S') == Slip && toolForKey ('z') == Zoom && toolForKey ('e') == Select && toolForKey ('x') < 0,
+               "FL keys: E P B C D T S Z");
+    }
+
+    out ("Part 2: a PlaylistComp driven with mouse events");
+    {
+        Engine engine;
+        auto& a = engine.arrangement;
+        a.clips.clear();
+        a.bpm = 120.0;
+        PlaylistComp pl (engine);
+        pl.setSize (1400, 420);
+        pl.pxPerBeat = 22.0;
+        auto* c0 = a.addFile (wav, 0, 0.0, fm);
+        int id0 = c0 != nullptr ? c0->id : -1;
+        pl.changed();
+        auto src = Desktop::getInstance().getMainMouseSource();
+        const ModifierKeys left (ModifierKeys::leftButtonModifier), rightBtn (ModifierKeys::rightButtonModifier);
+        auto ev = [&] (Point<float> p, Point<float> down, ModifierKeys m, bool dragged)
+        {
+            return MouseEvent (src, p, m, MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, &pl, &pl, Time::getCurrentTime(), down, Time::getCurrentTime(), 1, dragged);
+        };
+        auto click = [&] (Point<float> p, ModifierKeys m = ModifierKeys (ModifierKeys::leftButtonModifier))
+        {
+            pl.mouseDown (ev (p, p, m, false));
+            pl.mouseUp (ev (p, p, ModifierKeys(), false));
+        };
+        auto stroke = [&] (Point<float> from, Point<float> to)
+        {
+            pl.mouseDown (ev (from, from, left, false));
+            for (int i = 1; i <= 8; ++i) pl.mouseDrag (ev (from + (to - from) * (i / 8.0f), from, left, true));
+            pl.mouseUp (ev (to, from, ModifierKeys(), true));
+        };
+        const int u0 = pl.undoDepth();
+
+        pl.setTool (Slice);
+        click (pl.pointFor (6.1, 0));   // snaps to beat 6
+        check (a.clips.size() == 2 && a.find (id0) != nullptr && approx (a.find (id0)->lengthBeats, 6.0), "Slice click at beat ~6.1: cut on the beat grid at 6 (" + String ((int) a.clips.size()) + " clips)");
+        check (pl.undoDepth() == u0 + 1, "  ... one undo step");
+        pl.undo();
+        check (a.clips.size() == 1 && approx (a.clips.front().lengthBeats, 16.0), "  ... Ctrl+Z puts the clip back whole");
+        pl.setTool (Slice);
+        pl.mouseDown (ev (pl.pointFor (6.1, 0), pl.pointFor (6.1, 0), ModifierKeys (ModifierKeys::leftButtonModifier | ModifierKeys::altModifier), false));
+        pl.mouseUp (ev (pl.pointFor (6.1, 0), pl.pointFor (6.1, 0), ModifierKeys (ModifierKeys::altModifier), false));
+        double cut = 0.0; for (auto& c : a.clips) if (c.startBeat > 0.0) cut = c.startBeat;
+        check (a.clips.size() == 2 && std::abs (cut - 6.1) < 0.05, "Alt + Slice: cut exactly where clicked (beat " + String (cut, 2) + ")");
+        pl.undo();
+
+        // pencil: brush = the clip clicked last
+        pl.setTool (Select);
+        click (pl.clipCentre (a.clips.front().id));
+        pl.setTool (Pencil);
+        const auto n0 = a.clips.size();
+        stroke (pl.pointFor (20.0, 1), pl.pointFor (26.0, 1));
+        const Playlist::Clip* drawn = nullptr;
+        for (auto& c : a.clips) if (c.track == 1) drawn = &c;
+        check (a.clips.size() == n0 + 1 && drawn != nullptr && approx (drawn->startBeat, 20.0) && approx (drawn->lengthBeats, 6.0),
+               "Pencil: click at beat 20 on track 2 and drag to 26 -> a 6-beat copy");
+        click (pl.pointFor (40.0, 1));
+        check (a.clips.size() == n0 + 2, "Pencil click: another copy, the brush's full length");
+
+        // paint along track 4 with a 4-beat brush (undo reloads the arrangement, which renumbers the clips: find it again)
+        for (auto& c : a.clips) if (c.track == 0) id0 = c.id;
+        a.find (id0)->lengthBeats = 4.0;
+        pl.setTool (Select);
+        click (pl.clipCentre (id0));
+        pl.setTool (Paint);
+        const auto n1 = a.clips.size();
+        const int u1 = pl.undoDepth();
+        stroke (pl.pointFor (0.0, 3), pl.pointFor (15.0, 3));
+        int onTrack4 = 0; for (auto& c : a.clips) if (c.track == 3) ++onTrack4;
+        check (onTrack4 == 4 && a.clips.size() == n1 + 4, "Paint: dragging beats 0 -> 15 on track 4 paints 4 copies (" + String (onTrack4) + ")");
+        check (pl.undoDepth() == u1 + 1, "  ... the whole stroke is one undo step");
+
+        // delete by dragging across track 4
+        pl.setTool (Erase);
+        stroke (pl.pointFor (1.0, 3), pl.pointFor (14.0, 3));
+        onTrack4 = 0; for (auto& c : a.clips) if (c.track == 3) ++onTrack4;
+        check (onTrack4 == 0, "Delete: dragging over track 4 deletes all 4 painted clips");
+        pl.undo();
+        onTrack4 = 0; for (auto& c : a.clips) if (c.track == 3) ++onTrack4;
+        check (onTrack4 == 4, "  ... and one Ctrl+Z brings all 4 back");
+
+        // mute: click toggles, drag mutes several
+        for (auto& c : a.clips) if (c.track == 0) id0 = c.id;
+        pl.setTool (Mute);
+        click (pl.clipCentre (id0));
+        check (a.find (id0)->mute, "Mute: click mutes the clip");
+        click (pl.clipCentre (id0));
+        check (! a.find (id0)->mute, "  ... click again unmutes it");
+        stroke (pl.pointFor (1.0, 3), pl.pointFor (14.0, 3));
+        int mutedOn4 = 0; for (auto& c : a.clips) if (c.track == 3 && c.mute) ++mutedOn4;
+        check (mutedOn4 == 4, "  ... dragging across track 4 mutes all 4 (" + String (mutedOn4) + ")");
+
+        // slip: drag inside the long pencil clip; it stays put, its audio moves
+        const Playlist::Clip* sc = nullptr;
+        for (auto& c : a.clips) if (c.track == 1 && approx (c.startBeat, 40.0)) sc = &c;
+        if (sc != nullptr)
+        {
+            const int sid = sc->id;
+            a.find (sid)->offsetSec = 2.0; a.find (sid)->lengthBeats = 8.0;   // 4 s of the 8 s file, 2 s in: 2 s of room each way
+            pl.changed();
+            pl.setTool (Slip);
+            const auto from = pl.clipCentre (sid);
+            stroke (from, from.translated (2.0f * (float) pl.pxPerBeat, 0.0f));
+            check (approx (a.find (sid)->offsetSec, 1.0) && approx (a.find (sid)->startBeat, 40.0), "Slip: dragging 2 beats right moves the audio (offset 2 -> " + String (a.find (sid)->offsetSec, 2) + " s), the clip stays at beat 40");
+        }
+        else check (false, "Slip: no clip to slip");
+
+        // zoom: click in, right-click out
+        pl.setTool (Zoom);
+        const double z0 = pl.pxPerBeat;
+        click (pl.pointFor (8.0, 0));
+        check (pl.pxPerBeat > z0 * 1.4, "Zoom: click zooms in (" + String (z0, 1) + " -> " + String (pl.pxPerBeat, 1) + " px per beat)");
+        click (pl.pointFor (8.0, 0), rightBtn);
+        check (std::abs (pl.pxPerBeat - z0) < 0.01, "  ... right-click zooms back out");
+
+        // the tool keys need the playlist to have the keyboard
+        pl.setTool (Select);
+        pl.keyPressed (KeyPress ('c'));
+        check (pl.getTool() == Select, "C does nothing while the playlist doesn't have keyboard focus");
+        pl.setTool (Select);
+        pl.mouseDown (ev ({ 5.0f, 5.0f }, { 5.0f, 5.0f }, rightBtn, false));   // nothing left open
+        pl.mouseUp (ev ({ 5.0f, 5.0f }, { 5.0f, 5.0f }, ModifierKeys(), false));
+        a.clips.clear();
+        engine.playlist.sync (a);
+    }
+    dir.deleteRecursively();
+    out (String (checks - fails) + " / " + String (checks) + " checks passed");
+    out (fails == 0 ? "PLAYLIST TOOLS: ALL OK" : "PLAYLIST TOOLS: FAIL");
+    return fails == 0 ? 0 : 1;
+}
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "playlist-stream") return runPlaylistStreamTest (logFile);
+    if (flpPath == "playlist-tools") return runPlaylistToolsTest (logFile);
     // VoxDeck.exe --selftest bridge <log>   ("bridge-ui" also opens the plugin's own window for a moment)
     if (flpPath.equalsIgnoreCase ("bridge") || flpPath.equalsIgnoreCase ("bridge-ui")) return runBridgeSelfTest (logFile, flpPath.endsWithIgnoreCase ("-ui"));
     if (flpPath == "vx") return runVxSelfTest (logFile);

@@ -14,8 +14,10 @@ Last reviewed: 2026-11-22 (after merging all eight branches into main)
 | Soundboard with keyboard mapping | ✅ | Per-pad global hotkeys (work in-game), Ctrl+wheel volume, Alt+click half volume. |
 | Hold-to-play and toggle-to-play | ✅ | Pad modes: Toggle / Restart / Overlap / Hold. |
 | Randomized sound playback | 💡 | Suggest: a "random pad from this group" pad and hotkey. Small add on top of groups. |
-| Sample slicing and trimming | 🟡 | Play Area region trim; Playlist split, chop, trim and fades; clip settings. Slicing pads into new pads is a future idea. |
+| Sample slicing and trimming | 🟡 | Play Area region trim; Playlist split, chop, trim and fades, the **Slice** and **Slip** tools; clip settings. Slicing pads into new pads is a future idea. |
 | Multiple simultaneous samples | ✅ | Overlap mode, polyphonic pads, Playlist. |
+| FL-style playlist tools | ✅ | Tool strip in the playlist header: Select (E), Pencil (P), Paint (B), Slice (C), Delete (D), Mute (T), Slip (S), Zoom (Z); one undo step per stroke; `--selftest playlist-tools`. |
+| Rearrangeable workspace | ✅ | Hide / show the playlist and the channel rack from their header keys (or ARRANGE / BOARD), rack left / right of the playlist or stacked above / below; saved with the session. Both hidden: the Play Area takes the middle. |
 | Custom soundboard pages and categories | 🟡 | Groups plus filter exist. Pages (tabbed banks, FL/MPC style) are a future idea. |
 | Multi-track audio recording | 🟡 | REC writes takes onto Playlist tracks (Mic / Sounds / Mic+Sounds / B1 / Play Area); CLIP THAT saves stems (you + friends). One source per REC take. |
 | Separate recording of individual mixer channels | 💡 | Suggest: "Record stems" (each strip to its own file and track) on the existing recorder. |

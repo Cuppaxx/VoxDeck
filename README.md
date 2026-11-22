@@ -176,6 +176,15 @@ VoxDeck is laid out like FL Studio and Voicemeeter in one window.
   - **Tracks:** each has a mute LED and a volume bar. Double-click a track name to rename it.
   - **Ruler:** drag on it to set a loop region; click it to move the playhead.
   - **Snap and zoom:** snap to bar, beat, 1/2, 1/4 or none. Ctrl+wheel zooms, Alt+wheel changes track height.
+  - **Tools (FL-style, the key strip in the playlist header):** the letter keys switch tools while the playlist has the keyboard (never while you type somewhere, while the Play Area's typing keyboard is on, or when that letter is a bare pad / global hotkey). Esc goes back to Select. Every stroke is one undo step; right-click still opens the menus.
+    - **Select (E):** what the playlist always did: select, move, trim, fades, Ctrl+drag copies.
+    - **Pencil (P):** click empty grid to place a copy of the last clip you clicked (the brush) at the snapped spot; drag right to set its length. Clicking a clip picks it as the brush.
+    - **Paint (B):** drag along a track to paint copies of the brush back to back (taken slots are skipped).
+    - **Slice (C):** click a clip to cut it on the grid line under the mouse (a dashed line shows where); drag down to cut several tracks at once. Alt = no snap.
+    - **Delete (D):** click a clip, or drag over clips, to delete them.
+    - **Mute (T):** click a clip to mute / unmute it; drag to do the same to several.
+    - **Slip (S):** drag inside a clip to slide the audio inside it; the clip itself stays put.
+    - **Zoom (Z):** click to zoom in around that spot, right-click to zoom out.
   - **Playback:** **Space** plays and stops. STOP goes back to where you started; press it again to go to the start.
   - The playlist plays through the SOUNDS strip, so it follows the SOUNDS routing (A1 + B1 by default: you and Discord hear it).
   - Clips stream from disk; whole songs are never loaded into memory.
@@ -214,6 +223,7 @@ ASIO uses the Steinberg ASIO SDK 2.3.4 (`libs/asiosdk`, headers only). It is dua
 ## Workspace (playlist + channel rack + Play Area together)
 
 - The **Playlist** stays in the middle. The **Channel Rack** docks beside it (drag the grip to resize). The **Play Area** is a drawer that slides up from the bottom (also resizable).
+- **Rearrange it from the panels' own header keys:** the playlist's rack key shows / hides the rack beside it and its × hides the playlist (the rack then has the room); the rack's ⇄ swaps it to the other side, ▤ stacks it below / above the playlist (or back beside it), and × hides it. With both hidden the Play Area takes the middle. ARRANGE (F5) / BOARD (F6) always bring them back, and the arrangement is saved with the session. Stacking needs some height: on a short window the rack stays beside the playlist until there's room.
 - **F5 / F6 / F7** (or the PLAYLIST / CHANNEL RACK / PLAY AREA keys) switch each pane on and off. The layout is saved with the session.
 - **Drag and drop between them.** Each target lights up and shows a drag ghost.
   - Browser files go to any of the three.

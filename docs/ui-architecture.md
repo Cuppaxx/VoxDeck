@@ -24,7 +24,7 @@ Earlier builds grew a toggle for every pane: PLAYLIST, CHANNEL RACK and PLAY ARE
 +-----------+---------------------------------------------------------------+
 ```
 
-- **One mode at a time.** The mode switcher is a single row of tabs. Every mode has one obvious primary area; secondary panes dock in fixed places (the rack to the right of the playlist, the Play Area drawer at the bottom) and never overlap.
+- **One mode at a time.** The mode switcher is a single row of tabs. Every mode has one obvious primary area; secondary panes dock in known places (the rack beside the playlist, the Play Area drawer at the bottom) and never overlap. The user can rearrange the dock from the panels' header keys: hide the rack or the playlist (hiding the playlist is the same as BOARD; with the rack hidden too the Play Area takes the middle), swap the rack to the left, or stack it above / below the playlist when there's height for both minimums (150 px playlist, 140 px rack). The mode tabs stay in sync: ARRANGE is lit whenever the playlist shows, BOARD otherwise, and pressing BOARD always brings the rack back.
 - **The mixer deck is always the same thing in the same place.** MIX shows it tall. In every other mode it folds into a thin bar with bus meters, STOP ALL and MIC MUTE, so the important live controls are always one click away. FOLD / MIXER switch between the two.
 - **The browser is a sidebar shared by every mode.** It's toggled with BROWSER or Alt+F8.
 - **The Play Area is a drawer, not a view.** It slides up under BOARD and ARRANGE (PLAY AREA key or F7) because it's always used *with* something: a pad, a clip, the rack.
@@ -77,4 +77,4 @@ Earlier builds grew a toggle for every pane: PLAYLIST, CHANNEL RACK and PLAY ARE
 
 ## Persistence
 
-The session's `UI` element stores `skin`, `introTick`, `funSounds`, `mode`, `deck` (deck unfolded outside MIX), `drawer`, `browser`, `rackW` and `drawerH`. Sessions from older builds are mapped from their pane flags.
+The session's `UI` element stores `skin`, `introTick`, `funSounds`, `mode`, `deck` (deck unfolded outside MIX), `drawer`, `browser`, `rackW`, `drawerH`, `arrRack` / `boardRack` (the rack shown in ARRANGE / BOARD, default on), `rackPos` (0 right, 1 left, 2 below, 3 above) and `rackH` (stacked height). Sessions from older builds are mapped from their pane flags.

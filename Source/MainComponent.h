@@ -324,7 +324,12 @@ public:
     juce::String getFilterGroup() const;                 // "" = all sounds, "@playing", "@hotkeys" or a group name (scenes remember it)
     void setFilterGroup (const juce::String&);
     void updateNormBar (bool force = false);             // NORMALIZE toggle, target, "analysed 212/449"
+    // workspace header keys: with the playlist showing - swap side, stack / side by side, hide; alone - show the playlist, hide
+    std::function<void()> onShowPlaylist, onSwapSide, onToggleStack, onHide;
+    void setDockState (bool playlistShown, bool stacked);
 private:
+    IconKey plKey { IconKey::PlaylistLanes }, swapKey { IconKey::Swap }, stackKey { IconKey::StackRows }, hideKey { IconKey::Close };
+    bool dockWithPlaylist = true;
     juce::TextButton normBtn { "NORMALIZE" }, normTargetBtn;
     juce::Label normInfo;
     int normTick = 0, normSeenGen = -1;
@@ -503,9 +508,23 @@ private:
     bool plOn = true, rackOn = false, drawerOn = false;
     int rackW = 380, drawerH = 290;
     float drawerShown = 0.0f;   // 0..1, the drawer slides
+    // the user's arrangement of the workspace (saved in <UI>): the rack beside the playlist in ARRANGE, the rack in
+    // BOARD (off = the Play Area takes the middle), and where the rack docks next to the playlist
+    bool arrRack = true, boardRack = true;
+    int rackPos = 0;            // RackRight / RackLeft / RackBelow / RackAbove
+    int rackH = 260;            // stacked: the rack's height
+    bool rackStacked = false;   // the last layout actually stacked them (it falls back to side by side when it can't fit)
     class SplitBar;
-    std::unique_ptr<SplitBar> rackSplit, drawerSplit;
+    std::unique_ptr<SplitBar> rackSplit, drawerSplit, rackSplitH;
+    void syncWorkspaceKeys();
 public:
+    enum RackPos { RackRight = 0, RackLeft, RackBelow, RackAbove };
+    void setRackShown (bool);      // in the current workspace mode (ARRANGE: beside the playlist)
+    void setPlaylistShown (bool);  // hiding the playlist leaves the rack (or, with the rack hidden too, the Play Area)
+    void setRackPos (int);
+    int getRackPos() const { return rackPos; }
+    bool rackIsOn() const { return rackOn; }
+    bool playlistIsOn() const { return plOn; }
     void openPane (int v);       // make sure a pane is showing (Open in Play Area etc.)
     void setMode (int m);
     void setDeckOpen (bool);

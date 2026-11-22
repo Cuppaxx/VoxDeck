@@ -120,6 +120,51 @@ private:
 };
 
 //==============================================================================
+// A small key with a vector icon: the playlist tool strip and the panel header keys. Same key face as every
+// other button (VoxLookAndFeel); the icon is a Graphics path, lit in the key's on-colour while toggled on.
+class IconKey : public juce::TextButton
+{
+public:
+    enum Icon { Select = 0, Pencil, Paint, Slice, Erase, Mute, Slip, Zoom,            // playlist tools (same order as PlaylistTools::Tool)
+                Close, Swap, SwapV, StackRows, StackCols, Rack, PlaylistLanes };
+    explicit IconKey (int iconId = Select) : icon (iconId) {}
+    int icon;
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    static void drawIcon (juce::Graphics&, int icon, juce::Rectangle<float>, juce::Colour);
+};
+
+// FL-style playlist tools. The edits are plain functions on an Arrangement so the mouse handlers and
+// --selftest playlist-tools run exactly the same code.
+namespace PlaylistTools
+{
+    enum Tool { Select = 0, Pencil, Paint, Slice, Erase, Mute, Slip, Zoom, NumTools };
+    juce::String name (int tool);
+    juce::String tip (int tool);
+    int keyFor (int tool);                       // 'E', 'P', 'B', 'C', 'D', 'T', 'S', 'Z'
+    int toolForKey (int keyCode);                // -1 if none
+    juce::MouseCursor cursor (int tool);         // drawn from the tool's icon
+
+    // how long a clip may get from where it starts (the file's end unless it loops)
+    double maxLength (const Playlist::Arrangement&, const Playlist::Clip&);
+    bool isFree (const Playlist::Arrangement&, int track, double from, double to, int ignoreId = -1);
+    // Slice: splits a clip at a beat; returns the new right-hand part's id, or -1 if the beat isn't inside it
+    int split (Playlist::Arrangement&, int clipId, double beat);
+    // Pencil: a copy of `brush` at track / start (length <= 0: the brush's length); returns its id
+    int place (Playlist::Arrangement&, const Playlist::Clip& brush, int track, double startBeat, double lengthBeats = -1.0);
+    // Pencil drag / right edge: sets the length the way trimming the right edge does (reversed clips reach back into the file)
+    void setLength (Playlist::Arrangement&, int clipId, const Playlist::Clip& original, double lengthBeats);
+    // Paint: copies of `brush` back to back from `anchor` (both ways) covering [anchor, toBeat], skipping occupied slots; new ids
+    juce::Array<int> paint (Playlist::Arrangement&, const Playlist::Clip& brush, int track, double anchor, double toBeat);
+    // Delete: removes clips; returns how many went
+    int erase (Playlist::Arrangement&, const juce::Array<int>& ids);
+    // Mute: sets one clip's mute; returns false if there's no such clip
+    bool setMute (Playlist::Arrangement&, int clipId, bool mute);
+    // Slip: moves the audio inside the clip by deltaBeats (positive = the sound moves later), clip stays put;
+    // `original` is the clip when the drag started. Returns the offset it ended on.
+    double slip (Playlist::Arrangement&, int clipId, const Playlist::Clip& original, double deltaBeats);
+}
+
+//==============================================================================
 class PlaylistComp : public juce::Component,
                      public juce::DragAndDropTarget,
                      public juce::FileDragAndDropTarget,
@@ -173,6 +218,19 @@ public:
     void setNormalize (Playlist::Clip&, bool);
     juce::Array<int> selection;
 
+    // tools (FL: E select, P pencil, B paint, C slice, D delete, T mute, S slip, Z zoom)
+    void setTool (int tool);
+    int getTool() const { return tool; }
+    std::function<void (const juce::String&)> onHint;              // toolbar hint bar
+    // workspace header keys: hide this panel / show-hide the channel rack beside it
+    std::function<void()> onHide, onToggleRack;
+    void setRackShown (bool);
+    void previewHover (juce::Point<float> p) { hoverPos = p; repaint(); }   // snapshots: what the tool shows under the mouse
+    juce::Point<float> clipCentre (int clipId) const;                       // snapshots / tests
+    juce::Point<float> pointFor (double beat, int track) const { return { beatToX (beat), trackY (track) + (float) trackH * 0.5f }; }
+    int undoDepth() const { return (int) undoStack.size(); }
+    void mouseExit (const juce::MouseEvent&) override;
+
 private:
     friend class ClipSettingsComp;
     friend class ClipWindow;
@@ -194,11 +252,14 @@ private:
     juce::AudioThumbnail* thumbFor (const juce::File&);
     void addFileAt (const juce::File&, juce::Point<int>, juce::Colour);
     juce::Rectangle<int> gridArea() const;
+    bool isShort() const { return getHeight() < 190; }
 
     Engine& engine;
     Playlist::Arrangement& arr;
     juce::ComboBox snapBox;
     juce::TextButton zoomIn { "+" }, zoomOut { "-" }, loopBtn { "LOOP" }, addBtn { "+ AUDIO" }, clearBtn { "CLEAR" };
+    juce::OwnedArray<IconKey> toolKeys;
+    IconKey rackKey { IconKey::Rack }, hideKey { IconKey::Close };
     juce::Label title;
     juce::ScrollBar hbar { false }, vbar { true };
     double scrollBeat = 0.0;
@@ -206,7 +267,22 @@ private:
     static constexpr int headerW = 150, rulerH = 26, barH = 32;
 
     // interaction
-    enum class Drag { None, Move, TrimL, TrimR, FadeIn, FadeOut, Marquee, Ruler, Volume };
+    enum class Drag { None, Move, TrimL, TrimR, FadeIn, FadeOut, Marquee, Ruler, Volume, Tool };
+    int tool = PlaylistTools::Select;
+    Playlist::Clip brush;                      // what the pencil / paint brush places: the last clip clicked or placed
+    bool hasBrush = false;
+    bool pickBrush (Playlist::Clip&);          // the brush, else the selected clip, else the last clip; false when there's none
+    bool toolDown (const juce::MouseEvent&, Playlist::Clip* under);   // true: the tool took the click
+    void toolDrag (const juce::MouseEvent&);
+    void toolUp();
+    void zoomAround (float x, double factor);
+    juce::Array<int> clipsAlong (juce::Point<float> from, juce::Point<float> to);
+    int toolClip = -1, toolTrack = -1, toolTrack2 = -1;
+    double toolBeat = 0.0;
+    bool toolTarget = false, toolMoved = false;
+    juce::Array<int> toolVisited;
+    juce::Point<float> lastToolPos, hoverPos { -1.0f, -1.0f };
+    void paintToolHover (juce::Graphics&, juce::Rectangle<int> lanes);
     Drag drag = Drag::None;
     int dragClip = -1, dragTrack = -1;
     Playlist::Clip dragOrig;

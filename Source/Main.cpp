@@ -829,7 +829,7 @@ public:
                 const bool demo = args.contains ("--demo");
                 SpectrumComp::demo = demo;
                 const bool showKeys = args.contains ("--shortcuts"), showToast = args.contains ("--toast"), extras = args.contains ("--extras-demo");
-                juce::Timer::callAfterDelay (6500, [this, view, mixer, noBrowser, noFx, demo, showKeys, showToast, extras]
+                juce::Timer::callAfterDelay (6500, [this, args, view, mixer, noBrowser, noFx, demo, showKeys, showToast, extras]
                 {
                     auto& mc = *offscreen;
                     if (demo)
@@ -864,7 +864,33 @@ public:
                     if (view == "rack" || view == "board" || view == "all") { mc.getBoard().setRackView (true); mc.getBoard().demoPlaying(); }
                     else if (view == "pads") { mc.getBoard().setRackView (false); mc.getBoard().demoPlaying(); }
                     if (view == "playarea" || view == "all") mc.openPane (ToolbarComp::ViewPlayArea);
+                    // workspace arrangement: --rack-pos right|left|below|above  --rack off  --playlist off
+                    // playlist tools: --pl-tool select|pencil|paint|slice|delete|mute|slip|zoom  --pl-hover (the tool's hover look over a clip / the grid)
+                    auto argOf = [&args] (const char* name) { return args.contains (name) ? args[args.indexOf (name) + 1] : juce::String(); };
+                    if (const auto pos = argOf ("--rack-pos"); pos.isNotEmpty())
+                        mc.setRackPos (pos == "left" ? MainComponent::RackLeft : pos == "below" ? MainComponent::RackBelow : pos == "above" ? MainComponent::RackAbove : MainComponent::RackRight);
+                    if (argOf ("--rack") == "off") mc.setRackShown (false);
+                    if (argOf ("--playlist") == "off") mc.setPlaylistShown (false);
+                    auto& pl = mc.getPlaylist();
+                    if (const auto t = argOf ("--pl-tool"); t.isNotEmpty())
+                        for (int i = 0; i < PlaylistTools::NumTools; ++i)
+                            if (PlaylistTools::name (i).equalsIgnoreCase (t)) pl.setTool (i);
                     mc.settleLayout();
+                    if (args.contains ("--pl-hover"))
+                    {
+                        // clip tools: over the demo's second long clip (track 2), a little left of beat 6; pencil / paint: an empty spot on track 4
+                        auto& arr = mc.engine.arrangement;
+                        const Playlist::Clip* target = nullptr;
+                        for (auto& c : arr.clips) if (c.track == 1) { target = &c; break; }
+                        if (target == nullptr && ! arr.clips.empty()) target = &arr.clips.front();
+                        if (target != nullptr)
+                        {
+                            const int t = pl.getTool();
+                            auto p = pl.pointFor (5.8, target->track);
+                            if (t == PlaylistTools::Pencil || t == PlaylistTools::Paint) p = pl.pointFor (9.2, 3);
+                            pl.previewHover (p);
+                        }
+                    }
                     if (showKeys) mc.showShortcuts();
                     if (showToast) mc.tip ("demo-mic-coach", Tips::MicCoaching, "Speak into the side of the Yeti, not the top", 0, 60.0);
                     if (extras) mc.extrasDemo();   // NORMALIZE bar on, a coach chip, a "Clipped" toast, the MIC key pulsing, scenes + CLIP THAT set up

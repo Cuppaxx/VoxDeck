@@ -833,6 +833,345 @@ static const uint32 kClipPalette[] = { 0xff4f7d8c, 0xff6b5b95, 0xff88b04b, 0xffc
                                        0xff5a7bb0, 0xffb59a3c, 0xffb04b4b, 0xff4bb0a6, 0xff7a7f88, 0xffd08a2e };
 static const char* kClipPaletteNames[] = { "Slate", "Violet", "Moss", "Rust", "Jade", "Plum", "Steel", "Brass", "Brick", "Teal", "Graphite", "Amber" };
 
+//==============================================================================
+// Icons for the tool strip and panel keys, drawn in a unit square (FL draws its tools diagonally, so do we).
+void IconKey::drawIcon (Graphics& g, int icon, Rectangle<float> area, Colour c)
+{
+    const float s = jmin (area.getWidth(), area.getHeight());
+    auto b = area.withSizeKeepingCentre (s, s);
+    auto P = [&] (float x, float y) { return Point<float> (b.getX() + x * s, b.getY() + y * s); };
+    const float sw = jmax (1.2f, s * 0.095f);
+    const auto diag = AffineTransform::rotation (-MathConstants<float>::pi * 0.25f, b.getCentreX(), b.getCentreY());
+    g.setColour (c);
+    auto fillDiag = [&] (Path p, float alpha = 1.0f) { p.applyTransform (diag); g.setColour (c.withMultipliedAlpha (alpha)); g.fillPath (p); g.setColour (c); };
+    auto box = [&] (float x0, float y0, float x1, float y1) { return Rectangle<float> (P (x0, y0), P (x1, y1)); };
+    switch (icon)
+    {
+        case Select:
+        {
+            Path p;
+            p.startNewSubPath (P (0.28f, 0.10f)); p.lineTo (P (0.28f, 0.80f)); p.lineTo (P (0.44f, 0.64f)); p.lineTo (P (0.56f, 0.90f));
+            p.lineTo (P (0.67f, 0.85f)); p.lineTo (P (0.55f, 0.60f)); p.lineTo (P (0.77f, 0.60f)); p.closeSubPath();
+            g.fillPath (p);
+            break;
+        }
+        case Pencil:
+        {
+            Path body; body.addRectangle (box (0.36f, 0.35f, 0.80f, 0.65f));
+            fillDiag (body);
+            Path tip; tip.addTriangle (P (0.36f, 0.35f), P (0.36f, 0.65f), P (0.06f, 0.50f));
+            fillDiag (tip, 0.6f);
+            Path lead; lead.addTriangle (P (0.16f, 0.45f), P (0.16f, 0.55f), P (0.06f, 0.50f));
+            fillDiag (lead);
+            Path cap; cap.addRoundedRectangle (box (0.84f, 0.35f, 0.96f, 0.65f), s * 0.04f);
+            fillDiag (cap, 0.55f);
+            break;
+        }
+        case Paint:
+        {
+            Path handle; handle.addRoundedRectangle (box (0.54f, 0.43f, 0.96f, 0.57f), s * 0.05f);
+            fillDiag (handle, 0.7f);
+            Path ferrule; ferrule.addRectangle (box (0.42f, 0.34f, 0.54f, 0.66f));
+            fillDiag (ferrule, 0.5f);
+            Path bristles;
+            bristles.startNewSubPath (P (0.42f, 0.28f));
+            bristles.cubicTo (P (0.22f, 0.24f), P (0.06f, 0.36f), P (0.02f, 0.50f));
+            bristles.cubicTo (P (0.06f, 0.64f), P (0.22f, 0.76f), P (0.42f, 0.72f));
+            bristles.closeSubPath();
+            fillDiag (bristles);
+            break;
+        }
+        case Slice:
+        {
+            Path handle; handle.addRoundedRectangle (box (0.62f, 0.44f, 0.96f, 0.66f), s * 0.06f);
+            fillDiag (handle, 0.6f);
+            Path blade;
+            blade.startNewSubPath (P (0.62f, 0.26f));
+            blade.lineTo (P (0.62f, 0.66f));
+            blade.lineTo (P (0.22f, 0.66f));
+            blade.quadraticTo (P (0.06f, 0.62f), P (0.02f, 0.44f));
+            blade.lineTo (P (0.26f, 0.26f));
+            blade.closeSubPath();
+            fillDiag (blade);
+            break;
+        }        case Erase:
+        {
+            Path body; body.addRoundedRectangle (box (0.14f, 0.34f, 0.86f, 0.66f), s * 0.06f);
+            fillDiag (body, 0.45f);
+            Path end; end.addRoundedRectangle (box (0.14f, 0.34f, 0.42f, 0.66f), s * 0.06f);
+            fillDiag (end);
+            break;
+        }
+        case Mute:
+        {
+            Path spk;
+            spk.startNewSubPath (P (0.12f, 0.39f)); spk.lineTo (P (0.26f, 0.39f)); spk.lineTo (P (0.46f, 0.20f));
+            spk.lineTo (P (0.46f, 0.80f)); spk.lineTo (P (0.26f, 0.61f)); spk.lineTo (P (0.12f, 0.61f)); spk.closeSubPath();
+            g.fillPath (spk);
+            g.drawLine (Line<float> (P (0.60f, 0.36f), P (0.86f, 0.64f)), sw);
+            g.drawLine (Line<float> (P (0.86f, 0.36f), P (0.60f, 0.64f)), sw);
+            break;
+        }
+        case Slip:
+        {
+            Path wave;
+            for (int i = 0; i <= 24; ++i)
+            {
+                const float t = (float) i / 24.0f;
+                const auto pt = P (0.12f + t * 0.76f, 0.34f - 0.15f * std::sin (t * MathConstants<float>::twoPi * 1.5f));
+                if (i == 0) wave.startNewSubPath (pt); else wave.lineTo (pt);
+            }
+            g.strokePath (wave, PathStrokeType (sw * 0.9f, PathStrokeType::curved, PathStrokeType::rounded));
+            g.drawArrow (Line<float> (P (0.50f, 0.74f), P (0.90f, 0.74f)), sw * 0.9f, s * 0.22f, s * 0.18f);
+            g.drawArrow (Line<float> (P (0.50f, 0.74f), P (0.10f, 0.74f)), sw * 0.9f, s * 0.22f, s * 0.18f);
+            break;
+        }
+        case Zoom:
+        {
+            g.drawEllipse (box (0.16f, 0.16f, 0.66f, 0.66f), sw);
+            g.drawLine (Line<float> (P (0.60f, 0.60f), P (0.88f, 0.88f)), sw * 1.6f);
+            g.drawLine (Line<float> (P (0.30f, 0.41f), P (0.52f, 0.41f)), sw * 0.85f);
+            g.drawLine (Line<float> (P (0.41f, 0.30f), P (0.41f, 0.52f)), sw * 0.85f);
+            break;
+        }
+        case Close:
+            g.drawLine (Line<float> (P (0.28f, 0.28f), P (0.72f, 0.72f)), sw * 1.1f);
+            g.drawLine (Line<float> (P (0.72f, 0.28f), P (0.28f, 0.72f)), sw * 1.1f);
+            break;
+        case Swap:
+            g.drawArrow (Line<float> (P (0.14f, 0.34f), P (0.86f, 0.34f)), sw * 0.9f, s * 0.24f, s * 0.20f);
+            g.drawArrow (Line<float> (P (0.86f, 0.66f), P (0.14f, 0.66f)), sw * 0.9f, s * 0.24f, s * 0.20f);
+            break;
+        case SwapV:
+            g.drawArrow (Line<float> (P (0.34f, 0.86f), P (0.34f, 0.14f)), sw * 0.9f, s * 0.24f, s * 0.20f);
+            g.drawArrow (Line<float> (P (0.66f, 0.14f), P (0.66f, 0.86f)), sw * 0.9f, s * 0.24f, s * 0.20f);
+            break;
+        case StackRows:   // two panels one above the other
+        case StackCols:   // two panels side by side
+        {
+            auto frame = box (0.14f, 0.18f, 0.86f, 0.82f);
+            g.drawRect (frame, sw * 0.8f);
+            auto half = icon == StackRows ? frame.withTrimmedTop (frame.getHeight() * 0.5f) : frame.withTrimmedLeft (frame.getWidth() * 0.5f);
+            g.setColour (c.withMultipliedAlpha (0.6f));
+            g.fillRect (half.reduced (sw * 0.8f));
+            g.setColour (c);
+            if (icon == StackRows) g.drawLine (Line<float> (frame.getX(), frame.getCentreY(), frame.getRight(), frame.getCentreY()), sw * 0.8f);
+            else g.drawLine (Line<float> (frame.getCentreX(), frame.getY(), frame.getCentreX(), frame.getBottom()), sw * 0.8f);
+            break;
+        }
+        case Rack:   // channel rack rows: an LED and a name bar each
+            for (float y : { 0.26f, 0.50f, 0.74f })
+            {
+                g.fillEllipse (box (0.12f, y - 0.07f, 0.26f, y + 0.07f));
+                g.fillRoundedRectangle (box (0.34f, y - 0.06f, 0.88f, y + 0.06f), s * 0.03f);
+            }
+            break;
+        case PlaylistLanes:   // lanes with clips on them
+            g.setColour (c.withMultipliedAlpha (0.45f));
+            for (float y : { 0.30f, 0.50f, 0.70f }) g.drawLine (Line<float> (P (0.10f, y), P (0.90f, y)), sw * 0.5f);
+            g.setColour (c);
+            g.fillRoundedRectangle (box (0.12f, 0.20f, 0.52f, 0.40f), s * 0.03f);
+            g.fillRoundedRectangle (box (0.40f, 0.60f, 0.88f, 0.80f), s * 0.03f);
+            break;
+        default: break;
+    }
+}
+
+void IconKey::paintButton (Graphics& g, bool over, bool down)
+{
+    const bool on = getToggleState();
+    getLookAndFeel().drawButtonBackground (g, *this, findColour (on ? TextButton::buttonOnColourId : TextButton::buttonColourId), over, down);
+    const auto lit = findColour (TextButton::buttonOnColourId);
+    const auto c = ! isEnabled() ? Theme::dim.withAlpha (0.4f)
+                 : on ? lit.brighter (0.45f)
+                 : Theme::text.withAlpha (over ? 1.0f : 0.72f);
+    auto r = getLocalBounds().toFloat().reduced (1.5f, 2.0f);
+    const float side = jmin (r.getWidth(), r.getHeight()) - 4.0f;
+    if (on)   // a faint halo behind the lit icon, like a backlit legend
+    {
+        g.setColour (lit.withAlpha (0.18f));
+        g.fillEllipse (r.withSizeKeepingCentre (side + 6.0f, side + 6.0f));
+    }
+    drawIcon (g, icon, r.withSizeKeepingCentre (side, side).translated (0.0f, down ? 0.5f : 0.0f), c);
+}
+
+//==============================================================================
+namespace PlaylistTools
+{
+    juce::String name (int t)
+    {
+        static const char* n[] = { "Select", "Pencil", "Paint", "Slice", "Delete", "Mute", "Slip", "Zoom" };
+        return isPositiveAndBelow (t, (int) NumTools) ? n[t] : "";
+    }
+
+    int keyFor (int t)
+    {
+        static const char k[] = { 'E', 'P', 'B', 'C', 'D', 'T', 'S', 'Z' };
+        return isPositiveAndBelow (t, (int) NumTools) ? k[t] : 0;
+    }
+
+    int toolForKey (int keyCode)
+    {
+        if (keyCode <= 0 || keyCode > 255) return -1;
+        const int up = (int) CharacterFunctions::toUpperCase ((juce_wchar) keyCode);
+        for (int t = 0; t < NumTools; ++t) if (keyFor (t) == up) return t;
+        return -1;
+    }
+
+    juce::String tip (int t)
+    {
+        switch (t)
+        {
+            case Select: return "Select (E): click to select, drag to move, drag an edge to trim, Shift+edge for fades, Ctrl+drag copies";
+            case Pencil: return "Pencil (P): click empty grid to place a copy of the last clip you clicked, drag right to set its length. Click a clip to pick it as the brush";
+            case Paint:  return "Paint (B): drag along a track to paint copies back to back. Click a clip to pick it as the brush";
+            case Slice:  return "Slice (C): click a clip to cut it at the grid line, drag down to cut several tracks at once (Alt = no snap)";
+            case Erase:  return "Delete (D): click a clip, or drag over clips, to delete them (Ctrl+Z brings them back)";
+            case Mute:   return "Mute (T): click a clip to mute / unmute it, drag to do the same to several";
+            case Slip:   return "Slip (S): drag inside a clip to slide the audio in it; the clip stays where it is (Alt = no snap)";
+            case Zoom:   return "Zoom (Z): click to zoom in around that spot, right-click to zoom out";
+            default:     return {};
+        }
+    }
+
+    MouseCursor cursor (int t)
+    {
+        static MouseCursor made[NumTools];
+        static bool done[NumTools] = {};
+        if (! isPositiveAndBelow (t, (int) NumTools)) return MouseCursor::NormalCursor;
+        if (t == Select) return MouseCursor::NormalCursor;
+        if (! done[t])
+        {
+            const int S = 28;
+            Image img (Image::ARGB, S, S, true);
+            {
+                Graphics g (img);
+                auto r = Rectangle<float> (2.0f, 2.0f, (float) S - 4.0f, (float) S - 4.0f);
+                // a dark outline under a light icon so it reads on clips and on empty lanes
+                for (int dx = -1; dx <= 1; ++dx)
+                    for (int dy = -1; dy <= 1; ++dy)
+                        if (dx != 0 || dy != 0) IconKey::drawIcon (g, t, r.translated ((float) dx * 1.2f, (float) dy * 1.2f), Colours::black.withAlpha (0.85f));
+                IconKey::drawIcon (g, t, r, Colours::white);
+            }
+            // hot spot: the tip for the diagonal tools, the lens for zoom, the middle for the rest
+            Point<int> hs (S / 2, S / 2);
+            if (t == Pencil || t == Paint || t == Slice || t == Erase) hs = { 2 + roundToInt (0.22f * (S - 4)), 2 + roundToInt (0.78f * (S - 4)) };
+            else if (t == Zoom) hs = { 2 + roundToInt (0.41f * (S - 4)), 2 + roundToInt (0.41f * (S - 4)) };
+            made[t] = MouseCursor (img, hs.x, hs.y);
+            done[t] = true;
+        }
+        return made[t];
+    }
+
+    double maxLength (const Playlist::Arrangement& a, const Playlist::Clip& c)
+    {
+        if (c.loop || c.fileSeconds <= 0.0) return 1.0e6;
+        const double srcPerBeat = a.secondsPerBeat() * c.speed();
+        // reversed: growing to the right reaches back toward the file's start
+        return c.reverse ? (c.offsetSec + c.lengthBeats * srcPerBeat) / srcPerBeat : (c.fileSeconds - c.offsetSec) / srcPerBeat;
+    }
+
+    bool isFree (const Playlist::Arrangement& a, int track, double from, double to, int ignoreId)
+    {
+        for (auto& c : a.clips)
+            if (c.track == track && c.id != ignoreId && c.startBeat < to - 1.0e-6 && c.startBeat + c.lengthBeats > from + 1.0e-6)
+                return false;
+        return true;
+    }
+
+    int split (Playlist::Arrangement& a, int id, double beat)
+    {
+        auto* c = a.find (id);
+        if (c == nullptr || beat <= c->startBeat + 0.01 || beat >= c->startBeat + c->lengthBeats - 0.01) return -1;
+        Playlist::Clip right = *c;
+        right.id = a.nextId++;
+        const double l = beat - c->startBeat, L = c->lengthBeats, off = c->offsetSec;
+        const double srcPerBeat = a.secondsPerBeat() * c->speed();
+        if (c->reverse) { c->offsetSec = off + (L - l) * srcPerBeat; right.offsetSec = off; }   // mirrored: the left half is the file's later part
+        else right.offsetSec = off + l * srcPerBeat;
+        c->lengthBeats = l;
+        c->fadeOutSec = 0.0;
+        right.startBeat = beat;
+        right.lengthBeats = L - l;
+        right.fadeInSec = 0.0;
+        a.clips.push_back (right);   // c is invalid from here
+        return right.id;
+    }
+
+    void setLength (Playlist::Arrangement& a, int id, const Playlist::Clip& orig, double len)
+    {
+        auto* c = a.find (id);
+        if (c == nullptr) return;
+        const double srcPerBeat = a.secondsPerBeat() * orig.speed();
+        c->lengthBeats = orig.loop ? jmax (0.05, len) : jlimit (0.05, jmax (0.05, maxLength (a, orig)), len);
+        if (orig.reverse && ! orig.loop)   // growing a reversed clip to the right reaches further back into the file
+            c->offsetSec = jmax (0.0, orig.offsetSec - (c->lengthBeats - orig.lengthBeats) * srcPerBeat);
+        const double lenSec = c->lengthBeats * a.secondsPerBeat();
+        c->fadeInSec = jmin (c->fadeInSec, lenSec * 0.5);
+        c->fadeOutSec = jmin (c->fadeOutSec, lenSec - c->fadeInSec);
+    }
+
+    int place (Playlist::Arrangement& a, const Playlist::Clip& b, int track, double startBeat, double lengthBeats)
+    {
+        if (a.tracks.empty()) return -1;
+        Playlist::Clip c = b;
+        c.id = a.nextId++;
+        c.track = jlimit (0, (int) a.tracks.size() - 1, track);
+        c.startBeat = jmax (0.0, startBeat);
+        c.mute = false;   // a fresh stroke plays even if the brush clip was muted
+        a.clips.push_back (c);
+        if (lengthBeats > 0.0) setLength (a, c.id, b, lengthBeats);
+        return c.id;
+    }
+
+    Array<int> paint (Playlist::Arrangement& a, const Playlist::Clip& b, int track, double anchor, double toBeat)
+    {
+        Array<int> ids;
+        const double len = jmax (0.05, b.lengthBeats);
+        const double lo = jmin (anchor, toBeat), hi = jmax (anchor, toBeat);
+        const int k0 = (int) std::floor ((lo - anchor) / len + 1.0e-9), k1 = (int) std::floor ((hi - anchor) / len + 1.0e-9);
+        for (int k = k0, guard = 0; k <= k1 && guard < 512; ++k, ++guard)
+        {
+            const double s = anchor + k * len;
+            if (s < -1.0e-9) continue;
+            if (isFree (a, jlimit (0, jmax (0, (int) a.tracks.size() - 1), track), s, s + len))
+                ids.add (place (a, b, track, s));
+        }
+        ids.removeAllInstancesOf (-1);
+        return ids;
+    }
+
+    int erase (Playlist::Arrangement& a, const Array<int>& ids)
+    {
+        const auto before = a.clips.size();
+        a.clips.erase (std::remove_if (a.clips.begin(), a.clips.end(), [&ids] (auto& x) { return ids.contains (x.id); }), a.clips.end());
+        return (int) (before - a.clips.size());
+    }
+
+    bool setMute (Playlist::Arrangement& a, int id, bool m)
+    {
+        auto* c = a.find (id);
+        if (c == nullptr) return false;
+        c->mute = m;
+        return true;
+    }
+
+    double slip (Playlist::Arrangement& a, int id, const Playlist::Clip& orig, double deltaBeats)
+    {
+        auto* c = a.find (id);
+        if (c == nullptr) return 0.0;
+        const double srcPerBeat = a.secondsPerBeat() * orig.speed();
+        const double span = orig.lengthBeats * srcPerBeat;
+        const double fileLen = orig.fileSeconds > 0.0 ? orig.fileSeconds : 1.0e9;
+        const double hiOff = orig.loop ? jmax (0.0, fileLen - 0.01) : jmax (0.0, fileLen - span);
+        // the sound moves with the mouse: right = it starts later inside the clip (an earlier part of the file shows)
+        const double off = orig.reverse ? orig.offsetSec + deltaBeats * srcPerBeat : orig.offsetSec - deltaBeats * srcPerBeat;
+        c->offsetSec = jlimit (0.0, hiOff, off);
+        return c->offsetSec;
+    }
+}
+
+//==============================================================================
 PlaylistComp::PlaylistComp (Engine& e) : engine (e), arr (e.arrangement)
 {
     title.setText ("PLAYLIST  -  Arrangement", dontSendNotification);
@@ -883,6 +1222,28 @@ PlaylistComp::PlaylistComp (Engine& e) : engine (e), arr (e.arrangement)
     for (Component* c : { (Component*) &zoomOut, (Component*) &zoomIn, (Component*) &loopBtn, (Component*) &addBtn, (Component*) &clearBtn }) addAndMakeVisible (c);
     loopBtn.setToggleState (arr.loopOn, dontSendNotification);
 
+    // FL-style tool strip: one key per tool, the active one lit
+    for (int i = 0; i < PlaylistTools::NumTools; ++i)
+    {
+        auto* k = toolKeys.add (new IconKey (i));
+        k->setTooltip (PlaylistTools::tip (i));
+        k->setColour (TextButton::buttonOnColourId, Theme::accent);
+        k->setConnectedEdges ((i > 0 ? Button::ConnectedOnLeft : 0) | (i < PlaylistTools::NumTools - 1 ? Button::ConnectedOnRight : 0));
+        k->setWantsKeyboardFocus (false);
+        k->onClick = [this, i] { setTool (i); grabKeyboardFocus(); };
+        addAndMakeVisible (k);
+    }
+    toolKeys[tool]->setToggleState (true, dontSendNotification);
+    // workspace keys: the channel rack beside the playlist, and hiding the playlist itself
+    rackKey.setTooltip ("Channel rack next to the playlist: show / hide it");
+    rackKey.setColour (TextButton::buttonOnColourId, Theme::accent);
+    rackKey.setConnectedEdges (Button::ConnectedOnRight);
+    rackKey.onClick = [this] { if (onToggleRack) onToggleRack(); };
+    hideKey.setTooltip ("Hide the playlist (ARRANGE / F5 brings it back)");
+    hideKey.setConnectedEdges (Button::ConnectedOnLeft);
+    hideKey.onClick = [this] { if (onHide) onHide(); };
+    for (auto* k : { &rackKey, &hideKey }) { k->setWantsKeyboardFocus (false); addAndMakeVisible (k); }
+
     hbar.setAutoHide (false); vbar.setAutoHide (false);
     hbar.addListener (this); vbar.addListener (this);
     addAndMakeVisible (hbar); addAndMakeVisible (vbar);
@@ -905,10 +1266,13 @@ void PlaylistComp::changed()
 
 Rectangle<int> PlaylistComp::gridArea() const
 {
-    auto r = getLocalBounds().reduced (8, 6);
+    // short (the mixer deck and the Play Area drawer both open on a small screen): tighter margins and no horizontal
+    // scrollbar (Shift + wheel still scrolls), so the lanes keep every pixel there is
+    const bool tight = isShort();
+    auto r = getLocalBounds().reduced (8, tight ? 3 : 6);
     r.removeFromTop (barH);
     r.removeFromRight (12);
-    r.removeFromBottom (12);
+    r.removeFromBottom (tight ? 2 : 12);
     return r;
 }
 
@@ -993,19 +1357,40 @@ void PlaylistComp::scrollBarMoved (ScrollBar* b, double start)
 
 void PlaylistComp::resized()
 {
-    auto r = getLocalBounds().reduced (8, 6);
+    auto r = getLocalBounds().reduced (8, isShort() ? 3 : 6);
     auto top = r.removeFromTop (barH).reduced (4, 3);
-    title.setText (getWidth() < 760 ? "PLAYLIST" : "PLAYLIST  -  Arrangement", dontSendNotification);
-    title.setBounds (top.removeFromLeft (getWidth() < 760 ? 100 : 230));
-    // narrow (docked next to the rack): drop the extras in order rather than squashing keys
-    const int w = getWidth();
-    clearBtn.setVisible (w >= 420); zoomIn.setVisible (w >= 470); zoomOut.setVisible (w >= 470); snapBox.setVisible (w >= 560);
-    if (clearBtn.isVisible()) { clearBtn.setBounds (top.removeFromRight (70)); top.removeFromRight (4); }
-    addBtn.setBounds (top.removeFromRight (84)); top.removeFromRight (8);
-    loopBtn.setBounds (top.removeFromRight (64)); top.removeFromRight (8);
-    if (zoomIn.isVisible()) { zoomIn.setBounds (top.removeFromRight (32)); top.removeFromRight (2); zoomOut.setBounds (top.removeFromRight (32)); top.removeFromRight (8); }
-    if (snapBox.isVisible()) snapBox.setBounds (top.removeFromRight (130));
+    // right end: the workspace keys (rack beside / hide), then LOOP and + AUDIO; the tool strip comes next after
+    // the title. When it's narrow (docked next to the rack) the extras go in order - CLEAR, the zoom keys, snap,
+    // the long title - rather than squashing keys or the tools.
+    const int keyW = jlimit (22, 26, top.getHeight());
+    hideKey.setBounds (top.removeFromRight (keyW));
+    rackKey.setBounds (top.removeFromRight (keyW));
+    top.removeFromRight (10);
+    const int nt = PlaylistTools::NumTools;
+    const bool compact = top.getWidth() < 84 + 6 + 64 + 8 + nt * 22 + 8 + 70;   // not even the short title fits: smaller transport keys
+    addBtn.setButtonText (compact ? "+" : "+ AUDIO");
+    loopBtn.setButtonText ("LOOP");
+    int room = top.getWidth() - (compact ? 34 + 6 + 54 + 8 : 84 + 6 + 64 + 8);
+    const int toolKeyW = jlimit (18, 24, (room - 8) / nt);
+    room -= toolKeyW * nt + 8;
+    const bool shortTitle = room >= 92;  if (shortTitle) room -= 92;
+    const bool showSnap = room >= 116;   if (showSnap) room -= 116;
+    const bool showZoom = room >= 76;    if (showZoom) room -= 76;
+    const bool showClear = room >= 76;   if (showClear) room -= 76;
+    const bool longTitle = shortTitle && room >= 160;
+    clearBtn.setVisible (showClear); zoomIn.setVisible (showZoom); zoomOut.setVisible (showZoom); snapBox.setVisible (showSnap);
+    if (showClear) { clearBtn.setBounds (top.removeFromRight (70)); top.removeFromRight (6); }
+    addBtn.setBounds (top.removeFromRight (compact ? 34 : 84)); top.removeFromRight (6);
+    loopBtn.setBounds (top.removeFromRight (compact ? 54 : 64)); top.removeFromRight (8);
+    if (showZoom) { zoomIn.setBounds (top.removeFromRight (32)); top.removeFromRight (2); zoomOut.setBounds (top.removeFromRight (32)); top.removeFromRight (8); }
+    if (showSnap) { snapBox.setBounds (top.removeFromRight (108 + jmin (20, room))); top.removeFromRight (8); }
+    title.setVisible (shortTitle);
+    title.setText (longTitle ? "PLAYLIST  -  Arrangement" : "PLAYLIST", dontSendNotification);
+    if (shortTitle) title.setBounds (top.removeFromLeft (longTitle ? 230 : 92));
+    auto strip = top.removeFromLeft (toolKeyW * nt);
+    for (auto* k : toolKeys) k->setBounds (strip.removeFromLeft (toolKeyW));
     auto g = gridArea();
+    hbar.setVisible (! isShort());
     hbar.setBounds (g.getX() + headerW, g.getBottom(), g.getWidth() - headerW, 12);
     vbar.setBounds (g.getRight(), g.getY() + rulerH, 12, g.getHeight() - rulerH);
     updateScrollBars();
@@ -1165,6 +1550,13 @@ void PlaylistComp::paint (Graphics& g)
         g.setColour (Theme::accent.withAlpha (0.35f));
         g.fillRect (dropHint);
     }
+    if (tool != PlaylistTools::Select)
+    {
+        Graphics::ScopedSaveState ss (g);
+        auto lanes = area.withTrimmedLeft (headerW).withTrimmedTop (rulerH);
+        g.reduceClipRegion (lanes);
+        paintToolHover (g, lanes);
+    }
     g.restoreState();
 
     // --- ruler
@@ -1238,12 +1630,117 @@ void PlaylistComp::paint (Graphics& g)
 
     if (arr.clips.empty())
     {
-        g.setColour (Theme::dim);
-        g.setFont (fl (14.0f));
-        g.drawFittedText ("Drag music, sounds or folders' files here from the BROWSER, the CHANNEL RACK or Explorer.\n"
-                          "Drag the ruler to loop a part (double-click it to loop the whole song), Space to play. Double-click a clip for its settings, right-click for its menu. Ctrl+drag copies, Shift+drag an edge for fades, Alt = no snap.",
-                          area.withTrimmedLeft (headerW).withTrimmedTop (rulerH).reduced (30), Justification::centred, 4);
+        // empty: a hint sized to the room there is - the full how-to when the lanes are tall, one line when they're
+        // short, nothing when there's no room. Measured, so it never spills over the grid or the scrollbar.
+        auto lanes = area.withTrimmedLeft (headerW).withTrimmedTop (rulerH);
+        auto box = lanes.reduced (jmin (28, lanes.getWidth() / 14), jmin (12, lanes.getHeight() / 10));
+        struct Hint { const char* text; float size; };
+        static const Hint hints[] = {
+            { "Drag music, sounds or folders' files here from the BROWSER, the CHANNEL RACK or Explorer.\n"
+              "Drag the ruler to loop a part (double-click it to loop the whole song), Space to play. Double-click a clip for its settings, "
+              "right-click for its menu. Ctrl+drag copies, Shift+drag an edge for fades, Alt = no snap.", 14.0f },
+            { "Drag music or sounds here from the BROWSER, the CHANNEL RACK or Explorer.\nSpace plays, double-click a clip for its settings.", 13.5f },
+            { "Drag music or sounds here from the BROWSER, the RACK or Explorer", 13.0f },
+            { "Drag sounds here", 13.0f } };
+        for (auto& h : hints)
+        {
+            if (box.getWidth() < 120 || box.getHeight() < 16) break;
+            AttributedString as;
+            as.setJustification (Justification::centred);
+            as.setWordWrap (AttributedString::byWord);
+            as.append (h.text, fl (h.size), Theme::dim);
+            TextLayout tl;
+            tl.createLayout (as, (float) box.getWidth());
+            const bool oneLine = String (h.text).containsChar ('\n') == false;
+            if (tl.getHeight() > (float) box.getHeight() || (oneLine && tl.getNumLines() > 1)) continue;
+            g.saveState();
+            g.reduceClipRegion (lanes);
+            tl.draw (g, box.toFloat().withSizeKeepingCentre ((float) box.getWidth(), tl.getHeight()));
+            g.restoreState();
+            break;
+        }
     }
+}
+
+void PlaylistComp::paintToolHover (Graphics& g, Rectangle<int> lanes)
+{
+    using namespace PlaylistTools;
+    const bool hovering = lanes.contains (hoverPos.toInt());
+    auto badge = [&] (Rectangle<float> clip, int icon, Colour c)
+    {
+        // a small dark pill with the tool's icon in the middle of the clip
+        const float bs = jlimit (12.0f, 20.0f, clip.getHeight() - 6.0f);
+        auto b = Rectangle<float> (bs + 8.0f, bs).withCentre (clip.getCentre());
+        if (b.getWidth() > clip.getWidth() - 4.0f) return;
+        g.setColour (Colours::black.withAlpha (0.6f));
+        g.fillRoundedRectangle (b, bs * 0.5f);
+        IconKey::drawIcon (g, icon, b.reduced (5.0f, 2.0f), c);
+    };
+    if (tool == Slice)
+    {
+        // the cut line: across the clip under the mouse, or every track the drag spans
+        double beat; int t0, t1;
+        if (drag == Drag::Tool) { beat = toolBeat; t0 = jmin (toolTrack, toolTrack2); t1 = jmax (toolTrack, toolTrack2); }
+        else
+        {
+            int edge = 0;
+            auto* c = hovering ? clipAt (hoverPos, edge) : nullptr;
+            if (c == nullptr) return;
+            beat = snapE (xToBeat (hoverPos.x));
+            if (beat <= c->startBeat + 0.01 || beat >= c->startBeat + c->lengthBeats - 0.01) return;
+            t0 = t1 = c->track;
+        }
+        const float x = std::round (beatToX (beat)) + 0.5f, y0 = trackY (t0) + 1.0f, y1 = trackY (t1) + (float) trackH - 1.0f;
+        Path line; line.startNewSubPath (x, y0); line.lineTo (x, y1);
+        Path dashed; const float dashes[] = { 4.0f, 3.0f };
+        PathStrokeType (1.6f).createDashedStroke (dashed, line, dashes, 2);
+        g.setColour (Colours::black.withAlpha (0.6f));
+        g.strokePath (line, PathStrokeType (3.5f));
+        g.setColour (Theme::accent2);
+        g.fillPath (dashed);
+        Path notch;
+        notch.addTriangle (x - 5.0f, y0, x + 5.0f, y0, x, y0 + 6.0f);
+        notch.addTriangle (x - 5.0f, y1, x + 5.0f, y1, x, y1 - 6.0f);
+        g.fillPath (notch);
+        return;
+    }
+    if (! hovering || drag == Drag::Tool) return;
+    int edge = 0;
+    auto* under = clipAt (hoverPos, edge);
+    if (tool == Pencil || tool == Paint)
+    {
+        if (under != nullptr) return;   // on a clip the pencil picks it / moves it like Select
+        Playlist::Clip b;
+        if (! pickBrush (b)) return;
+        const int t = yToTrack (hoverPos.y);
+        if (t < 0 || t >= (int) arr.tracks.size()) return;
+        b.track = t;
+        b.startBeat = jmax (0.0, snapE (xToBeat (hoverPos.x)));
+        auto r = clipRect (b);
+        g.setColour (b.colour.withAlpha (0.28f));
+        g.fillRoundedRectangle (r, 3.0f);
+        Path outline; outline.addRoundedRectangle (r.reduced (0.5f), 3.0f);
+        Path dashed; const float dashes[] = { 4.0f, 3.0f };
+        PathStrokeType (1.3f).createDashedStroke (dashed, outline, dashes, 2);
+        g.setColour (Theme::text.withAlpha (0.75f));
+        g.fillPath (dashed);
+        g.setFont (fl (11.0f, true));
+        g.setColour (Theme::text.withAlpha (0.6f));
+        g.drawText (b.name, clipBand (r).reduced (5.0f, 0.0f).toNearestInt(), Justification::centredLeft, true);
+        return;
+    }
+    if (under == nullptr) return;
+    auto r = clipRect (*under);
+    if (tool == Erase)
+    {
+        g.setColour (Theme::danger.withAlpha (0.28f));
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (Theme::danger);
+        g.drawRoundedRectangle (r, 3.0f, 1.6f);
+        badge (r, IconKey::Erase, Theme::danger.brighter (0.3f));
+    }
+    else if (tool == Mute) { g.setColour (Theme::text.withAlpha (0.7f)); g.drawRoundedRectangle (r, 3.0f, 1.4f); badge (r, IconKey::Mute, under->mute ? Theme::good : Theme::text); }
+    else if (tool == Slip) { g.setColour (Theme::accent.withAlpha (0.8f)); g.drawRoundedRectangle (r, 3.0f, 1.4f); badge (r, IconKey::Slip, Theme::accent); }
 }
 
 void PlaylistComp::tick()
@@ -1665,20 +2162,213 @@ void PlaylistComp::setNormalize (Playlist::Clip& c, bool on)
 
 void PlaylistComp::splitClip (int id, double beat)
 {
-    auto* c = arr.find (id);
-    if (c == nullptr || beat <= c->startBeat + 0.01 || beat >= c->startBeat + c->lengthBeats - 0.01) return;
-    Playlist::Clip right = *c;
-    right.id = arr.nextId++;
-    const double l = beat - c->startBeat, L = c->lengthBeats, off = c->offsetSec;
-    const double srcPerBeat = arr.secondsPerBeat() * c->speed();
-    if (c->reverse) { c->offsetSec = off + (L - l) * srcPerBeat; right.offsetSec = off; }   // mirrored: the left half is the file's later part
-    else right.offsetSec = off + l * srcPerBeat;
-    c->lengthBeats = l;
-    c->fadeOutSec = 0.0;
-    right.startBeat = beat;
-    right.lengthBeats = L - l;
-    right.fadeInSec = 0.0;
-    arr.clips.push_back (right);   // c is invalid from here
+    PlaylistTools::split (arr, id, beat);   // the Slice tool runs the same code
+}
+
+//==============================================================================
+// Tools
+void PlaylistComp::setTool (int t)
+{
+    t = jlimit (0, (int) PlaylistTools::NumTools - 1, t);
+    if (drag == Drag::Tool) return;   // not halfway through a stroke
+    tool = t;
+    for (int i = 0; i < toolKeys.size(); ++i) toolKeys[i]->setToggleState (i == t, dontSendNotification);
+    if (onHint) onHint (PlaylistTools::tip (t));
+    setMouseCursor (MouseCursor::NormalCursor);
+    repaint();
+}
+
+void PlaylistComp::setRackShown (bool on) { rackKey.setToggleState (on, dontSendNotification); }
+
+Point<float> PlaylistComp::clipCentre (int id) const
+{
+    for (auto& c : arr.clips) if (c.id == id) return clipRect (c).getCentre();
+    return {};
+}
+
+bool PlaylistComp::pickBrush (Playlist::Clip& out)
+{
+    if (! hasBrush)
+    {
+        const Playlist::Clip* c = nullptr;
+        if (! selection.isEmpty()) c = arr.find (selection.getLast());
+        if (c == nullptr && ! arr.clips.empty()) c = &arr.clips.back();
+        if (c == nullptr) return false;
+        brush = *c;
+        hasBrush = true;
+    }
+    out = brush;
+    return true;
+}
+
+void PlaylistComp::zoomAround (float x, double factor)
+{
+    const double anchor = xToBeat (x);
+    pxPerBeat = jlimit (2.0, 200.0, pxPerBeat * factor);
+    scrollBeat = jmax (0.0, anchor - (x - (gridArea().getX() + headerW)) / pxPerBeat);
+    updateScrollBars();
+    repaint();
+}
+
+Array<int> PlaylistComp::clipsAlong (Point<float> from, Point<float> to)
+{
+    // every clip the mouse passed over since the last event (a fast drag skips pixels)
+    Array<int> ids;
+    const int steps = jmax (1, (int) (from.getDistanceFrom (to) / 3.0f));
+    for (int i = 0; i <= steps; ++i)
+    {
+        int edge = 0;
+        if (auto* c = clipAt (from + (to - from) * ((float) i / (float) steps), edge)) ids.addIfNotAlreadyThere (c->id);
+    }
+    return ids;
+}
+
+bool PlaylistComp::toolDown (const MouseEvent& e, Playlist::Clip* under)
+{
+    using namespace PlaylistTools;
+    const auto p = e.position;
+    const int track = jlimit (0, jmax (0, (int) arr.tracks.size() - 1), yToTrack (p.y));
+    toolVisited.clearQuick();
+    toolMoved = false;
+    toolClip = -1;
+    lastToolPos = p;
+    auto begin = [this] { pendingUndo = arr.toXml()->toString(); drag = Drag::Tool; };
+    switch (tool)
+    {
+        case Pencil:
+        case Paint:
+        {
+            if (under != nullptr) { brush = *under; hasBrush = true; return false; }   // on a clip: pick it as the brush, move / trim it as usual
+            Playlist::Clip b;
+            if (! pickBrush (b))
+            {
+                if (onHint) onHint ("Nothing to draw with yet: drop a sound on the playlist first (the pencil places copies of the last clip you clicked)");
+                return true;
+            }
+            begin();
+            toolBeat = jmax (0.0, snapE (xToBeat (p.x)));
+            toolTrack = track;
+            selection.clearQuick();
+            if (tool == Pencil)
+            {
+                toolClip = PlaylistTools::place (arr, b, track, toolBeat);
+                if (auto* c = arr.find (toolClip)) dragOrig = *c;
+                selection.add (toolClip);
+            }
+            else
+                for (int id : PlaylistTools::paint (arr, b, track, toolBeat, toolBeat)) selection.add (id);
+            repaint();
+            return true;
+        }
+        case Slice:
+            begin();
+            toolBeat = snapE (xToBeat (p.x));
+            toolTrack = toolTrack2 = track;
+            repaint();
+            return true;
+        case Erase:
+            begin();
+            if (under != nullptr)
+            {
+                const int id = under->id;
+                if (clipWin != nullptr && (int) clipWin->getProperties()["clip"] == id) clipWin.reset();
+                PlaylistTools::erase (arr, Array<int> (id));
+                selection.removeAllInstancesOf (id);
+            }
+            repaint();
+            return true;
+        case Mute:
+            begin();
+            toolTarget = under != nullptr ? ! under->mute : true;   // the first clip decides: everything dragged over follows it
+            if (under != nullptr) { toolVisited.add (under->id); PlaylistTools::setMute (arr, under->id, toolTarget); }
+            repaint();
+            return true;
+        case Slip:
+            if (under == nullptr) return true;   // nothing to slide
+            begin();
+            toolClip = under->id;
+            dragOrig = *under;
+            selection.clearQuick();
+            selection.add (toolClip);
+            brush = *under; hasBrush = true;
+            repaint();
+            return true;
+        default:
+            return false;
+    }
+}
+
+void PlaylistComp::toolDrag (const MouseEvent& e)
+{
+    using namespace PlaylistTools;
+    const auto p = e.position;
+    if (p.getDistanceFrom (downPos) > 3.0f) toolMoved = true;
+    switch (tool)
+    {
+        case Pencil:
+            if (toolClip >= 0 && toolMoved)
+            {
+                // drag right to set the length (down to one grid step; Alt = free)
+                const int sid = snapBox.getSelectedId();
+                const double step = noSnap ? 0.0 : sid == 1 ? (double) arr.beatsPerBar : sid == 2 ? 1.0 : sid == 3 ? 0.5 : sid == 4 ? 0.25 : 0.0;
+                const double len = snapE (xToBeat (p.x)) - toolBeat;
+                PlaylistTools::setLength (arr, toolClip, dragOrig, jmax (jmax (0.05, step), len));
+            }
+            break;
+        case Paint:
+        {
+            Playlist::Clip b;
+            if (pickBrush (b)) for (int id : PlaylistTools::paint (arr, b, toolTrack, toolBeat, xToBeat (p.x))) selection.add (id);
+            break;
+        }
+        case Slice:
+            toolBeat = snapE (xToBeat (p.x));
+            toolTrack2 = jlimit (0, jmax (0, (int) arr.tracks.size() - 1), yToTrack (p.y));
+            break;
+        case Erase:
+        {
+            auto ids = clipsAlong (lastToolPos, p);
+            if (! ids.isEmpty())
+            {
+                if (clipWin != nullptr && ids.contains ((int) clipWin->getProperties()["clip"])) clipWin.reset();
+                PlaylistTools::erase (arr, ids);
+                for (int id : ids) selection.removeAllInstancesOf (id);
+            }
+            break;
+        }
+        case Mute:
+            for (int id : clipsAlong (lastToolPos, p))
+                if (! toolVisited.contains (id)) { toolVisited.add (id); PlaylistTools::setMute (arr, id, toolTarget); }
+            break;
+        case Slip:
+            if (toolClip >= 0)
+            {
+                const double dBeat = (p.x - downPos.x) / pxPerBeat;
+                PlaylistTools::slip (arr, toolClip, dragOrig, snapE (dragOrig.startBeat + dBeat) - dragOrig.startBeat);
+            }
+            break;
+        default: break;
+    }
+    lastToolPos = p;
+    repaint();
+}
+
+void PlaylistComp::toolUp()
+{
+    if (tool == PlaylistTools::Slice)
+    {
+        // cut every clip the line crosses, on the tracks the drag spanned
+        const int t0 = jmin (toolTrack, toolTrack2), t1 = jmax (toolTrack, toolTrack2);
+        Array<int> hit;
+        for (auto& c : arr.clips)
+            if (c.track >= t0 && c.track <= t1 && toolBeat > c.startBeat + 0.01 && toolBeat < c.startBeat + c.lengthBeats - 0.01) hit.add (c.id);
+        for (int id : hit)
+        {
+            const int right = PlaylistTools::split (arr, id, toolBeat);
+            if (right >= 0 && selection.contains (id)) selection.add (right);
+        }
+        if (hit.isEmpty() && onHint) onHint ("Slice: click on a clip to cut it at the grid line (Alt = anywhere)");
+    }
 }
 
 void PlaylistComp::chopClip (int id, double step)
@@ -1863,6 +2553,9 @@ void PlaylistComp::mouseDown (const MouseEvent& e)
 
     int edge = 0;
     auto* c = clipAt (p, edge);
+    const bool inLanes = p.x >= area.getX() + headerW && p.y >= area.getY() + rulerH;
+    if (tool == PlaylistTools::Zoom && inLanes) { zoomAround (p.x, e.mods.isPopupMenu() ? 1.0 / 1.5 : 1.5); return; }   // right-click zooms out
+    if (! e.mods.isPopupMenu() && tool != PlaylistTools::Select && inLanes && toolDown (e, c)) return;
     if (e.mods.isPopupMenu())
     {
         if (c != nullptr) { showClipMenu (c->id, p); return; }
@@ -1925,6 +2618,7 @@ void PlaylistComp::mouseDown (const MouseEvent& e)
     }
     dragClip = c->id;
     dragOrig = *c;
+    brush = *c; hasBrush = true;   // the pencil / paint brush is the last clip clicked
     dragOrigs.clear();
     for (int id : selection) if (auto* s = arr.find (id)) dragOrigs.push_back (*s);
     drag = edge < 0 ? Drag::TrimL : edge > 0 ? Drag::TrimR : Drag::Move;
@@ -1935,6 +2629,7 @@ void PlaylistComp::mouseDrag (const MouseEvent& e)
 {
     const auto p = e.position;
     noSnap = e.mods.isAltDown();   // Alt = no snap, like FL
+    if (drag == Drag::Tool) { toolDrag (e); return; }
     if (drag == Drag::Ruler)
     {
         const double b = snapE (xToBeat (p.x));
@@ -2050,6 +2745,7 @@ void PlaylistComp::mouseDrag (const MouseEvent& e)
 
 void PlaylistComp::mouseUp (const MouseEvent&)
 {
+    if (drag == Drag::Tool) toolUp();
     if (drag == Drag::Ruler && ! rulerDragged)
     {
         engine.playlist.setPositionBeats (dragStartBeat);
@@ -2075,10 +2771,27 @@ void PlaylistComp::mouseUp (const MouseEvent&)
     notifySelection();
 }
 
+void PlaylistComp::mouseExit (const MouseEvent&)
+{
+    if (hoverPos.x >= 0.0f) { hoverPos = { -1.0f, -1.0f }; if (tool != PlaylistTools::Select) repaint(); }
+}
+
 void PlaylistComp::mouseMove (const MouseEvent& e)
 {
     int edge = 0;
-    auto* c = gridArea().contains (e.getPosition()) && e.position.x > gridArea().getX() + headerW ? clipAt (e.position, edge) : nullptr;
+    const auto area = gridArea();
+    auto* c = area.contains (e.getPosition()) && e.position.x > area.getX() + headerW ? clipAt (e.position, edge) : nullptr;
+    noSnap = e.mods.isAltDown();
+    if (tool != PlaylistTools::Select)
+    {
+        const bool inLanes = area.contains (e.getPosition()) && e.position.x > area.getX() + headerW && e.position.y > area.getY() + rulerH;
+        hoverPos = inLanes ? e.position : Point<float> (-1.0f, -1.0f);
+        repaint (area);
+        // pencil / paint over a clip pick it up and move it like Select, so they show Select's cursors there
+        const bool selectLike = c != nullptr && (tool == PlaylistTools::Pencil || tool == PlaylistTools::Paint);
+        if (inLanes && ! selectLike) { setMouseCursor (PlaylistTools::cursor (tool)); return; }
+        if (! inLanes) { setMouseCursor (MouseCursor::NormalCursor); return; }
+    }
     if (c != nullptr && clipIcon (clipRect (*c)).contains (e.position)) setMouseCursor (MouseCursor::PointingHandCursor);
     else setMouseCursor (c == nullptr ? MouseCursor::NormalCursor
                          : edge != 0 ? (e.mods.isShiftDown() ? MouseCursor::UpDownLeftRightResizeCursor : MouseCursor::LeftRightResizeCursor)
@@ -2139,6 +2852,21 @@ void PlaylistComp::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails&
 
 bool PlaylistComp::keyPressed (const KeyPress& k)
 {
+    // tool keys (FL's letters) only while the playlist itself has the keyboard: never while typing somewhere,
+    // in the Play Area's typing keyboard, or when the letter is a pad / global hotkey
+    const bool typingKeyboardOn = engine.hotkeys.suspended.load();   // the Play Area's typing keyboard owns the letters
+    if (hasKeyboardFocus (true) && ! k.getModifiers().isAnyModifierKeyDown() && ! typingKeyboardOn && ! engine.hotkeys.isCapturing())
+    {
+        const int t = PlaylistTools::toolForKey (k.getKeyCode());
+        auto bareHotkey = [this] (int vk)
+        {
+            auto bare = [vk] (const Hotkey& h) { return h.vk == vk && ! h.ctrl && ! h.shift && ! h.alt; };
+            for (auto& p : engine.soundboard.pads) if (bare (p.hotkey)) return true;
+            return bare (engine.micMuteKey) || bare (engine.stopAllKey) || bare (engine.pttKey) || bare (engine.ptmKey) || bare (engine.panicKey);
+        };
+        if (t >= 0 && ! bareHotkey ((int) CharacterFunctions::toUpperCase ((juce_wchar) k.getKeyCode()))) { setTool (t); return true; }
+        if (k == KeyPress::escapeKey && tool != PlaylistTools::Select) { setTool (PlaylistTools::Select); return true; }
+    }
     if ((k == KeyPress::deleteKey || k == KeyPress::backspaceKey) && ! selection.isEmpty()) { deleteClips (selection); return true; }
     if (k == KeyPress ('b', ModifierKeys::ctrlModifier, 0)) { duplicateSelection(); return true; }
     if (k == KeyPress ('z', ModifierKeys::ctrlModifier, 0)) { undo(); return true; }
