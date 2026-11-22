@@ -194,7 +194,7 @@ int runVxSelfTest (const File& logFile)
         for (auto* ap : p->getParameters()) { if (ap->isAutomatable()) ++automatable; if (auto* rp = dynamic_cast<RangedAudioParameter*> (ap)) ids.add (rp->getParameterID()); }
         L.check (automatable == p->getParameters().size() && automatable > 0, "all " + String (automatable) + " parameters automatable", ids.joinIntoString (" "));
         L.check (p->presets.size() >= 3, String ((int) p->presets.size()) + " factory presets");
-        L.check (p->getLatencySamples() == 0 || info.id == "voice" || info.id == "tune", "zero latency by default", String (p->getLatencySamples()) + " samples");
+        L.check (p->getLatencySamples() == 0 || info.id == "voice" || info.id == "tune" || info.id == "denoise", "zero latency by default (or reported)", String (p->getLatencySamples()) + " samples");
 
         // presets: each one on the voice signal stays finite and sane
         bool presetsOk = true; String worst;
@@ -292,6 +292,7 @@ int runVxSelfTest (const File& logFile)
     nullTest ("saturate", { { "mix", 0 }, { "oversampling", 2 } }, "mix 0 % with 4x oversampling (dry delayed to match)", true);
     nullTest ("voice", { { "mix", 0 } }, "mix 0 % = dry delayed by the reported latency", true);
     nullTest ("tune", { { "mix", 0 } }, "mix 0 % = dry delayed by the reported latency", true);
+    nullTest ("denoise", { { "amount", 0 } }, "amount 0 % = dry delayed by the reported latency", true);
 
     // ---- gain / GR math
     L.out ("");
@@ -445,6 +446,88 @@ int runVxSelfTest (const File& logFile)
         L.check (ok, "Tune C major: G#4 snaps to a scale note", String (hz2, 1) + " Hz, " + p->debugInfo());
     }
 
+    // ---- VX Denoise (RNNoise)
+    L.out ("");
+    L.out ("== Denoise (RNNoise)");
+    {
+        auto rms = [] (const AudioBuffer<float>& b, int from, int to)
+        {
+            double s = 0; for (int i = from; i < to; ++i) s += b.getSample (0, i) * b.getSample (0, i);
+            return dB ((float) std::sqrt (s / jmax (1, to - from)));
+        };
+        // noise only: white + a "fan" (low-passed noise) at about -30 dBFS
+        auto noiseGen = [] ()
+        {
+            auto rnd = std::make_shared<Random> (77);
+            auto lp = std::make_shared<float> (0.0f);
+            return [rnd, lp] (int)
+            {
+                const float w = rnd->nextFloat() * 2.0f - 1.0f;
+                *lp += (w - *lp) * 0.05f;
+                const float v = w * 0.02f + *lp * 0.18f;
+                return std::pair<float, float> { v, v };
+            };
+        };
+        auto p = make ("denoise");
+        AudioBuffer<float> in;
+        auto out = run (*p, 4.0, noiseGen(), &in);
+        const int a = (int) (1.5 * SR), b = (int) (4.0 * SR);
+        const float red = rms (in, a, b) - rms (out, a, b);
+        L.check (red >= 15.0f, "noise only is attenuated by at least 15 dB", "-" + String (red, 1) + " dB (in " + String (rms (in, a, b), 1) + " dBFS), " + p->debugInfo());
+
+        // speech-like (glottal buzz through formants, syllables): passes
+        auto q = make ("denoise");
+        VoiceSignal vs;
+        AudioBuffer<float> vin;
+        auto vout = run (*q, 3.0, [&vs] (int) { const float v = vs.next(); return std::pair<float, float> { v, v }; }, &vin);
+        const int d = q->getLatencySamples();
+        // level over the voiced parts (0.5-3.0 s, aligned by the latency)
+        double ei = 0, eo = 0;
+        for (int i = (int) (0.5 * SR); i < vin.getNumSamples() - d; ++i) { ei += vin.getSample (0, i) * vin.getSample (0, i); eo += vout.getSample (0, i + d) * vout.getSample (0, i + d); }
+        const float keep = (float) (10.0 * std::log10 (jmax (1e-12, eo) / jmax (1e-12, ei)));
+        L.check (keep > -6.0f, "speech-like input passes", String (keep, 1) + " dB, " + q->debugInfo());
+        // the reported latency really is where the output lines up with the input
+        int bestLag = 0; double best = -1;
+        for (int lag = 0; lag < 2400; ++lag)
+        {
+            double s = 0;
+            for (int i = (int) (0.5 * SR); i < (int) (2.5 * SR); i += 2) s += vin.getSample (0, i) * vout.getSample (0, i + lag);
+            if (s > best) { best = s; bestLag = lag; }
+        }
+        L.check (std::abs (bestLag - d) <= 2, "reported latency matches the measured delay", String (d) + " reported, " + String (bestLag) + " measured (" + String (d * 1000.0 / SR, 1) + " ms)");
+
+        // 44.1 kHz session: resampled to 48 k and back
+        auto r = make ("denoise");
+        r->setRateAndBufferSizeDetails (44100.0, 441);
+        r->prepareToPlay (44100.0, 441);
+        AudioBuffer<float> b44 (2, 441), in44 (1, 44100 * 4), out44 (1, 44100 * 4);
+        auto gen = noiseGen();
+        MidiBuffer m;
+        for (int s0 = 0; s0 < in44.getNumSamples(); s0 += 441)
+        {
+            for (int i = 0; i < 441; ++i) { const auto v = gen (s0 + i); b44.setSample (0, i, v.first); b44.setSample (1, i, v.second); in44.setSample (0, s0 + i, v.first); }
+            r->processBlock (b44, m);
+            out44.copyFrom (0, s0, b44, 0, 0, 441);
+        }
+        const float red44 = rms (in44, 66150, 176400) - rms (out44, 66150, 176400);
+        L.check (red44 >= 15.0f && allFinite (out44), "at 44.1 kHz (resampled) noise is still cut by 15 dB+", "-" + String (red44, 1) + " dB, latency " + String (r->getLatencySamples()) + " samples");
+        auto z = make ("denoise");
+        z->setRateAndBufferSizeDetails (44100.0, 441);
+        z->prepareToPlay (44100.0, 441);
+        z->setValue ("amount", 0);
+        z->prepareToPlay (44100.0, 441);
+        AudioBuffer<float> s44 (2, 441), si (1, 44100), so (1, 44100);
+        for (int s0 = 0; s0 < 44100; s0 += 441)
+        {
+            for (int i = 0; i < 441; ++i) { const float v = 0.3f * (float) std::sin (2.0 * MathConstants<double>::pi * 440.0 * (s0 + i) / 44100.0); s44.setSample (0, i, v); s44.setSample (1, i, v); si.setSample (0, s0 + i, v); }
+            z->processBlock (s44, m);
+            so.copyFrom (0, s0, s44, 0, 0, 441);
+        }
+        const int dz = z->getLatencySamples();
+        float err = 0; for (int i = 22050; i < 44100; ++i) err = jmax (err, std::abs (so.getSample (0, i) - si.getSample (0, i - dz)));
+        L.check (err < 0.05f, "at 44.1 kHz the dry path lines up with the reported latency", "max error " + String (dB (err), 1) + " dB at " + String (dz) + " samples");
+    }
+
     // ---- FX chain integration
     L.out ("");
     L.out ("== FX chain");
@@ -488,7 +571,7 @@ int runVxSnapshots (const File& dir)
     LookAndFeel::setDefaultLookAndFeel (&lnf);
     step ("look and feel");
     const std::map<String, int> showPreset { { "eq", 1 }, { "comp", 2 }, { "gate", 1 }, { "deess", 1 }, { "limit", 1 }, { "verb", 2 },
-                                             { "echo", 1 }, { "saturate", 2 }, { "voice", 1 }, { "tune", 0 } };
+                                             { "echo", 1 }, { "saturate", 2 }, { "voice", 1 }, { "tune", 0 }, { "denoise", 1 } };
     for (auto& info : vx::catalogue())
     {
         auto p = make (info.id);

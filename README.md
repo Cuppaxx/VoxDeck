@@ -75,7 +75,13 @@ The FX chain uses the same level staging as FL. Each FL mixer insert's fader is 
 The fader curve is an approximation of FL's taper (80% = 0 dB, 100% = +5.6 dB). Click EDIT on a Gain stage to change it.
 
 - Tick a slot to switch it on or off, use the slider for dry/wet, EDIT opens the plugin's own window.
-- `+ ADD PLUGIN` lists every VST2/VST3 on your machine. `+ EFFECTOR` adds VoxDeck's Effector.
+- `+ ADD PLUGIN` opens a search box over your scanned VST2/VST3 plugins: type to filter, favourites first, then recently used, with VoxDeck's own effects included.
+  - **FIND PLUGINS...** (in that box, or Menu > Find plugins...) opens the plugin manager: scan folders, add a folder, rescan, favourites, and a list of plugins that crashed or hung while being scanned.
+  - Each file is opened in a separate `VoxDeck.exe --scan-plugin` process, so a bad plugin can't take VoxDeck down. RETRY tries it again.
+  - Results are cached in `%APPDATA%\VoxDeck\plugins.xml`. 32-bit plugins are listed and tagged, but need the 32-bit bridge.
+- `+ VOXDECK FX` adds VoxDeck's own effects, no plugins needed: **VX EQ, VX Comp, VX Gate, VX Denoise** (RNNoise noise suppression), **VX De-Ess, VX Limit, VX Verb, VX Echo, VX Saturate, VX Voice** (pitch / formant voice changer) and **VX Tune** (pitch correction), plus the FL-style Effector.
+  - Each has its own window with live displays, factory presets and A/B compare.
+  - Zero latency, except VX Denoise (30 ms), VX Voice / VX Tune (22 ms, or 12 ms in low-latency mode), and VX Limit / VX Saturate when lookahead / oversampling is on.
 - `Bypass chain` lets you hear the raw mic for A/B comparisons.
 - What came over from FL (insert 1 → master):
   - exact settings: Bertom Denoiser, Pro-G, Pro-DS, Fresh Air, Boogex, Volcano 2, Pro-R, codec, Little MicroShift, Little AlterBoy
@@ -175,7 +181,7 @@ VoxDeck is laid out like FL Studio and Voicemeeter in one window.
   These numbers include the loopback capture's own buffering, so the real output paths are shorter. That test device only offers 10 ms periods; on a device that supports smaller periods, Low Latency Mode with a 128-sample buffer cuts more.
 - **Your FX chain:** codec (65 ms, off), Pro-DS (15 ms lookahead) and Auto-Tune Pro (61 ms, off) are the ones that add delay. Turning Pro-DS lookahead off in the plugin saves 15 ms.
 
-ASIO uses the Steinberg ASIO SDK 2.3.4 (`libs/asiosdk`, headers only). It is dual-licensed under the Steinberg ASIO licence or **GPLv3** (see `libs/asiosdk/common/LICENSE.txt`). VoxDeck is a personal build: if you ever distribute it, do so under GPLv3 terms with source, or remove `libs/asiosdk` to build without ASIO. JUCE itself is AGPLv3 / commercial.
+ASIO uses the Steinberg ASIO SDK 2.3.4 (`libs/asiosdk`, headers only). It is dual-licensed under the Steinberg ASIO licence or **GPLv3** (see `libs/asiosdk/common/LICENSE.txt`). VoxDeck is a personal build: if you ever distribute it, do so under GPLv3 terms with source, or remove `libs/asiosdk` to build without ASIO. JUCE itself is AGPLv3 / commercial. VX Denoise uses RNNoise 0.2 (Xiph.Org, BSD 3-Clause, `libs/rnnoise/COPYING`), built from source as a static library.
 ## Workspace (playlist + channel rack + Play Area together)
 
 - The **Playlist** stays in the middle. The **Channel Rack** docks beside it (drag the grip to resize). The **Play Area** is a drawer that slides up from the bottom (also resizable).
@@ -305,7 +311,7 @@ JUCE 8.0.4 is in `libs/JUCE`. VST2 hosting uses the FST headers in `libs/FST`, p
 
 Icons: `VoxDeck.exe --make-icons "<project folder>"` renders the vector logo to `Resources\icon-*.png` (used for the exe icon via `ICON_BIG` / `ICON_SMALL`) and `installer\VoxDeck.ico` (16-256 px).
 
-Test modes: `VoxDeck.exe --selftest "<flp>" "<log>"`, `--loadtest "<plugin>" "<log>"`, `--devtest "<output>|<mic>" "<log>"`, `--snapshot "<png>" [--view playlist|rack|playarea] [--mixer folded] [--demo] [--play-area] [--clip-window] [--size 1180x720]`, `--snapshot-splash "<png>" [--at 1.3]`, `--snapshot-frame "<png>" [--size WxH | --workarea]`, `--animtest "<log>"`, `--latencytest "<output>[|<capture input>]" "<log>" [--type "<driver>"] [--buffer N]`. Test modes can run next to a normal running copy.
+Test modes: `VoxDeck.exe --selftest "<flp>" "<log>"`, `--loadtest "<plugin>" "<log>"`, `--devtest "<output>|<mic>" "<log>"`, `--snapshot "<png>" [--view playlist|rack|playarea] [--mixer folded] [--demo] [--play-area] [--clip-window] [--size 1180x720]`, `--snapshot-splash "<png>" [--at 1.3]`, `--snapshot-frame "<png>" [--size WxH | --workarea]`, `--animtest "<log>"`, `--selftest vx "<log>"` (VX effects DSP tests), `--selftest vxsnap "<folder>"` (every VX editor at two sizes, plus the plugin manager), `--selftest plugins "<log>"` (the scanner, with a crashing and a hanging fake), `--latencytest "<output>[|<capture input>]" "<log>" [--type "<driver>"] [--buffer N]`. Test modes can run next to a normal running copy.
 
 ## Look
 

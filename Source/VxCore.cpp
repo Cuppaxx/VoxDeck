@@ -10,6 +10,7 @@ const std::vector<Info>& catalogue()
         { "eq",       "VX EQ",       "8-band parametric EQ with a live spectrum: drag the dots, wheel for Q, double-click to add", "EQ" },
         { "comp",     "VX Comp",     "Compressor with a knee, sidechain filter and a level / gain-reduction history",               "Dynamics" },
         { "gate",     "VX Gate",     "Noise gate / expander with hold, hysteresis and a sidechain filter",                          "Dynamics" },
+        { "denoise",  "VX Denoise",  "Real-time noise suppression (RNNoise): fans, keyboards, room hum (30 ms latency)",            "Dynamics" },
         { "deess",    "VX De-Ess",   "De-esser (split-band or wideband) with a listen key",                                         "Dynamics" },
         { "limit",    "VX Limit",    "Peak limiter with a ceiling, optional lookahead and true-peak detection",                    "Dynamics" },
         { "verb",     "VX Verb",     "Algorithmic room / hall / plate reverb",                                                      "Reverb" },
@@ -26,6 +27,7 @@ std::unique_ptr<AudioProcessor> create (const String& id)
     if (id == "eq") return makeEq();
     if (id == "comp") return makeComp();
     if (id == "gate") return makeGate();
+    if (id == "denoise") return makeDenoise();
     if (id == "deess") return makeDeEss();
     if (id == "limit") return makeLimit();
     if (id == "verb") return makeVerb();

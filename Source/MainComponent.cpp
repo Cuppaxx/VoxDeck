@@ -3906,11 +3906,13 @@ namespace
                               "Steinberg ASIO SDK 2.3.4\n"
                               "  Dual-licensed: Steinberg ASIO licence or GNU GPL v3.\n"
                               "  ASIO is a trademark and software of Steinberg Media Technologies GmbH.\n\n"
+                              "RNNoise 0.2 (Jean-Marc Valin, Xiph.Org Foundation, Mozilla, Amazon) - used by VX Denoise\n"
+                              "  BSD 3-Clause licence. https://github.com/xiph/rnnoise (libs/rnnoise/COPYING)\n\n"
                               "VST is a registered trademark of Steinberg Media Technologies GmbH.\n\n"
                               "Fonts\n"
                               "  VoxDeck draws with fonts that come with Windows (Bahnschrift, Tahoma, Segoe UI).\n"
                               "  No font files are bundled.\n\n"
-                              "Full licence texts are included in the source distribution (libs/*/LICENSE*).\n");
+                              "Full licence texts are included in the source distribution (libs/*/LICENSE*, libs/rnnoise/COPYING).\n");
             else
                 text.setText (systemText());
         }

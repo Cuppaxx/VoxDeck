@@ -228,6 +228,7 @@ private:
 std::unique_ptr<Processor> makeEq();
 std::unique_ptr<Processor> makeComp();
 std::unique_ptr<Processor> makeGate();
+std::unique_ptr<Processor> makeDenoise();
 std::unique_ptr<Processor> makeDeEss();
 std::unique_ptr<Processor> makeLimit();
 std::unique_ptr<Processor> makeVerb();
