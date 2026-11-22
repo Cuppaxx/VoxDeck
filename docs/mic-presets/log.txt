@@ -1,0 +1,175 @@
+Mic starter presets: quality gate (docs/mic-presets.md section 4), 30 mics x 3 variants
+  PASS  true-peak meter   [997 Hz: -1.00 dBTP, fs/4 at 45 deg (samples at -4.01 dBFS): -0.91 dBTP]
+
+== Shure SM7B
+  PASS  Natural   [max boost 2.55 dB, 300-6k span 4.2 dB, peak prominence 0.4 | -17.0 LUFS, -1.27 dBTP, comp GR 4.9 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.72 dBFS]
+  PASS  Broadcast   [max boost 3.06 dB, 300-6k span 4.7 dB, peak prominence 0.4 | -17.0 LUFS, -1.24 dBTP, comp GR 6.5 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.57 dBFS]
+  PASS  Noisy room   [max boost 2.55 dB, 300-6k span 5.1 dB, peak prominence 0.4 | -17.0 LUFS, -3.63 dBTP, comp GR 4.6 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -3.64 dBFS]
+
+== Shure SM58 / Beta 58A
+  PASS  Natural   [max boost 1.72 dB, 300-6k span 1.8 dB, peak prominence 0.5 | -16.9 LUFS, -1.20 dBTP, comp GR 5.2 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 2.14 dB, 300-6k span 1.8 dB, peak prominence 0.6 | -17.0 LUFS, -1.15 dBTP, comp GR 6.7 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.37 dBFS]
+  PASS  Noisy room   [max boost 1.72 dB, 300-6k span 2.5 dB, peak prominence 0.5 | -16.8 LUFS, -3.79 dBTP, comp GR 4.8 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -3.79 dBFS]
+
+== Shure MV7 / MV7+ / MV7X
+  PASS  Natural   [max boost 1.14 dB, 300-6k span 3.1 dB, peak prominence 0.2 | -17.1 LUFS, -1.35 dBTP, comp GR 4.6 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -3.44 dBFS]
+  PASS  Broadcast   [max boost 1.60 dB, 300-6k span 3.6 dB, peak prominence 0.2 | -17.0 LUFS, -1.30 dBTP, comp GR 6.1 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 1.14 dB, 300-6k span 4.1 dB, peak prominence 0.3 | -17.1 LUFS, -4.37 dBTP, comp GR 4.3 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -5.06 dBFS]
+
+== Shure SM57
+  PASS  Natural   [max boost 2.02 dB, 300-6k span 1.8 dB, peak prominence 0.3 | -16.9 LUFS, -1.19 dBTP, comp GR 4.9 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 2.47 dB, 300-6k span 1.9 dB, peak prominence 0.4 | -17.2 LUFS, -1.19 dBTP, comp GR 6.4 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 2.02 dB, 300-6k span 1.9 dB, peak prominence 0.3 | -16.9 LUFS, -4.39 dBTP, comp GR 4.4 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -4.39 dBFS]
+
+== Sennheiser MD 421
+  PASS  Natural   [max boost 1.04 dB, 300-6k span 1.8 dB, peak prominence 0.3 | -16.9 LUFS, -1.19 dBTP, comp GR 5.1 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 1.46 dB, 300-6k span 1.9 dB, peak prominence 0.4 | -17.0 LUFS, -1.19 dBTP, comp GR 6.7 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 1.04 dB, 300-6k span 2.7 dB, peak prominence 0.3 | -16.9 LUFS, -3.99 dBTP, comp GR 4.3 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -4.00 dBFS]
+
+== Sennheiser e835 / e845 / e945
+  PASS  Natural   [max boost 1.32 dB, 300-6k span 1.5 dB, peak prominence 0.4 | -16.6 LUFS, -1.23 dBTP, comp GR 4.9 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 1.72 dB, 300-6k span 1.5 dB, peak prominence 0.5 | -16.8 LUFS, -1.23 dBTP, comp GR 6.4 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 1.32 dB, 300-6k span 2.2 dB, peak prominence 0.4 | -16.8 LUFS, -3.83 dBTP, comp GR 4.8 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -4.12 dBFS]
+
+== Rode PodMic / Procaster
+  PASS  Natural   [max boost 2.10 dB, 300-6k span 4.1 dB, peak prominence 0.3 | -17.1 LUFS, -1.26 dBTP, comp GR 4.9 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 2.62 dB, 300-6k span 4.6 dB, peak prominence 0.3 | -17.1 LUFS, -1.19 dBTP, comp GR 6.4 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 2.10 dB, 300-6k span 5.1 dB, peak prominence 0.3 | -17.1 LUFS, -3.93 dBTP, comp GR 4.4 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -4.57 dBFS]
+
+== Electro-Voice RE20 / RE320
+  PASS  Natural   [max boost 1.46 dB, 300-6k span 1.7 dB, peak prominence 0.4 | -17.0 LUFS, -1.16 dBTP, comp GR 4.9 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 1.89 dB, 300-6k span 1.7 dB, peak prominence 0.4 | -17.0 LUFS, -1.16 dBTP, comp GR 6.5 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 1.46 dB, 300-6k span 2.7 dB, peak prominence 0.4 | -17.0 LUFS, -3.99 dBTP, comp GR 4.6 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -4.02 dBFS]
+
+== Generic dynamic mic
+  PASS  Natural   [max boost 1.57 dB, 300-6k span 3.3 dB, peak prominence 0.3 | -16.9 LUFS, -1.06 dBTP, comp GR 4.8 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.52 dBFS]
+  PASS  Broadcast   [max boost 2.06 dB, 300-6k span 3.8 dB, peak prominence 0.4 | -16.9 LUFS, -1.06 dBTP, comp GR 6.3 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.56 dBFS]
+  PASS  Noisy room   [max boost 1.57 dB, 300-6k span 4.1 dB, peak prominence 0.3 | -17.1 LUFS, -3.84 dBTP, comp GR 4.3 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -3.84 dBFS]
+
+== Neumann TLM 103
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.0 LUFS, -1.22 dBTP, comp GR 4.9 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -1.74 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.1 LUFS, -1.21 dBTP, comp GR 6.4 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.40 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -17.0 LUFS, -3.85 dBTP, comp GR 4.4 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -3.87 dBFS]
+
+== Neumann TLM 102
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.2 LUFS, -1.18 dBTP, comp GR 4.8 dB, de-ess 4.9 dB, expander step 1.47 dB/10ms, sample peak -1.97 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.2 LUFS, -1.18 dBTP, comp GR 6.4 dB, de-ess 6.0 dB, expander step 1.47 dB/10ms, sample peak -1.52 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -17.0 LUFS, -3.55 dBTP, comp GR 4.5 dB, de-ess 4.9 dB, expander step 1.86 dB/10ms, sample peak -3.55 dBFS]
+
+== Neumann TLM 107 / U 87
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.1 | -17.1 LUFS, -1.19 dBTP, comp GR 5.0 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.1 | -17.2 LUFS, -1.19 dBTP, comp GR 6.5 dB, de-ess 5.3 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -16.9 LUFS, -3.92 dBTP, comp GR 4.5 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -4.03 dBFS]
+
+== Neumann TLM 49
+  PASS  Natural   [max boost 1.04 dB, 300-6k span 1.6 dB, peak prominence 0.3 | -16.8 LUFS, -1.12 dBTP, comp GR 5.0 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 1.46 dB, 300-6k span 1.7 dB, peak prominence 0.4 | -17.1 LUFS, -1.20 dBTP, comp GR 6.6 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.60 dBFS]
+  PASS  Noisy room   [max boost 1.04 dB, 300-6k span 2.6 dB, peak prominence 0.3 | -16.9 LUFS, -4.44 dBTP, comp GR 4.5 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -4.45 dBFS]
+
+== Lewitt LCT 440 PURE / LCT 240 PRO
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.1 | -17.2 LUFS, -1.25 dBTP, comp GR 4.8 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.1 | -17.2 LUFS, -1.25 dBTP, comp GR 6.3 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -17.0 LUFS, -3.30 dBTP, comp GR 4.7 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -3.31 dBFS]
+
+== Lewitt LCT 640 TS / LCT 540 S
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.1 | -17.0 LUFS, -1.28 dBTP, comp GR 4.8 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.44 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.1 | -17.0 LUFS, -1.22 dBTP, comp GR 6.4 dB, de-ess 4.9 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -16.9 LUFS, -3.66 dBTP, comp GR 4.9 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -3.66 dBFS]
+
+== Audio-Technica AT2020
+  PASS  Natural   [max boost 0.43 dB, 300-6k span 0.1 dB, peak prominence 0.1 | -17.3 LUFS, -1.22 dBTP, comp GR 4.8 dB, de-ess 5.6 dB, expander step 1.47 dB/10ms, sample peak -1.48 dBFS]
+  PASS  Broadcast   [max boost 0.43 dB, 300-6k span 0.1 dB, peak prominence 0.1 | -17.4 LUFS, -1.22 dBTP, comp GR 6.3 dB, de-ess 6.0 dB, expander step 1.47 dB/10ms, sample peak -1.53 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 0.8 dB, peak prominence 0.2 | -17.1 LUFS, -3.76 dBTP, comp GR 3.9 dB, de-ess 5.6 dB, expander step 1.86 dB/10ms, sample peak -3.76 dBFS]
+
+== Audio-Technica AT4040 / AT2035
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.1 LUFS, -1.23 dBTP, comp GR 4.8 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -2.04 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.2 LUFS, -1.23 dBTP, comp GR 6.4 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.75 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -17.0 LUFS, -3.95 dBTP, comp GR 4.3 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -3.96 dBFS]
+
+== Sennheiser MK 4 / MK 8
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.2 LUFS, -1.27 dBTP, comp GR 4.7 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -1.50 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.3 LUFS, -1.21 dBTP, comp GR 6.2 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -17.1 LUFS, -4.08 dBTP, comp GR 4.5 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -4.08 dBFS]
+
+== Rode NT1 / NT1-A
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -16.9 LUFS, -1.26 dBTP, comp GR 4.9 dB, de-ess 4.9 dB, expander step 1.47 dB/10ms, sample peak -1.55 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.0 LUFS, -1.25 dBTP, comp GR 6.4 dB, de-ess 6.0 dB, expander step 1.47 dB/10ms, sample peak -1.50 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -17.1 LUFS, -3.25 dBTP, comp GR 4.5 dB, de-ess 4.9 dB, expander step 1.86 dB/10ms, sample peak -3.27 dBFS]
+
+== Generic condenser mic
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.0 LUFS, -1.26 dBTP, comp GR 4.9 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.1 LUFS, -1.19 dBTP, comp GR 6.5 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -17.0 LUFS, -3.91 dBTP, comp GR 4.4 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -3.91 dBFS]
+
+== Blue / Logitech Yeti
+  PASS  Natural   [max boost 1.46 dB, 300-6k span 4.6 dB, peak prominence 0.3 | -16.9 LUFS, -1.25 dBTP, comp GR 4.7 dB, de-ess 4.1 dB, expander step 1.77 dB/10ms, sample peak -1.86 dBFS]
+  PASS  Broadcast   [max boost 1.97 dB, 300-6k span 5.1 dB, peak prominence 0.3 | -16.8 LUFS, -1.25 dBTP, comp GR 6.2 dB, de-ess 5.3 dB, expander step 1.77 dB/10ms, sample peak -1.50 dBFS]
+  PASS  Noisy room   [max boost 1.46 dB, 300-6k span 5.6 dB, peak prominence 0.3 | -16.9 LUFS, -2.47 dBTP, comp GR 4.4 dB, de-ess 4.1 dB, expander step 1.95 dB/10ms, sample peak -2.94 dBFS]
+
+== Blue / Logitech Yeti X / Yeti Nano
+  PASS  Natural   [max boost 1.00 dB, 300-6k span 3.5 dB, peak prominence 0.2 | -17.1 LUFS, -1.27 dBTP, comp GR 4.6 dB, de-ess 4.1 dB, expander step 1.77 dB/10ms, sample peak -2.43 dBFS]
+  PASS  Broadcast   [max boost 1.50 dB, 300-6k span 4.0 dB, peak prominence 0.3 | -17.1 LUFS, -1.21 dBTP, comp GR 6.1 dB, de-ess 5.3 dB, expander step 1.77 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 0.99 dB, 300-6k span 4.5 dB, peak prominence 0.3 | -17.1 LUFS, -3.34 dBTP, comp GR 4.5 dB, de-ess 4.1 dB, expander step 1.95 dB/10ms, sample peak -3.83 dBFS]
+
+== HyperX QuadCast / QuadCast S / SoloCast
+  PASS  Natural   [max boost 1.53 dB, 300-6k span 4.0 dB, peak prominence 0.3 | -17.1 LUFS, -1.83 dBTP, comp GR 4.6 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -2.67 dBFS]
+  PASS  Broadcast   [max boost 2.05 dB, 300-6k span 4.5 dB, peak prominence 0.3 | -17.0 LUFS, -1.24 dBTP, comp GR 6.1 dB, de-ess 5.3 dB, expander step 1.47 dB/10ms, sample peak -2.03 dBFS]
+  PASS  Noisy room   [max boost 1.53 dB, 300-6k span 5.0 dB, peak prominence 0.4 | -17.0 LUFS, -3.69 dBTP, comp GR 4.4 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -4.05 dBFS]
+
+== Audio-Technica AT2020USB+ / AT2020USB-X
+  PASS  Natural   [max boost 0.43 dB, 300-6k span 0.1 dB, peak prominence 0.1 | -17.2 LUFS, -1.25 dBTP, comp GR 5.0 dB, de-ess 5.6 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 0.43 dB, 300-6k span 0.1 dB, peak prominence 0.1 | -17.1 LUFS, -1.25 dBTP, comp GR 6.5 dB, de-ess 6.0 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 0.8 dB, peak prominence 0.2 | -17.0 LUFS, -3.54 dBTP, comp GR 4.4 dB, de-ess 5.6 dB, expander step 1.86 dB/10ms, sample peak -3.55 dBFS]
+
+== Rode NT-USB / NT-USB+
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.2 LUFS, -1.24 dBTP, comp GR 4.9 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -2.14 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -17.3 LUFS, -1.24 dBTP, comp GR 6.5 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.60 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -17.0 LUFS, -3.35 dBTP, comp GR 4.9 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -3.35 dBFS]
+
+== Rode PodMic USB
+  PASS  Natural   [max boost 2.08 dB, 300-6k span 4.1 dB, peak prominence 0.3 | -16.8 LUFS, -1.23 dBTP, comp GR 4.9 dB, de-ess 3.4 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 2.60 dB, 300-6k span 4.6 dB, peak prominence 0.4 | -16.9 LUFS, -1.22 dBTP, comp GR 6.4 dB, de-ess 4.5 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 2.07 dB, 300-6k span 5.1 dB, peak prominence 0.3 | -17.0 LUFS, -3.30 dBTP, comp GR 4.9 dB, de-ess 3.4 dB, expander step 1.86 dB/10ms, sample peak -3.30 dBFS]
+
+== Sennheiser Profile USB
+  PASS  Natural   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -16.9 LUFS, -1.25 dBTP, comp GR 4.8 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 0.00 dB, 300-6k span 1.5 dB, peak prominence 0.2 | -16.9 LUFS, -1.25 dBTP, comp GR 6.3 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 2.5 dB, peak prominence 0.3 | -17.1 LUFS, -4.15 dBTP, comp GR 4.0 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -4.16 dBFS]
+
+== Elgato Wave:3 / Wave:1
+  PASS  Natural   [max boost 1.04 dB, 300-6k span 2.1 dB, peak prominence 0.3 | -16.8 LUFS, -1.24 dBTP, comp GR 4.9 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Broadcast   [max boost 1.46 dB, 300-6k span 2.2 dB, peak prominence 0.4 | -16.9 LUFS, -1.24 dBTP, comp GR 6.5 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.30 dBFS]
+  PASS  Noisy room   [max boost 1.04 dB, 300-6k span 3.1 dB, peak prominence 0.3 | -17.0 LUFS, -3.01 dBTP, comp GR 4.5 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -3.91 dBFS]
+
+== Generic USB condenser
+  PASS  Natural   [max boost 1.04 dB, 300-6k span 2.6 dB, peak prominence 0.3 | -17.0 LUFS, -1.30 dBTP, comp GR 4.7 dB, de-ess 4.1 dB, expander step 1.47 dB/10ms, sample peak -1.95 dBFS]
+  PASS  Broadcast   [max boost 1.46 dB, 300-6k span 2.7 dB, peak prominence 0.4 | -17.2 LUFS, -1.28 dBTP, comp GR 6.2 dB, de-ess 5.2 dB, expander step 1.47 dB/10ms, sample peak -1.87 dBFS]
+  PASS  Noisy room   [max boost 1.04 dB, 300-6k span 3.6 dB, peak prominence 0.3 | -17.0 LUFS, -2.72 dBTP, comp GR 4.5 dB, de-ess 4.1 dB, expander step 1.86 dB/10ms, sample peak -4.14 dBFS]
+
+== Generic gaming headset / earbuds
+  PASS  Natural   [max boost 0.49 dB, 300-6k span 2.2 dB, peak prominence 0.1 | -17.1 LUFS, -4.71 dBTP, comp GR 3.8 dB, de-ess 3.4 dB, expander step 1.77 dB/10ms, sample peak -4.71 dBFS]
+  PASS  Broadcast   [max boost 0.49 dB, 300-6k span 2.2 dB, peak prominence 0.1 | -17.1 LUFS, -2.46 dBTP, comp GR 5.4 dB, de-ess 4.5 dB, expander step 1.77 dB/10ms, sample peak -2.46 dBFS]
+  PASS  Noisy room   [max boost 0.00 dB, 300-6k span 1.8 dB, peak prominence 0.1 | -17.3 LUFS, -4.57 dBTP, comp GR 3.3 dB, de-ess 3.4 dB, expander step 1.95 dB/10ms, sample peak -4.57 dBFS]
+
+== Calibration
+  PASS  mic lookup by name
+  PASS  quiet mic: asks for more gain, trims meanwhile, still lands at -17 LUFS   [-32.0 dBFS peaks, trim +12.0 dB, -17.0 LUFS]
+  PASS  clipping mic: asks for less gain   [Your voice reaches -0.3 dBFS (clipping): turn the mic / interface gain down until the loudest words sit around -12 dBFS.]
+  PASS  proximity boom gets an extra low-mid cut (and a normal voice doesn't)   [boomy +7.1 dB over norm -> -2.0 dB; normal 2.0 dB -> -0.0]
+  PASS  noisy room: suggests the Noisy room variant (expander sits over the floor it sees after denoise)   [floor -44.7 dBFS, expander -48.9]
+    Noise floor: -70.7 dBFS
+    Your loudest words: -14.0 dBFS  (good)
+    Expander threshold -65.2 dB
+    Compressor threshold -35.7 dB  (about 4.5 dB of smoothing while you talk)
+    De-esser threshold -30.1 dB  (about 3.4 dB off the S sounds)
+    A little harsh at 2.5-5 kHz: gentle cut switched on
+    Level to Discord: -17.0 LUFS (target -17), peaks -1.3 dBTP
+
+== Compare (level-matched bypass)
+  PASS  bypass is loudness-matched to the processed chain   [processed -16.3 LUFS, bypassed -15.5 LUFS (match gain 8.7 dB)]
+  calibrate dialog snapshots: calibrate-0/1/2/4.png
+
+== .voxpreset library files
+  PASS  every starter written as a .voxpreset that loads back into a chain of VX effects   [90 written, 90 load]
+
+MIC PRESETS TEST PASSED  98 passed, 0 failed  (192.2 s)

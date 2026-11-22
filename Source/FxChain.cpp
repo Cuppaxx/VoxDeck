@@ -1,6 +1,7 @@
 #include "FxChain.h"
 #include "EffectorLite.h"
 #include "VoiceFx.h"
+#include "VxCore.h"
 #include "Style.h"
 #include "Bridge.h"
 
@@ -210,6 +211,8 @@ void FxChain::processImpl (juce::AudioBuffer<float>& io, int n, juce::AudioBuffe
     if (tapMode == 2) takeTap();
     auto peakIn = juce::jmax (io.getMagnitude (0, 0, n), io.getMagnitude (1, 0, n));
     for (float cur = inPeak.load(); peakIn > cur && ! inPeak.compare_exchange_weak (cur, peakIn);) {}
+    auto* obs = observer.load();
+    if (obs != nullptr) obs->chainInput (io, n);
     struct OutMeter
     {
         FxChain& ch; juce::AudioBuffer<float>& b; int n;
@@ -260,6 +263,7 @@ void FxChain::processImpl (juce::AudioBuffer<float>& io, int n, juce::AudioBuffe
                 io.addFrom (c, 0, s.dry, c, 0, n, 1.0f - mix);
             }
     }
+    if (obs != nullptr) obs->chainOutput (io, n);
     takeTap();   // no lookahead anywhere: the monitor gets the whole chain
 }
 
@@ -507,6 +511,17 @@ std::shared_ptr<FxSlot> FxChain::makeVoiceFxSlot (int preset)
     return s;
 }
 
+std::shared_ptr<FxSlot> FxChain::makeVxSlot (const juce::String& vxId)
+{
+    auto proc = vx::create (vxId);
+    if (proc == nullptr) return nullptr;
+    auto s = std::make_shared<FxSlot>();
+    s->kind = "vx." + vxId;
+    s->name = proc->getName();
+    s->proc = std::move (proc);
+    return s;
+}
+
 std::shared_ptr<FxSlot> FxChain::findKind (const juce::String& kind) const
 {
     const juce::ScopedLock sl (lock);
@@ -574,6 +589,15 @@ std::shared_ptr<FxSlot> FxChain::slotFromXml (const juce::XmlElement& xmlSlot)
     else if (kind == "gain")
     {
         s = makeGainSlot (0.0f);   // real value comes from the saved state below
+    }
+    else if (kind.startsWith ("vx."))
+    {
+        s = makeVxSlot (kind.substring (3));
+        if (s == nullptr)   // a session from a newer build: keep the slot and its state, pass audio through
+        {
+            s = std::make_shared<FxSlot>();
+            s->kind = kind; s->name = kind; s->loadError = "This VoxDeck effect isn't in this version";
+        }
     }
     else
     {

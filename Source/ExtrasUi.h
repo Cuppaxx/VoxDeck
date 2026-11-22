@@ -16,12 +16,14 @@ public:
     void tick();                                        // hides itself after a while
     void place();                                       // bottom centre of the parent, above the toast
     std::function<void (const CoachHint&)> onFix;
+    std::function<void (const CoachHint&)> onHideForGood;   // Tips: don't show this kind of hint again
+    std::function<void()> onTips;                           // Tips: open Settings > Tips & hints (Mic coaching)
     const CoachHint& current() const { return hint; }
     void paint (juce::Graphics&) override;
     void resized() override;
 private:
     CoachHint hint;
-    juce::TextButton fix, close { "x" };
+    juce::TextButton fix, close { "x" }, hideKind { "HIDE THIS" }, tipsLink { "TIPS..." };
     double shownAt = 0.0, hold = 14.0;
 };
 

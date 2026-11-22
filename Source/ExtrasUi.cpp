@@ -9,8 +9,14 @@ CoachChip::CoachChip()
     fix.onClick = [this] { auto h = hint; hide(); if (onFix) onFix (h); };
     close.onClick = [this] { hide(); };
     close.setTooltip ("Dismiss");
+    hideKind.setTooltip ("Don't show this hint again (Menu > Tips & hints > Reset brings it back)");
+    hideKind.onClick = [this] { auto h = hint; hide(); if (onHideForGood) onHideForGood (h); };
+    tipsLink.setTooltip ("Settings > Tips & hints");
+    tipsLink.onClick = [this] { hide(); if (onTips) onTips(); };
     addAndMakeVisible (fix);
     addAndMakeVisible (close);
+    addAndMakeVisible (hideKind);
+    addAndMakeVisible (tipsLink);
     setVisible (false);
 }
 
@@ -35,7 +41,7 @@ void CoachChip::place()
     const auto f = Style::font (12.5f, true);
     const int fixW = hint.fix != CoachHint::NoFix ? (int) GlyphArrangement::getStringWidth (Style::font (11.5f, true), hint.fixLabel) + 28 : 0;
     const int textW = (int) GlyphArrangement::getStringWidth (f, hint.text) + 44;
-    const int w = jmin (p->getWidth() - 24, textW + fixW + 40);
+    const int w = jmin (p->getWidth() - 24, textW + fixW + 40 + 2 * 76);   // + HIDE THIS / TIPS...
     setBounds (Rectangle<int> (jmax (260, w), 40).withCentre ({ p->getWidth() / 2, p->getHeight() - 94 }));
 }
 
@@ -50,6 +56,10 @@ void CoachChip::resized()
 {
     auto r = getLocalBounds().reduced (10, 6);
     close.setBounds (r.removeFromRight (24));
+    r.removeFromRight (4);
+    tipsLink.setBounds (r.removeFromRight (64));
+    r.removeFromRight (4);
+    hideKind.setBounds (r.removeFromRight (76));
     r.removeFromRight (6);
     if (fix.isVisible()) fix.setBounds (r.removeFromRight ((int) GlyphArrangement::getStringWidth (Style::font (11.5f, true), hint.fixLabel) + 28));
 }
@@ -67,7 +77,7 @@ void CoachChip::paint (Graphics& g)
     Style::led (g, Rectangle<float> (9.0f, 9.0f).withCentre ({ r.getX() + 18.0f, r.getCentreY() }), col, 1.0f);
     g.setColour (Theme::text);
     g.setFont (Style::font (12.5f, true));
-    const int rightEdge = fix.isVisible() ? fix.getX() : close.getX();
+    const int rightEdge = fix.isVisible() ? fix.getX() : hideKind.getX();
     g.drawFittedText (hint.text, Rectangle<int> (30, 2, jmax (10, rightEdge - 38), getHeight() - 4), Justification::centredLeft, 2, 0.9f);
 }
 

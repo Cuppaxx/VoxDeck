@@ -17,9 +17,11 @@
 #undef Rectangle
 
 #include "SetupWizard.h"
+#include "Tips.h"
 #include "Tour.h"
 #include "MainComponent.h"
 #include "VoiceFx.h"
+#include "MicStartersUi.h"
 #include "Anim.h"
 
 using namespace juce;
@@ -276,7 +278,7 @@ namespace Guide
             sTourDone = ui->getBoolAttribute ("tourDone", false);
         }
         addMissingTooltips (mc);
-        const bool show = openWizardOnStart || (! hadSession && ! MainComponent::headless);
+        const bool show = openWizardOnStart || (! hadSession && ! MainComponent::headless && Tips::get().allowed (Tips::TourFirstRun, "wizard-autostart"));
         if (show)
         {
             Component::SafePointer<MainComponent> sp (&mc);
@@ -720,6 +722,33 @@ namespace
                 b->onClick = [this, i] { setVoice (i - 1); };
                 addAndMakeVisible (b);
             }
+            // mic starter presets (fx-suite): your mic model -> a tuned MIC chain, then calibrate / compare
+            starter.addItem ("Pick your mic model...", 1);
+            for (int i = 0; i < (int) MicStarters::mics().size(); ++i)
+                starter.addItem (MicStarters::mics()[(size_t) i].brand + " " + MicStarters::mics()[(size_t) i].model, i + 2);
+            starter.setSelectedId (1, dontSendNotification);
+            starter.setTooltip ("A starter MIC chain tuned for your microphone (EQ, de-esser, compressor, denoise). It replaces the MIC insert; you can undo it from + VOXDECK FX.");
+            starter.onChange = [this] { applyStarter(); };
+            addAndMakeVisible (starter);
+            variant.addItemList ({ "Natural", "Broadcast", "Noisy room" }, 1);
+            variant.setSelectedId (1, dontSendNotification);
+            variant.onChange = [this] { if (starter.getSelectedId() > 1) applyStarter(); };
+            addAndMakeVisible (variant);
+            key (calibrate);
+            calibrate.setTooltip ("10 seconds: 3 s of quiet, then read one sentence. Fits the thresholds and the level to your voice.");
+            calibrate.onClick = [this]
+            {
+                if (Guide::dryRun) return;
+                MicStarters::showCalibrate (ctx.engine.micChain, getTopLevelComponent(),
+                                            [this] (AudioBuffer<float> b, double sr) { ctx.engine.soundboard.previewSound (std::move (b), sr); },
+                                            [this] { Guide::refreshMixer (ctx.mc); Guide::saveSession (ctx.engine); });
+            };
+            addAndMakeVisible (calibrate);
+            key (compare);
+            compare.setClickingTogglesState (true);
+            compare.setTooltip ("Hold it on to hear your mic without the chain, level-matched (only you hear the difference on A1 as you talk)");
+            compare.onClick = [this] { MicStarters::compareFor (ctx.engine.micChain).setBypassed (compare.getToggleState()); };
+            addAndMakeVisible (compare);
             import.setTooltip ("Bring in your FL Studio mixer chain and sounds (you choose what)");
             import.onClick = [this] { ctx.mc.importFlp (true); };
             addAndMakeVisible (import);
@@ -762,7 +791,15 @@ namespace
                 auto& row = i < 4 ? row1 : row2;
                 voices[i]->setBounds (row.removeFromLeft (w)); row.removeFromLeft (6);
             }
-            r.removeFromTop (32);
+            r.removeFromTop (28);
+            {
+                auto row = r.removeFromTop (28);
+                starter.setBounds (row.removeFromLeft (row.getWidth() * 45 / 100)); row.removeFromLeft (6);
+                variant.setBounds (row.removeFromLeft (row.getWidth() * 40 / 100)); row.removeFromLeft (6);
+                calibrate.setBounds (row.removeFromLeft ((row.getWidth() - 6) / 2)); row.removeFromLeft (6);
+                compare.setBounds (row);
+            }
+            r.removeFromTop (26);
             importArea = r.removeFromTop (58);
             import.setBounds (importArea.removeFromLeft (jmin (240, importArea.getWidth())).withHeight (32));
         }
@@ -774,7 +811,8 @@ namespace
             drawCaption (g, "MIC INPUT CHANNEL", { right.getX(), meter.getBottom() + 22, right.getWidth(), 18 });
             drawBody (g, channelNote, { right.getX(), channel.getBottom() + 2, right.getWidth(), 30 }, 2, 11.0f);
             drawCaption (g, "QUICK VOICE PRESET", { right.getX(), channel.getBottom() + 44, right.getWidth(), 18 });
-            drawCaption (g, "FL STUDIO", { right.getX(), voices.getLast()->getBottom() + 8, right.getWidth(), 18 });
+            drawCaption (g, "MIC STARTER PRESET  (optional)", { right.getX(), starter.getY() - 22, right.getWidth(), 18 });
+            drawCaption (g, "FL STUDIO", { right.getX(), import.getY() - 22, right.getWidth(), 18 });
             const auto& fl = ctx.det.flSettings;
             drawBody (g, fl.isEmpty() ? String ("No FL SETTINGS project found - you can pick any .flp.")
                                       : "Found " + fl[0].getFileName() + " (" + fl[0].getLastModificationTime().toString (true, false) + ")",
@@ -836,6 +874,19 @@ namespace
             const int cur = (vf != nullptr && s->enabled.load()) ? vf->currentPreset() : -1;
             for (int i = 0; i < voices.size(); ++i) voices[i]->setToggleState (i - 1 == cur, dontSendNotification);
         }
+        void applyStarter()
+        {
+            const int mi = starter.getSelectedId() - 2;
+            if (mi < 0 || Guide::dryRun) return;
+            MicStarters::apply (ctx.engine.micChain, mi, (MicStarters::Variant) jlimit (0, 2, variant.getSelectedId() - 1));
+            const auto& m = MicStarters::mics()[(size_t) mi];
+            if (MicStarters::showTip && m.tip.isNotEmpty()) MicStarters::showTip ("mic:" + m.id(), m.tip);
+            Guide::refreshMixer (ctx.mc);
+            Guide::saveSession (ctx.engine);
+            repaint();
+        }
+        ComboBox starter, variant;
+        TextButton calibrate { "CALIBRATE" }, compare { "COMPARE" };
         DeviceList list;
         LevelMeter meter;
         ComboBox channel;

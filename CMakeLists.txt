@@ -110,9 +110,42 @@ target_sources(VoxDeck PRIVATE
     Source/ControlUi.cpp
     Source/ControlTest.cpp
     Source/SetupWizard.cpp
-    Source/Tour.cpp)
+    Source/Tour.cpp
+    Source/VxCore.cpp
+    Source/VxUi.cpp
+    Source/VxEq.cpp
+    Source/VxDynamics.cpp
+    Source/VxSpace.cpp
+    Source/VxSaturate.cpp
+    Source/VxPitch.cpp
+    Source/VxDenoise.cpp
+    Source/VxVocode.cpp
+    Source/MicStarters.cpp
+    Source/MicStartersUi.cpp
+    Source/MicStartersTest.cpp
+    Source/VxSelfTest.cpp
+    Source/PluginManager.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
+
+# RNNoise 0.2 (Xiph, BSD-3-Clause, libs/rnnoise/COPYING) for VX Denoise: portable C + SSE2, built-in model
+add_library(rnnoise STATIC
+    libs/rnnoise/src/denoise.c
+    libs/rnnoise/src/rnn.c
+    libs/rnnoise/src/pitch.c
+    libs/rnnoise/src/kiss_fft.c
+    libs/rnnoise/src/celt_lpc.c
+    libs/rnnoise/src/nnet.c
+    libs/rnnoise/src/nnet_default.c
+    libs/rnnoise/src/parse_lpcnet_weights.c
+    libs/rnnoise/src/rnnoise_data.c
+    libs/rnnoise/src/rnnoise_tables.c)
+target_include_directories(rnnoise PUBLIC libs/rnnoise/include PRIVATE libs/rnnoise/src)
+target_compile_definitions(rnnoise PRIVATE OPUS_X86_MAY_HAVE_SSE OPUS_X86_MAY_HAVE_SSE2 _USE_MATH_DEFINES)
+set_target_properties(rnnoise PROPERTIES C_STANDARD 11)
+if(MSVC)
+    target_compile_options(rnnoise PRIVATE /W0)
+endif()
 
 # ASIO (Steinberg ASIO SDK 2.3.4, dual-licensed Steinberg / GPLv3 - see libs/asiosdk/common/LICENSE.txt)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/libs/asiosdk/common/iasiodrv.h")
@@ -145,6 +178,7 @@ target_link_libraries(VoxDeck PRIVATE
     juce::juce_dsp
     juce::juce_gui_extra
     VoxDeckData
+    rnnoise
     ole32 avrt dbghelp winmm
     PUBLIC
     juce::juce_recommended_config_flags

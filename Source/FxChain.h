@@ -77,6 +77,7 @@ public:
     void move (int from, int to);
     void clear();
     int size() const { return (int) slots.size(); }
+    double getSampleRate() const { return sampleRate; }
     std::shared_ptr<FxSlot> get (int i) const { return i >= 0 && i < (int) slots.size() ? slots[(size_t) i] : nullptr; }
 
     std::shared_ptr<FxSlot> makePluginSlot (const juce::PluginDescription&, juce::String& err, bool sandbox = false);
@@ -85,6 +86,7 @@ public:
     std::shared_ptr<FxSlot> makeEffectorSlot();
     std::shared_ptr<FxSlot> makeGainSlot (float db);   // simple volume stage (e.g. an FL insert fader)
     std::shared_ptr<FxSlot> makeVoiceFxSlot (int preset);   // built-in voice preset (Studio / Radio / Phone ...)
+    std::shared_ptr<FxSlot> makeVxSlot (const juce::String& vxId);   // VoxDeck FX suite ("eq", "comp", ...); kind "vx.<id>"
     std::shared_ptr<FxSlot> findKind (const juce::String& kind) const;
     void preparePlugin (FxSlot&);
     // switching a plugin off unloads it (its state is kept); switching it on loads it again
@@ -107,6 +109,16 @@ public:
     static std::unique_ptr<juce::XmlElement> slotsToXml (const std::vector<std::shared_ptr<FxSlot>>&, const juce::String& tag, bool lowLatency = false);
 
     std::function<void()> onChange;
+
+    // Optional listener on the audio thread: sees the chain's input before the first slot and may change its output
+    // after the last one (level-matched Compare, calibration capture). The owner keeps it alive while it's set.
+    struct Observer
+    {
+        virtual ~Observer() = default;
+        virtual void chainInput (juce::AudioBuffer<float>&, int numSamples) = 0;
+        virtual void chainOutput (juce::AudioBuffer<float>&, int numSamples) = 0;
+    };
+    std::atomic<Observer*> observer { nullptr };
 
     // for the FX panel: peak in / out since the UI last looked, and how many slots actually do something
     std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f };

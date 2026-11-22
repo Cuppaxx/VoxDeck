@@ -1,5 +1,7 @@
 #include "Tips.h"
 #include "Engine.h"
+#include "VxCarriers.h"
+#include "VxCore.h"
 std::size_t processPrivateBytes();   // ProcStats.cpp
 #include "Bridge.h"
 #include "EffectorLite.h"
@@ -754,15 +756,20 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
         // all go through Sounds FX. Only pads set to "Bypass Sounds FX" (and previews) skip it.
         b.clear (0, n); fxBus.clear (0, n); previewBuf.clear (0, n);
         soundboard.render (b, fxBus, previewBuf, n);
+        const bool taps = vx::carriers::any();   // VX Vocode carriers: pads / playlist / Play Area on their own
+        if (taps) { vx::carriers::write (vx::carriers::Pads, b, n); vx::carriers::write (vx::carriers::Pads, fxBus, n, 1.0f, true); vx::carriers::write (vx::carriers::Playlist, fxBus, n, -1.0f); }
         const double beatsBefore = playlist.positionBeats();
         playlist.render (fxBus, n);
+        if (taps) { vx::carriers::write (vx::carriers::Playlist, fxBus, n, 1.0f, true); vx::carriers::commit (vx::carriers::Pads); vx::carriers::commit (vx::carriers::Playlist); }
         renderMetronome (beatsBefore, playlist.positionBeats(), n);   // into previewBuf: A1 only
         labBuf.clear (0, n);
         lab.render (labBuf, n);
+        if (taps) { vx::carriers::write (vx::carriers::PlayArea, labBuf, n); vx::carriers::commit (vx::carriers::PlayArea); }
         if (! lab.previewOnly.load())
             for (int c = 0; c < 2; ++c) fxBus.addFrom (c, 0, labBuf, c, 0, n);
         if (! soundsFxBypass.load()) soundsChain.process (fxBus, n);
         for (int c = 0; c < 2; ++c) b.addFrom (c, 0, fxBus, c, 0, n);
+        if (taps) { vx::carriers::write (vx::carriers::Sounds, b, n); vx::carriers::commit (vx::carriers::Sounds); }
         if (recorder.isRecording()) for (int c = 0; c < 2; ++c) recSounds.copyFrom (c, 0, b, c, 0, n);
     }
 
@@ -784,6 +791,13 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
         auto& a = stripBuf[StripAux];
         if (auxIn.isOpen()) auxIn.getFifo().pull (a.getWritePointer (0), a.getWritePointer (1), n, sr);
         else a.clear (0, n);
+        if (vx::carriers::any())
+        {
+            for (int ap = 0; ap < NumApps && ap < 3; ++ap) { vx::carriers::write (vx::carriers::App1 + ap, stripBuf[StripApp1 + ap], n); vx::carriers::commit (vx::carriers::App1 + ap); }
+            vx::carriers::write (vx::carriers::Aux, a, n); vx::carriers::commit (vx::carriers::Aux);
+        }
+        vx::carriers::transportPlaying = playlist.isPlaying();
+        if (lastSpb > 1.0) vx::hostBpm = 60.0 * juce::jmax (8000.0, sr) / lastSpb;   // tempo for synced VX effects (measured from the playhead)
     }
 
     // ---- PLAY AREA: into the SOUNDS strip, or straight to A1 when previewing
@@ -811,6 +825,7 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
         const bool silent = st.mute.load() || (s == StripMic && micGated.load());
         float g = silent ? 0.0f : juce::Decibels::decibelsToGain (st.gainDb.load(), -60.0f);
         if (s != StripMic && duckLin < 0.9999f && duck.target[s].load()) g *= duckLin;
+        g *= vx::carriers::stripDuck[s].load();   // VX Vocode "duck source": the carrier strip steps back
         if (s == StripMic && monitorMode.load() != 0) applyGainSmooth (micMon, n, monSmoothGain, g);   // same fader / mute for the monitor
         applyGainSmooth (stripBuf[s], n, st.smoothGain, g);
         st.meter.feed (stripBuf[s], n);

@@ -63,6 +63,10 @@ int runSelfTest (const String& flpPath, const File& logFile)
 {
     // VoxDeck.exe --selftest bridge <log>   ("bridge-ui" also opens the plugin's own window for a moment)
     if (flpPath.equalsIgnoreCase ("bridge") || flpPath.equalsIgnoreCase ("bridge-ui")) return runBridgeSelfTest (logFile, flpPath.endsWithIgnoreCase ("-ui"));
+    if (flpPath == "vx") return runVxSelfTest (logFile);
+    if (flpPath == "vxsnap") return runVxSnapshots (logFile);
+    if (flpPath == "plugins") return runPluginScanTest (logFile);
+    if (flpPath == "micpresets") return runMicPresetsTest (logFile);
     StringArray log;
     auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
 

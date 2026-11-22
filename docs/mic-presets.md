@@ -81,3 +81,29 @@ Values are starting points; calibration then adjusts thresholds/makeup. EQ notat
 - Gate/expander doesn't chop: a decaying test tone shows no hard on/off steps.
 - Every preset has a one-line description and its variants; presets ship as `.voxpreset` files in the library under "Starter: <Brand> <Model>".
 - Final human ear check: the user (and the friend with the TLM) A/B on their own voices with level-matched Compare; tweak and freeze.
+
+## 5. Implementation notes and corrections (branch claude/fx-suite-807199)
+
+Where the shipped presets differ from the text above, and why. Code: `Source/MicStarters.*`, the gate: `--selftest micpresets "<folder>"` (results and plots in `docs/mic-presets/`).
+
+**Corrections**
+- **Denoise latency is 30 ms, not 10 ms.** RNNoise 0.2 applies its gains one frame late (look-ahead), on top of the 10 ms framing, so a frame comes back after two frames plus buffering (1440 samples at 48 kHz, measured and reported). The A1 monitor tap sits before the first slot with latency, so you never hear yourself late; Discord gets the 30 ms. That's why denoise stays limited to Noisy room and the USB / room-mic rows.
+- **Limiter: 1.5 ms lookahead + 4x true-peak detection, sample ceiling -1.3 dBFS.** With zero lookahead, instant gain changes made inter-sample overs of up to +3 dBTP on the test voice. Lookahead (B1 only, since the A1 monitor taps before it) plus a 4x windowed-sinc peak detector (8 samples) plus a 0.3 dB margin give a measured <= -1.0 dBTP on every preset. Principle 7 ("zero added latency") still holds for what you hear; Discord gets +1.7 ms.
+- **An inaudible 18 kHz high cut (12 dB/oct) in Trim + HPF.** Nothing in a voice above 18 kHz matters for Discord (its voice codec drops it anyway), and removing near-Nyquist energy is what lets the limiter hold the true peak instead of guessing.
+- **Low-mid (proximity) norms are per family, from the long-term average speech spectrum**: 100-250 Hz sits about 5-6 dB under 250 Hz-2 kHz far-field, and close-mic proximity effect raises it. Norms: close dynamics -3 dB, RE20/RE320 (Variable-D, little proximity effect) -4, large condensers at 15-20 cm -5, AT2020 family (thin) -6, USB -4, headsets -10. Calibration adds the extra cut when the voice is more than 3 dB over the norm.
+- **HyperX QuadCast / QuadCast S / SoloCast** take sound from the front (logo side). The tip says so, and adds "not the top": the top is the tap-to-mute pad, which people talk into by mistake.
+- **Shure MV7**: the extra tip is to switch off Auto Level and the built-in EQ / limiter in the MOTIV app (over USB), otherwise two compressors fight. **Rode PodMic USB**: switch off the APHEX processing in RODE Central / UNIFY for the same reason. **RE20 / RE320**: bass roll-off off, flat (vocal) curve, not the kick-drum curve.
+
+**How the variant rules are applied** (the table gives one ratio per mic)
+- Compressor: Natural = table - 0.5 (never under 2.5:1), Broadcast = table + 0.5 (at most 4:1), Noisy room = Natural. Attack table +3 ms (Natural) / -2 ms (Broadcast), release +20 / -20 ms. RMS detection, 6 dB knee, sidechain HPF 100 Hz.
+- Calibration's GR target: 4.5 dB (Natural, Noisy room) and 6 dB (Broadcast). With exactly 4 dB, a heavily denoised headset landed at 2.8 dB on unseen speech (outside the 3-7 dB gate); 4.5 is still "about 4" and inaudible.
+- De-esser strength (light 1 ... firm 4): range = 2.5 + 1.4 x strength dB (light about 4 dB, medium 5.3, firm 8). Natural = table - 0.5 step, Broadcast = +1 step. Calibration aims the 95th percentile of its reduction at 3 + 0.75 x strength dB.
+- Expander: 1:2 (Natural, Broadcast), 1:2.5 (Noisy room), +0.5 for the "expander firm" rows. Range 10 dB / 14 dB, +3 for firm (at most 15). Hysteresis 3 dB, hold 60 ms, release 220 ms, sidechain HPF 120 Hz. Threshold = 7 dB over the floor the expander actually sees (after denoise), and at least 15 dB under the speech level.
+- Denoise: light = 45 %, medium = 70 %, Noisy room raises it one step (strong = 85 %). Breaths kept at 40 %.
+- Broadcast "optional slow leveler": a VX Comp (1.5:1, 60 / 900 ms) that is in the chain but switched off.
+- "Only if harsh / thin" bands (TLM 103 3.2 kHz, AT2020 3.5 kHz, LCT 440 body shelf) start off; calibration switches them on when 2.5-5 kHz is 4 dB over the family norm, or the low-mids are 4 dB under it.
+- Loudness makeup is on the Presence EQ's output (after the de-esser, so the de-ess calibration doesn't move), and the input trim (only when the mic is too quiet, at most +12 dB) on the first EQ.
+
+**Library format**: the fst-presets branch's `.voxpreset` (`<VoxPreset version="1" name="Starter: Shure SM7B - Natural" ...><MicChain><Slot kind="vx.eq" ...><State>`), plus `starter`, `mic`, `variant`, `description`, `tip` attributes. File names can't hold ":", so the files are `Starter - Shure SM7B - Natural.voxpreset`. `MicStarters::installStarters(dir)` writes all 90; they're also committed in `Resources/mic-starters`.
+
+**APIs for the wizard** (`MicStarters.h`, `MicStartersUi.h`): `mics()`, `findMic("sm7b")`, `build / apply (chain, mic, variant)`, `Recorder` (captures the MIC chain's dry input), `calibrate (chain, silence, speech, rate, variant)` -> `Calibration` (measurements, advice, settings, level-matched before / after clips), `applyCalibration`, `compareFor (chain).setBypassed()`, `showCalibrate (...)` (the dialog), `toVoxPreset / installStarters`, `integratedLufs / shortTermLufsMedian / truePeakDb`.

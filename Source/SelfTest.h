@@ -21,3 +21,9 @@ int runExtrasTest (const juce::File& logFile);
 // VoxDeck.exe --controltest "<log>" [--serve <seconds>]: action registry, MIDI learn / dispatch, the local WebSocket API
 int runControlTest (const juce::File& logFile, int serveSeconds = 0);
 bool runControlChecks (const std::function<void (const juce::String&)>& out, int serveSeconds = 0);   // also run at the end of --selftest
+
+// VX suite + plugin manager (VxSelfTest.cpp): --selftest vx <log> | vxsnap <dir> | plugins <log>
+int runVxSelfTest (const juce::File& logFile);
+int runVxSnapshots (const juce::File& dir);
+int runPluginScanTest (const juce::File& logFile);
+int runMicPresetsTest (const juce::File& folder);   // --selftest micpresets <folder> (MicStartersTest.cpp)

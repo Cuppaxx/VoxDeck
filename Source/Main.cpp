@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "MainComponent.h"
 #include "SelfTest.h"
+#include "PluginManager.h"
 #include "Style.h"
 #include "Anim.h"
 #include "CrashHandler.h"
@@ -355,12 +356,29 @@ public:
         // a second normal launch hands over to the running copy (JUCE messages it, anotherInstanceStarted brings the window
         // forward). We're the foreground process here, so let the running copy take the focus (ASFW_ANY).
         AllowSetForegroundWindow ((unsigned long) -1);
-        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest")
+        return cmd.contains ("--scan-plugin") || cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest")
             || cmd.contains ("--tone") || cmd.contains ("--apptest") || cmd.contains ("--extrastest") || cmd.contains ("--controltest") || cmd.contains ("--snapshot-guide");
     }
 
     void initialise (const juce::String& cmd) override
     {
+        if (cmd.contains ("--scan-plugin"))
+        {
+            // child process of the plugin scanner: describe one file, write the result, exit (a crash only ends this process)
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            args.trim(); args.removeEmptyStrings();
+            for (auto& a : args) a = a.unquoted();
+            const int i = args.indexOf ("--scan-plugin");
+            const juce::String path = args[i + 1];
+            const juce::File out (args[i + 2]);
+            // once the message loop runs (some plugins post messages while they load)
+            juce::MessageManager::callAsync ([this, path, out]
+            {
+                setApplicationReturnValue (PluginManager::runScanChild (path, out));
+                quit();
+            });
+            return;
+        }
         {
             // crash dumps (test runs write theirs next to their log, never into the real folder)
             const bool test = moreThanOneInstanceAllowed();

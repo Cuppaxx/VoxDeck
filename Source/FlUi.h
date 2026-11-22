@@ -155,6 +155,7 @@ public:
 
     // clip editing (also used by the clip settings window)
     std::function<void (const juce::File&)> onOpenInPlayArea;
+    std::function<void (const juce::File&)> onVocode;   // "Vocode to this" (VX Vocode on MIC)
     std::function<void (const juce::File&)> onAddToRack, onClipSelected;   // workspace links
     int lastOpenedClip = -1;                    // which clip "Open in Play Area" came from (for SEND BACK)
     juce::File highlightFile;                   // the channel selected in the rack: its clips light up
