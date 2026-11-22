@@ -427,12 +427,17 @@ public:
                         mc.getPlaylist().changed();
                         mc.engine.playlist.setPositionBeats (5.5);
                     }
-                    if (mixer == "folded") mc.setPanel (ToolbarComp::PanelMixer, false);
+                    mc.setDeckOpen (mixer != "folded");
                     if (noBrowser) mc.setPanel (ToolbarComp::PanelBrowser, false);
-                    if (noFx) mc.setPanel (ToolbarComp::PanelFx, false);
+                    juce::ignoreUnused (noFx);
                     // panes: playlist is always there; rack docks beside it, the Play Area drawer slides up from the bottom
-                    if (view == "rack" || view == "all") { mc.openPane (ToolbarComp::ViewRack); mc.getBoard().setRackView (true); mc.getBoard().demoPlaying(); }
-                    else if (view == "pads") { mc.openPane (ToolbarComp::ViewRack); mc.getBoard().setRackView (false); mc.getBoard().demoPlaying(); }
+                    // modes: --view arrange|playlist|board|rack|pads|playarea|all|mix|fx
+                    if (view == "mix") mc.setMode (ToolbarComp::ModeMix);
+                    else if (view == "fx") mc.setMode (ToolbarComp::ModeFx);
+                    else if (view == "board" || view == "rack" || view == "pads" || view == "playarea") mc.setMode (ToolbarComp::ModeBoard);
+                    else mc.setMode (ToolbarComp::ModeArrange);
+                    if (view == "rack" || view == "board" || view == "all") { mc.getBoard().setRackView (true); mc.getBoard().demoPlaying(); }
+                    else if (view == "pads") { mc.getBoard().setRackView (false); mc.getBoard().demoPlaying(); }
                     if (view == "playarea" || view == "all") mc.openPane (ToolbarComp::ViewPlayArea);
                     mc.settleLayout();
                 });

@@ -171,42 +171,40 @@ ToolbarComp::ToolbarComp (Engine& e) : engine (e)
     hint.setMinimumHorizontalScale (0.6f);
     addAndMakeVisible (hint);
 
-    const char* viewNames[] = { "PLAYLIST", "CHANNEL RACK", "PLAY AREA" };
-    const char* viewTips[] = { "Playlist - drag music and sounds onto the timeline (F5)", "Channel rack - your sounds, FL style (F6)", "Play Area - sampler + typing keyboard (F7)" };
-    const char* panelNames[] = { "BROWSER", "MIXER", "FX" };
-    const char* panelTips[] = { "Show / hide the browser (Alt+F8)", "Expand / fold the mixer (F9)", "Show / hide the mixer inserts (FX chains)" };
-    for (int i = 0; i < 3; ++i)
+    const char* modeNames[] = { "MIX", "BOARD", "ARRANGE", "FX" };
+    const char* modeTips[] = { "# MIX  (F9)\nThe full mixer with the FX inserts below it.",
+                               "# BOARD  (F6)\nYour sounds as pads or channel rows, with the Play Area drawer.",
+                               "# ARRANGE  (F5)\nThe playlist with the channel rack docked beside it.",
+                               "# FX  (F8)\nThe mic and sounds insert chains, full size." };
+    for (int i = 0; i < NumModes; ++i)
     {
-        views[i].setButtonText (viewNames[i]);
-        views[i].setTooltip (viewTips[i]);
+        views[i].setButtonText (modeNames[i]);
+        views[i].setTooltip (modeTips[i]);
         views[i].getProperties().set ("tab", true);
         views[i].setColour (TextButton::buttonOnColourId, Theme::accent);
         views[i].onClick = [this, i] { if (onView) onView (i); };
         addAndMakeVisible (views[i]);
+    }
+    const char* panelNames[] = { "BROWSER", "PLAY AREA" };
+    const char* panelTips[] = { "# BROWSER  (Alt+F8)\nYour sounds, recordings and folders, in every mode.",
+                                "# PLAY AREA  (F7)\nThe sampler drawer under BOARD and ARRANGE." };
+    for (int i = 0; i < 2; ++i)
+    {
         panels[i].setButtonText (panelNames[i]);
         panels[i].setTooltip (panelTips[i]);
-        panels[i].getProperties().set ("pill", true);
         panels[i].setColour (TextButton::buttonOnColourId, Theme::accent.withSaturation (0.35f).darker (0.1f));
         panels[i].onClick = [this, i] { if (onPanelToggle) onPanelToggle (i); };
         addAndMakeVisible (panels[i]);
     }
 }
 
-void ToolbarComp::setPanes (bool pl, bool rk, bool pa)
+void ToolbarComp::setModeState (int mode, bool browser, bool drawer)
 {
-    views[ViewPlaylist].setToggleState (pl, dontSendNotification);
-    views[ViewRack].setToggleState (rk, dontSendNotification);
-    views[ViewPlayArea].setToggleState (pa, dontSendNotification);
-}
-
-void ToolbarComp::setViewState (int view, bool browser, bool mixer, bool fx)
-{
-    for (int i = 0; i < 3; ++i) views[i].setToggleState (i == view, dontSendNotification);
+    for (int i = 0; i < NumModes; ++i) views[i].setToggleState (i == mode, dontSendNotification);
     panels[PanelBrowser].setToggleState (browser, dontSendNotification);
-    panels[PanelMixer].setToggleState (mixer, dontSendNotification);
-    panels[PanelFx].setToggleState (fx, dontSendNotification);
+    panels[PanelDrawer].setToggleState (drawer, dontSendNotification);
+    panels[PanelDrawer].setEnabled (mode == ModeBoard || mode == ModeArrange);
 }
-
 void ToolbarComp::setHint (const String& s)
 {
     if (hint.getText() != s) hint.setText (s, dontSendNotification);
@@ -316,11 +314,12 @@ void ToolbarComp::resized()
     cpuArea = r.removeFromLeft (narrow ? 100 : 118); r.removeFromLeft (8);
 
     // window buttons on the right, hint bar takes what's left
-    const int vw = narrow ? 76 : 100, pw = narrow ? 56 : 70;
-    for (int i = 2; i >= 0; --i) { panels[i].setBounds (r.removeFromRight (pw)); r.removeFromRight (2); }
-    r.removeFromRight (8);
-    views[1].setButtonText (narrow ? "RACK" : "CHANNEL RACK");
-    for (int i = 2; i >= 0; --i) { views[i].setBounds (r.removeFromRight (vw)); r.removeFromRight (2); }
+    // right: the sidebar / drawer toggles, then the mode switcher (one coherent group of tabs)
+    const int vw = narrow ? 70 : 86, pw = narrow ? 74 : 88;
+    for (int i = 1; i >= 0; --i) { panels[i].setBounds (r.removeFromRight (pw)); r.removeFromRight (2); }
+    panels[PanelDrawer].setButtonText (narrow ? "PLAY" : "PLAY AREA");
+    r.removeFromRight (10);
+    for (int i = NumModes - 1; i >= 0; --i) { views[i].setBounds (r.removeFromRight (vw)); r.removeFromRight (1); }
     r.removeFromRight (8);
     hint.setBounds (r);
 }

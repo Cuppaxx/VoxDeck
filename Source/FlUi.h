@@ -37,8 +37,11 @@ public:
 class ToolbarComp : public juce::Component, public juce::TooltipClient
 {
 public:
-    enum View { ViewPlaylist = 0, ViewRack, ViewPlayArea };
-    enum Panel { PanelBrowser = 0, PanelMixer, PanelFx };
+    // One workspace, four modes (see docs/ui-architecture.md). The mixer deck sits above all of them.
+    enum Mode { ModeMix = 0, ModeBoard, ModeArrange, ModeFx, NumModes };
+    enum Panel { PanelBrowser = 0, PanelDrawer };
+    // older names, still used by tests and links between panes
+    enum View { ViewPlaylist = ModeArrange, ViewRack = ModeBoard, ViewPlayArea = 100 };
 
     explicit ToolbarComp (Engine&);
     void mouseDown (const juce::MouseEvent&) override;
@@ -46,8 +49,7 @@ public:
     void resized() override;
     void tick();                                   // ~30 Hz from MainComponent
     void setHint (const juce::String&);
-    void setViewState (int view, bool browser, bool mixer, bool fx);
-    void setPanes (bool playlist, bool rack, bool playArea);   // view keys light up for every open pane
+    void setModeState (int mode, bool browser, bool drawer);   // mode tab lit, sidebar / drawer keys
 
     std::function<void()> onPlay, onStop, onMenu;
     std::function<void (bool)> onRecArm, onPatternMode;
@@ -61,7 +63,7 @@ public:
 
     LogoButton menuBtn;
     juce::TextButton play, stop, rec, pat { "PAT" }, song { "SONG" }, tap { "TAP" }, metro { "METRO" };
-    juce::TextButton views[3], panels[3];
+    juce::TextButton views[NumModes], panels[2];
 private:
     Engine& engine;
     LcdDisplay bpm, time;

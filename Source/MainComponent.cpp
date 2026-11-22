@@ -3060,11 +3060,10 @@ MainComponent::MainComponent()
     };
     toolbar.onPatternMode = [this] (bool p) { engine.playlist.setPatternMode (p); };
     toolbar.onBpmChanged = [this] (double b) { setBpm (b); };
-    toolbar.onView = [this] (int v) { showView (v); };
+    toolbar.onView = [this] (int v) { setMode (v); };
     toolbar.onPanelToggle = [this] (int p)
     {
-        const bool now = p == ToolbarComp::PanelBrowser ? browserOn : p == ToolbarComp::PanelMixer ? mixerOn : fxOn;
-        setPanel (p, ! now);
+        setPanel (p, ! (p == ToolbarComp::PanelBrowser ? browserOn : drawerOn));
     };
 
     // ---- Voicemeeter mixer (top) + its folded version
@@ -3077,7 +3076,10 @@ MainComponent::MainComponent()
     hwOut->onMeasureLatency = [this] { openLatencyMeter(); };
     addAndMakeVisible (*hwOut);
     addChildComponent (miniMixer);
-    miniMixer.onExpand = [this] { setPanel (ToolbarComp::PanelMixer, true); };
+    miniMixer.onExpand = [this] { setDeckOpen (true); };
+    foldDeck.setTooltip ("Fold the mixer deck into a thin bar (MIX mode always shows it)");
+    foldDeck.onClick = [this] { setDeckOpen (false); };
+    addChildComponent (foldDeck);
 
     // ---- workspace: browser | playlist / rack / play area | mixer inserts
     addAndMakeVisible (browser);
@@ -3087,6 +3089,8 @@ MainComponent::MainComponent()
     addChildComponent (playArea);
     addAndMakeVisible (chain);
     chain.onSelectStrip = [this] (int s) { selectFx (s); };
+    addChildComponent (chain2);
+    chain2.setFixed (true);
     rackSplit = std::make_unique<SplitBar> (true);
     drawerSplit = std::make_unique<SplitBar> (false);
     addChildComponent (*rackSplit);
@@ -3269,7 +3273,7 @@ void MainComponent::selectFx (int s)
         const bool sel = i == fxStrip;
         if (strips[i]->selected != sel) { strips[i]->selected = sel; strips[i]->repaint(); }
     }
-    if (! fxOn) setPanel (ToolbarComp::PanelFx, true);
+    if (! fxOn) setMode (ToolbarComp::ModeFx);
 }
 
 void MainComponent::refreshAll()
@@ -3280,47 +3284,97 @@ void MainComponent::refreshAll()
 }
 
 //==============================================================================
+// One workspace, four modes. The mixer deck sits above them (always open in MIX, foldable elsewhere); the
+// browser is a sidebar shared by all modes; the Play Area is a drawer in BOARD and ARRANGE. See docs/ui-architecture.md.
+void MainComponent::applyMode()
+{
+    mixerOn = mode == ToolbarComp::ModeMix || deckOpen;
+    fxOn = mode == ToolbarComp::ModeMix || mode == ToolbarComp::ModeFx;
+    plOn = mode == ToolbarComp::ModeArrange;
+    rackOn = mode == ToolbarComp::ModeBoard || mode == ToolbarComp::ModeArrange;
+    drawerOn = (mode == ToolbarComp::ModeBoard || mode == ToolbarComp::ModeArrange) && drawerWanted;
+    if (! Animator::get().enabled) drawerShown = drawerOn ? 1.0f : 0.0f;
+    // FX shows MIC and SOUNDS as two fixed panels; elsewhere one panel with the MIC / SOUNDS tabs
+    if (mode == ToolbarComp::ModeFx)
+    {
+        if (! fxPanelsSet)
+        {
+            chain.setChain (&engine.micChain, "MIC FX CHAIN");
+            chain2.setChain (&engine.soundsChain, "SOUNDS FX CHAIN");
+            fxPanelsSet = true;
+        }
+        chain.setFixed (true);
+    }
+    else
+    {
+        if (fxPanelsSet) { chain2.setChain (nullptr, {}); fxPanelsSet = false; }
+        chain.setFixed (false);
+    }
+    toolbar.setModeState (mode, browserOn, drawerOn);
+    resized();
+    repaint();
+}
+
+void MainComponent::setMode (int m)
+{
+    m = jlimit (0, (int) ToolbarComp::NumModes - 1, m);
+    const bool changed = m != mode;
+    mode = m;
+    applyMode();
+    if (changed)
+    {
+        // the primary area of the new mode fades in; nothing else jumps
+        Component* primary = mode == ToolbarComp::ModeArrange ? (Component*) &playlist : mode == ToolbarComp::ModeBoard ? (Component*) &board : (Component*) &chain;
+        Animator::get().fadeIn (*primary, 170);
+        if (mode == ToolbarComp::ModeMix) { for (auto* s : strips) Animator::get().fadeIn (*s, 200); for (auto* b : buses) Animator::get().fadeIn (*b, 200); }
+    }
+    if (mode == ToolbarComp::ModeArrange) playlist.grabKeyboardFocus();
+    saveUiState();
+}
+
+void MainComponent::setDeckOpen (bool open)
+{
+    deckOpen = open;
+    if (mode == ToolbarComp::ModeMix && ! open) mode = ToolbarComp::ModeArrange;   // folding the deck leaves MIX
+    applyMode();
+    if (mixerOn) { for (auto* s : strips) Animator::get().fadeIn (*s, 200); for (auto* b : buses) Animator::get().fadeIn (*b, 200); if (hwOut) Animator::get().fadeIn (*hwOut, 200); }
+    else Animator::get().fadeIn (miniMixer, 160);
+}
+
 void MainComponent::openPane (int v)
 {
-    if (v == ToolbarComp::ViewPlaylist && ! plOn) showView (v);
-    else if (v == ToolbarComp::ViewRack && ! rackOn) showView (v);
-    else if (v == ToolbarComp::ViewPlayArea && ! drawerOn) showView (v);
+    // links between panes ("Open in Play Area", "Add to the playlist"...) make sure the target is showing
+    if (v == ToolbarComp::ViewPlaylist) { if (mode != ToolbarComp::ModeArrange) setMode (ToolbarComp::ModeArrange); }
+    else if (v == ToolbarComp::ViewRack) { if (! rackOn) setMode (ToolbarComp::ModeBoard); }
+    else if (v == ToolbarComp::ViewPlayArea)
+    {
+        if (mode != ToolbarComp::ModeBoard && mode != ToolbarComp::ModeArrange) mode = ToolbarComp::ModeBoard;
+        drawerWanted = true;
+        applyMode();
+    }
 }
 
 void MainComponent::showView (int v)
 {
-    // F5 / F6 / F7 and the view keys toggle panes; the playlist stays in the middle
-    if (v == ToolbarComp::ViewPlaylist) plOn = ! plOn;
-    else if (v == ToolbarComp::ViewRack) { rackOn = ! rackOn; if (rackOn) { board.setVisible (true); Animator::get().fadeIn (board, 170); } }
-    else drawerOn = ! drawerOn;
-    if (! plOn && ! rackOn && ! drawerOn) plOn = true;
-    if (v == ToolbarComp::ViewPlaylist && plOn) { playlist.setVisible (true); Animator::get().fadeIn (playlist, 170); }
-    if (! Animator::get().enabled) drawerShown = drawerOn ? 1.0f : 0.0f;
-    centerView = v;
-    resized();
-    toolbar.setViewState (centerView, browserOn, mixerOn, fxOn);
-    toolbar.setPanes (plOn, rackOn, drawerOn);
-    if (plOn) playlist.grabKeyboardFocus();
+    // kept for older callers: a "view" is now a mode (or the Play Area drawer)
+    if (v == ToolbarComp::ViewPlayArea) { drawerWanted = ! drawerOn; if (mode != ToolbarComp::ModeBoard && mode != ToolbarComp::ModeArrange) mode = ToolbarComp::ModeBoard; applyMode(); }
+    else setMode (v);
 }
-
 
 void MainComponent::setPanel (int p, bool on)
 {
-    if (p == ToolbarComp::PanelBrowser) browserOn = on;
-    else if (p == ToolbarComp::PanelMixer) mixerOn = on;
-    else fxOn = on;
-    toolbar.setViewState (centerView, browserOn, mixerOn, fxOn);
-    resized();
-    repaint();
-    if (p == ToolbarComp::PanelMixer)
+    if (p == ToolbarComp::PanelBrowser)
     {
-        if (on) { for (auto* s : strips) Animator::get().fadeIn (*s, 200); for (auto* b : buses) Animator::get().fadeIn (*b, 200); if (hwOut) Animator::get().fadeIn (*hwOut, 200); }
-        else Animator::get().fadeIn (miniMixer, 160);
+        browserOn = on;
+        applyMode();
+        if (on) Animator::get().fadeIn (browser, 160);
     }
-    else if (p == ToolbarComp::PanelBrowser && on) Animator::get().fadeIn (browser, 160);
-    else if (on) Animator::get().fadeIn (chain, 160);
+    else   // the Play Area drawer
+    {
+        drawerWanted = on;
+        applyMode();
+    }
 }
-
 void MainComponent::openPadInPlayArea (int uid)
 {
     if (auto* p = engine.soundboard.find (uid))
@@ -3411,11 +3465,12 @@ bool MainComponent::keyPressed (const KeyPress& k)
 {
     if (dynamic_cast<TextEditor*> (Component::getCurrentlyFocusedComponent()) != nullptr) return false;
     if (k == KeyPress::spaceKey) { if (engine.playlist.isPlaying()) stopTransport(); else togglePlay(); return true; }
-    if (k == KeyPress::F5Key) { showView (ToolbarComp::ViewPlaylist); return true; }
-    if (k == KeyPress::F6Key) { showView (ToolbarComp::ViewRack); return true; }
-    if (k == KeyPress::F7Key) { showView (ToolbarComp::ViewPlayArea); return true; }
-    if (k == KeyPress::F9Key) { setPanel (ToolbarComp::PanelMixer, ! mixerOn); return true; }
     if (k.getKeyCode() == KeyPress::F8Key && k.getModifiers().isAltDown()) { setPanel (ToolbarComp::PanelBrowser, ! browserOn); return true; }
+    if (k == KeyPress::F5Key) { setMode (ToolbarComp::ModeArrange); return true; }
+    if (k == KeyPress::F6Key) { setMode (ToolbarComp::ModeBoard); return true; }
+    if (k == KeyPress::F7Key) { showView (ToolbarComp::ViewPlayArea); return true; }
+    if (k == KeyPress::F8Key) { setMode (ToolbarComp::ModeFx); return true; }
+    if (k == KeyPress::F9Key) { setMode (mode == ToolbarComp::ModeMix ? ToolbarComp::ModeArrange : ToolbarComp::ModeMix); return true; }
     if (k == KeyPress ('s', ModifierKeys::ctrlModifier, 0)) { engine.save(); toolbar.setHint ("Saved"); return true; }
     // playlist edit keys work even when the playlist doesn't have focus
     if (plOn && playlist.isVisible() && playlist.keyPressed (k)) return true;
@@ -4034,6 +4089,9 @@ void MainComponent::saveUiState()
 {
     auto x = std::make_unique<XmlElement> ("UI");
     x->setAttribute ("view", centerView);
+    x->setAttribute ("mode", mode);
+    x->setAttribute ("deck", deckOpen);
+    x->setAttribute ("drawer", drawerWanted);
     x->setAttribute ("panes", String (plOn ? "1" : "0") + (rackOn ? "1" : "0") + (drawerOn ? "1" : "0"));
     x->setAttribute ("rackW", rackW);
     x->setAttribute ("drawerH", drawerH);
@@ -4080,6 +4138,18 @@ void MainComponent::loadUiState()
         mixerOn = x->getBoolAttribute ("mixer", mixerOn);
         fxOn = x->getBoolAttribute ("fx", fxOn);
         board.setRackView (x->getBoolAttribute ("rack", true));
+        if (x->hasAttribute ("mode"))
+        {
+            mode = jlimit (0, (int) ToolbarComp::NumModes - 1, x->getIntAttribute ("mode", ToolbarComp::ModeArrange));
+            deckOpen = x->getBoolAttribute ("deck", false);
+            drawerWanted = x->getBoolAttribute ("drawer", false);
+        }
+        else   // from the pane layout of older builds
+        {
+            mode = (! plOn && (rackOn || drawerOn)) ? ToolbarComp::ModeBoard : ToolbarComp::ModeArrange;
+            deckOpen = mixerOn;
+            drawerWanted = drawerOn;
+        }
         playlist.pxPerBeat = jlimit (2.0, 200.0, x->getDoubleAttribute ("zoom", playlist.pxPerBeat));
         playlist.trackH = jlimit (24, 120, x->getIntAttribute ("trackH", playlist.trackH));
         engine.showIntro = x->getBoolAttribute ("intro", true);
@@ -4093,10 +4163,9 @@ void MainComponent::loadUiState()
         engine.metroOnlyRec = x->getBoolAttribute ("metroOnlyRec", false);
     }
     Animator::get().enabled = ! engine.reduceAnimations;
-    if (! plOn && ! rackOn && ! drawerOn) plOn = true;
+    if (engine.uiState == nullptr) { mode = ToolbarComp::ModeMix; deckOpen = true; }   // first run: start on the mixer
+    applyMode();
     drawerShown = drawerOn ? 1.0f : 0.0f;
-    toolbar.setViewState (centerView, browserOn, mixerOn, fxOn);
-    toolbar.setPanes (plOn, rackOn, drawerOn);
     resized();
 }
 
@@ -4168,6 +4237,7 @@ void MainComponent::timerCallback()
     if (board.isVisible()) board.tick();
     if (playlist.isVisible()) playlist.tick();
     if (chain.isVisible()) chain.tick();
+    if (chain2.isVisible()) chain2.tick();
     if (browser.isVisible()) browser.tick();
     static int n = 0;
     if (++n % 4 == 0) updateHint();
@@ -4217,7 +4287,9 @@ void MainComponent::resized()
     if (mixerOn)
     {
         // ---- top row, Voicemeeter order: HARDWARE INPUT | VIRTUAL INPUTS | HARDWARE OUT
-        auto topRow = r.removeFromTop (jlimit (262, 330, (int) ((getHeight() - 46) * 0.34f)));
+        // MIX gives the deck room to breathe; elsewhere it's compact above the workspace
+        const bool mixMode = mode == ToolbarComp::ModeMix;
+        auto topRow = r.removeFromTop (mixMode ? jlimit (262, 440, (int) ((getHeight() - 46) * 0.46f)) : jlimit (262, 330, (int) ((getHeight() - 46) * 0.34f)));
         const int pad = 6, titleH = 20, gap = 4, minOut = 250;
         const int stripsAvail = topRow.getWidth() - minOut - 10 - 10 - 4 * pad - 4 * gap;
         const int unit = jlimit (88, 136, stripsAvail / 6);
@@ -4239,10 +4311,13 @@ void MainComponent::resized()
         auto in = masterSection.reduced (pad, 0).withTrimmedTop (titleH - 2).withTrimmedBottom (pad - 2);
         const int bw = (in.getWidth() - 3 * gap) / NumBuses;
         for (int b = 0; b < NumBuses; ++b) { buses[b]->setBounds (in.removeFromLeft (bw)); in.removeFromLeft (gap); }
+        foldDeck.setVisible (! mixMode);
+        foldDeck.setBounds (masterSection.getRight() - 84, masterSection.getY() + 1, 78, 18);
     }
     else
     {
         hwInSection = virtInSection = masterSection = {};
+        foldDeck.setVisible (false);
         miniMixer.setBounds (r.removeFromTop (36));
     }
 
@@ -4251,8 +4326,24 @@ void MainComponent::resized()
     r.removeFromBottom (8);
     browser.setVisible (browserOn);
     chain.setVisible (fxOn);
+    chain2.setVisible (false);
     if (browserOn) { browser.setBounds (r.removeFromLeft (jlimit (200, 280, getWidth() / 6))); r.removeFromLeft (4); }
-    if (fxOn) { chain.setBounds (r.removeFromRight (jlimit (300, 400, getWidth() / 4))); r.removeFromRight (4); }
+    if (mode == ToolbarComp::ModeMix || mode == ToolbarComp::ModeFx)
+    {
+        // MIX: the inserts under the deck; FX: the inserts full size. One primary area, nothing else.
+        const bool fxMode = mode == ToolbarComp::ModeFx;
+        chain2.setVisible (fxMode);
+        if (fxMode)
+        {
+            // both inserts full size, side by side
+            chain2.setBounds (r.removeFromRight (r.getWidth() / 2 - 2));
+            r.removeFromRight (4);
+        }
+        chain.setBounds (r);
+        board.setVisible (false); playlist.setVisible (false); playArea.setVisible (false);
+        rackSplit->setVisible (false); drawerSplit->setVisible (false);
+        return;
+    }
 
     // Play Area: a drawer along the bottom that slides open; on its own it takes the whole middle
     const bool topPanes = plOn || rackOn;

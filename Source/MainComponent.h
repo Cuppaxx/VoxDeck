@@ -172,6 +172,7 @@ public:
     ~ChainComp() override;
     void setChain (FxChain* c, const juce::String& title);
     std::function<void (int strip)> onSelectStrip;   // MIC / SOUNDS selector
+    void setFixed (bool f) { micSel.setVisible (! f); soundsSel.setVisible (! f); resized(); }   // FX mode: one chain per panel
     void paint (juce::Graphics&) override;
     void resized() override;
     void rebuild();
@@ -334,7 +335,7 @@ public:
     void showView (int view);                 // ToolbarComp::ViewPlaylist / ViewRack / ViewPlayArea
     void setPanel (int panel, bool on);       // ToolbarComp::PanelBrowser / PanelMixer / PanelFx
     void openPadInPlayArea (int uid);
-    void closeAllPluginWindows() { chain.closeAllWindows(); }
+    void closeAllPluginWindows() { chain.closeAllWindows(); chain2.closeAllWindows(); }
     void selectFx (int strip);
     bool keyPressed (const juce::KeyPress&) override;
     void togglePlay();
@@ -365,9 +366,15 @@ private:
     BrowserComp browser { engine };
     PlaylistComp playlist { engine };
     ChainComp chain { engine };
+    ChainComp chain2 { engine };   // FX mode: the SOUNDS insert next to the MIC one
+    bool fxPanelsSet = false;
     BoardComp board { engine };
     PlayAreaComp playArea { engine };
     int centerView = ToolbarComp::ViewPlaylist;   // last pane toggled (keyboard focus)
+    int mode = ToolbarComp::ModeArrange;           // MIX / BOARD / ARRANGE / FX
+    bool deckOpen = false, drawerWanted = false;   // the mixer deck unfolded outside MIX; Play Area drawer in BOARD / ARRANGE
+    juce::TextButton foldDeck { juce::CharPointer_UTF8 ("FOLD \xe2\x96\xb2") };
+    void applyMode();                              // derive panes from the mode and lay them out
     // FL-style workspace: playlist in the middle, channel rack docked beside it, Play Area as a bottom drawer
     bool plOn = true, rackOn = false, drawerOn = false;
     int rackW = 380, drawerH = 340;
@@ -376,6 +383,8 @@ private:
     std::unique_ptr<SplitBar> rackSplit, drawerSplit;
 public:
     void openPane (int v);       // make sure a pane is showing (Open in Play Area etc.)
+    void setMode (int m);
+    void setDeckOpen (bool);
     void settleLayout() { drawerShown = drawerOn ? 1.0f : 0.0f; resized(); }   // snapshots: skip the slide
 private:
     bool browserOn = true, fxOn = true, mixerOn = true;
