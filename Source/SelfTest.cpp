@@ -983,6 +983,8 @@ int runStressTest (const String& deviceName, const File& logFile, const StressOp
     engine.soundboard.stopAll();
     board.reset(); spectrum.reset();
     engine.micChain.clear(); engine.soundsChain.clear();
+    Engine::statusOverride = logFile.withFileExtension ("status.json");
+    engine.writeStatus (true);
     out ("STRESSTEST DONE");
     return 0;
 }

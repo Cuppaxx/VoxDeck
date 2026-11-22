@@ -1,4 +1,5 @@
 #include "Engine.h"
+std::size_t processPrivateBytes();   // ProcStats.cpp
 #include "EffectorLite.h"
 
 static constexpr int kMaxBlock = 8192;
@@ -235,6 +236,7 @@ juce::StringArray Engine::applyDevices()
     for (int a = 0; a < NumApps; ++a)
         if (devices.apps[a].on) appCapture[a].start (devices.apps[a].device);
 
+    lastDeviceProblems = problems;
     markDirty();
     return problems;
 }
@@ -334,6 +336,70 @@ juce::String Engine::glitchTooltip()
                  : bridgeCount > 0 ? "Bridges dipping? Try BUFFER > Gaming / safe."
                  : "All clean.");
     return t;
+}
+
+void Engine::writeStatus (bool force)
+{
+    if (statusOverride == juce::File() && (sessionOverride != juce::File() || safeOutputs || simulatedClock)) return;   // test modes don't touch the real status file
+    auto* o = new juce::DynamicObject();
+    juce::var root (o);
+    if (auto* app = juce::JUCEApplicationBase::getInstance()) o->setProperty ("version", app->getApplicationVersion());
+    o->setProperty ("type", devices.type);
+    o->setProperty ("asioDriver", devices.asioDriver);
+    o->setProperty ("asioActive", asioActive.load());
+    o->setProperty ("sampleRate", currentRate());
+    o->setProperty ("buffer", currentBlock());
+    o->setProperty ("safeMode", devices.safeMode);
+    o->setProperty ("monitorMode", juce::StringArray { "full", "zero-latency", "dry" }[juce::jlimit (0, 2, monitorMode.load())]);
+    o->setProperty ("lowLatencyPlugins", micChain.isLowLatency());
+    {
+        auto* d = new juce::DynamicObject();
+        int dx = -1; if (auto* dev = deviceManager.getCurrentAudioDevice()) dx = dev->getXRunCount();
+        d->setProperty ("driverXruns", dx);
+        d->setProperty ("overBudget", cbOverruns.load());
+        d->setProperty ("missedBlocks", cbLate.load());
+        for (auto& r : glitchRows()) d->setProperty (r.key, r.count);
+        const auto st = cbClock.stats();
+        auto* sp = new juce::DynamicObject();
+        sp->setProperty ("minMs", st.minMs); sp->setProperty ("avgMs", st.avgMs); sp->setProperty ("maxMs", st.maxMs); sp->setProperty ("p99Ms", st.p99Ms);
+        d->setProperty ("callbackSpacing", juce::var (sp));
+        o->setProperty ("dropouts", juce::var (d));
+    }
+    {
+        const auto L = latency();
+        auto* l = new juce::DynamicObject();
+        l->setProperty ("micToA1Ms", L.micToA1); l->setProperty ("micToB1Ms", L.micToB1); l->setProperty ("fxMs", L.fxChain);
+        l->setProperty ("bufferMs", L.block); l->setProperty ("driverMs", L.driver); l->setProperty ("bridgeB1Ms", L.bridgeB1);
+        if (L.worstPluginMs > 0) { l->setProperty ("worstPlugin", L.worstPlugin); l->setProperty ("worstPluginMs", L.worstPluginMs); }
+        o->setProperty ("latency", juce::var (l));
+    }
+    {
+        auto* dv = new juce::DynamicObject();
+        auto* main = deviceManager.getCurrentAudioDevice();
+        dv->setProperty ("main", main != nullptr ? main->getName() : juce::String());
+        dv->setProperty ("mainOpen", main != nullptr && main->isOpen());
+        dv->setProperty ("A1", outA1.isOpen() ? outA1.getName() : juce::String()); dv->setProperty ("A2", outA2.isOpen() ? outA2.getName() : juce::String());
+        dv->setProperty ("B1", outB1.isOpen() ? outB1.getName() : juce::String()); dv->setProperty ("B2", outB2.isOpen() ? outB2.getName() : juce::String());
+        dv->setProperty ("aux", auxIn.isOpen());
+        juce::Array<juce::var> apps; for (int a = 0; a < NumApps; ++a) apps.add (juce::var (appCapture[a].isRunning() ? strips[StripApp1 + a].label + ": " + appCapture[a].getStatus() : juce::String()));
+        dv->setProperty ("apps", apps);
+        juce::Array<juce::var> errs; for (auto& e : lastDeviceProblems) errs.add (e);
+        dv->setProperty ("errors", errs);
+        o->setProperty ("devices", juce::var (dv));
+    }
+    // CPU / memory change all the time: rounded, so an idle app doesn't count as "changed"
+    o->setProperty ("cpuPercent", juce::roundToInt (cpu() * 100.0f));
+    o->setProperty ("privateMB", (int) (processPrivateBytes() / (1024 * 1024) / 8) * 8);
+    const auto body = juce::JSON::toString (root);
+    const auto now = juce::Time::getMillisecondCounter();
+    // write when something changed; otherwise a heartbeat once a minute
+    if (! force && body == lastStatusBody && now - lastStatusWriteMs < 60000) return;
+    lastStatusBody = body;
+    lastStatusWriteMs = now;
+    o->setProperty ("written", juce::Time::getCurrentTime().toISO8601 (true));
+    auto f = statusOverride != juce::File() ? statusOverride : sessionFile().getSiblingFile ("status.json");
+    auto tmp = f.getSiblingFile ("status.tmp");
+    if (tmp.replaceWithText (juce::JSON::toString (root))) tmp.moveFileTo (f);
 }
 
 juce::String Engine::glitchSummary()
@@ -1051,6 +1117,7 @@ bool Engine::load()
 
 void Engine::timerCallback()
 {
+    if (++statusTick % 5 == 0) writeStatus();
     // only when something changed, and only once it's been quiet for 3 s (no periodic saves, no hitches)
     if (FxSlot::anyStateChanged.exchange (false)) markDirty();
     if (dirty.load() && juce::Time::getMillisecondCounter() - dirtyAtMs.load() > 3000) save();

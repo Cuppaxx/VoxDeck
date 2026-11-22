@@ -181,6 +181,9 @@ public:
     std::vector<GlitchRow> glitchRows();       // per source, counted since start or the last reset
     void resetGlitches();
     juce::String glitchTooltip();             // rich tooltip markup (see RichTip in MainComponent.cpp)
+    void writeStatus (bool force = false);     // %APPDATA%\VoxDeck\status.json for headless checks
+    static inline juce::File statusOverride;   // tests: write the status here instead (and allowed in test modes)
+    juce::StringArray lastDeviceProblems;
     int mainOutputLatency() const;      // device-reported, samples
     int mainInputLatency() const;
 
@@ -204,6 +207,7 @@ private:
     int arrangementBeatsPerBar = 4;
     juce::int64 lastCbTicks = 0;
     std::map<juce::String, int> glitchBase;   // message thread: counts at the last reset
+    juce::String lastStatusBody; juce::uint32 lastStatusWriteMs = 0; int statusTick = 0;
     double lastSpb = 24000.0, countInPos = 0.0; int countInDoneBeats = 0; bool countInRunning = false;
     void renderMetronome (double beatsBefore, double beatsAfter, int n);
     // LUFS (BS.1770 K-weighting) state
