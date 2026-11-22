@@ -372,8 +372,34 @@ VoxDeck isn't tied to one interface (AudioBox, Apollo, Focusrite, RME, MOTU...):
   - If ``session.xml`` is damaged, the last good copy (``session.bak.xml``, at most a minute old) is loaded instead.
 - **Export / import settings:** Menu > Export settings... writes everything (devices, mixer, pads, plugins with their states, layout, hotkeys) to a ``.voxdeck`` file. Import puts it back. Your current setup is kept as ``session.before-import.xml`` first.
 
-## Crashes
+## Storage (disk space)
 
+VoxDeck keeps its disk use small and bounded:
+
+- **Recordings are FLAC 24-bit by default.** That's lossless, about 3 MB a minute for your mic. Mono sources (your mic) are written mono.
+  - Sound settings > Recording format also offers WAV 24-bit (about 8 MB a minute mono) and OGG Vorbis (about 0.3 MB a minute).
+  - The format applies to REC takes, pad recordings, Play Area renders and CLIP THAT.
+- **CLIP THAT lives in RAM only**, in 16-bit:
+  - 30 s takes about 12 MB, 60 s about 23 MB, 120 s about 45 MB (with your Discord friends).
+  - Nothing touches the disk until you press CLIP.
+- **Runaway recording protection:**
+  - A take stops after 2 hours, or after 10 minutes of silence (Settings > Storage changes both).
+  - Under 5 GB free you get a warning; under 1 GB the take stops and its file is finished properly.
+- **Plugin data:** big plugin data (FL's Edison keeps its recording: 2.9 MB) lives compressed in `%APPDATA%\VoxDeck\blobs` and is stored only once. `session.xml` just points at it, and the session stays around 150 KB. Data nothing uses any more is removed.
+- **Menu > Storage...** shows what VoxDeck uses per category:
+  - recordings, clips, Play Area renders, pad recordings;
+  - plugin data, crash dumps, logs / backups, temp.
+- **Open folder and clean up:**
+  - Each category has OPEN FOLDER and CLEAN UP....
+  - Clean-up only moves what you tick to the Recycle Bin. Recordings are never deleted for you.
+- **Keep Recordings under X GB** is OFF by default. When on, it moves the oldest takes to the Recycle Bin, but never starred ones or ones a pad / the playlist uses.
+- **Housekeeping:**
+  - the newest 5 crash dumps;
+  - the newest 10 `session.before-*.xml` backups;
+  - logs rotated at 5 MB;
+  - VoxDeck's temp scratch cleared when it closes.
+
+## Crashes
 If VoxDeck ever crashes, it writes a minidump plus a short note (the reason and the stack) to `%APPDATA%\VoxDeck\crashes\`. Send those files along with a bug report.
 
 ## Files
