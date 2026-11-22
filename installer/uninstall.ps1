@@ -23,7 +23,7 @@ Get-Process VoxDeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -like
 }
 # the plugin bridge helpers (VoxDeckBridge32 / 64) end with VoxDeck; any left over would keep their exe locked
 Get-Process VoxDeckBridge32, VoxDeckBridge64 -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" } | ForEach-Object { $_.Kill() }
-foreach ($b in 'VoxDeckBridge32.exe', 'VoxDeckBridge64.exe') { Remove-Item (Join-Path $dest $b) -Force -ErrorAction SilentlyContinue }
+foreach ($b in 'VoxDeckBridge32.exe', 'VoxDeckBridge64.exe', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll') { Remove-Item (Join-Path $dest $b) -Force -ErrorAction SilentlyContinue }
 
 Remove-Item (Join-Path $Desktop 'VoxDeck.lnk') -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $Programs 'VoxDeck.lnk') -ErrorAction SilentlyContinue

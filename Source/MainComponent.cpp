@@ -4595,11 +4595,16 @@ namespace
                               "  ASIO is a trademark and software of Steinberg Media Technologies GmbH.\n\n"
                               "RNNoise 0.2 (Jean-Marc Valin, Xiph.Org Foundation, Mozilla, Amazon) - used by VX Denoise\n"
                               "  BSD 3-Clause licence. https://github.com/xiph/rnnoise (libs/rnnoise/COPYING)\n\n"
+                              "ONNX Runtime 1.30.0 (Microsoft) - runs the stem separator\n"
+                              "  MIT licence. https://github.com/microsoft/onnxruntime (libs/onnxruntime/LICENSE, ThirdPartyNotices.txt)\n\n"
+                              "HT-Demucs stem separation model (Meta AI Research; ONNX export by StemSplitio)\n"
+                              "  MIT licence. Not bundled: downloaded on first use, only after you agree,\n"
+                              "  from https://huggingface.co/StemSplitio/htdemucs-onnx\n\n"
                               "VST is a registered trademark of Steinberg Media Technologies GmbH.\n\n"
                               "Fonts\n"
                               "  VoxDeck draws with fonts that come with Windows (Bahnschrift, Tahoma, Segoe UI).\n"
                               "  No font files are bundled.\n\n"
-                              "Full licence texts are included in the source distribution (libs/*/LICENSE*, libs/rnnoise/COPYING).\n");
+                              "Full licence texts are included in the source distribution (libs/*/LICENSE*, libs/rnnoise/COPYING, libs/onnxruntime/ThirdPartyNotices.txt).\n");
             else
                 text.setText (systemText());
         }

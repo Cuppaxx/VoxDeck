@@ -131,7 +131,10 @@ target_sources(VoxDeck PRIVATE
     Source/MicStartersUi.cpp
     Source/MicStartersTest.cpp
     Source/VxSelfTest.cpp
-    Source/PluginManager.cpp)
+    Source/PluginManager.cpp
+    Source/Stems.cpp
+    Source/StemsUi.cpp
+    Source/StemsTest.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 
@@ -190,6 +193,17 @@ target_link_libraries(VoxDeck PRIVATE
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
+
+# ONNX Runtime 1.30.0 (Microsoft, MIT - libs/onnxruntime/LICENSE, ThirdPartyNotices.txt) for the stem separator (Source/Stems.cpp).
+# Delay-loaded: VoxDeck starts without the DLL, and Stems.cpp loads ours by full path before first use (System32 has an
+# older onnxruntime.dll for Windows ML). Both DLLs are copied next to VoxDeck.exe.
+set(VOXDECK_ORT "${CMAKE_CURRENT_SOURCE_DIR}/libs/onnxruntime")
+target_include_directories(VoxDeck PRIVATE "${VOXDECK_ORT}/include")
+target_link_libraries(VoxDeck PRIVATE "${VOXDECK_ORT}/lib/onnxruntime.lib" delayimp bcrypt)
+target_link_options(VoxDeck PRIVATE "/DELAYLOAD:onnxruntime.dll")
+add_custom_command(TARGET VoxDeck POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VOXDECK_ORT}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:VoxDeck>/onnxruntime.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VOXDECK_ORT}/lib/onnxruntime_providers_shared.dll" "$<TARGET_FILE_DIR:VoxDeck>/onnxruntime_providers_shared.dll")
 
 # x64 build of the bridge helper ("Run in sandbox"); copied next to VoxDeck.exe so --selftest finds it
 voxdeck_add_bridge(VoxDeckBridge64)

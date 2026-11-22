@@ -29,7 +29,7 @@ try {
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
     # the plugin bridge helpers may be running too (a 32-bit plugin open): close them with VoxDeck
     Get-Process VoxDeckBridge32, VoxDeckBridge64 -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" } | ForEach-Object { $_.Kill() }
-    foreach ($f in 'VoxDeck.exe', 'VoxDeckBridge32.exe', 'VoxDeckBridge64.exe', 'README-VoxDeck.txt', 'VoxDeck-Setup-Guide.html', 'VoxDeck-source.zip', 'uninstall.ps1') {
+    foreach ($f in 'VoxDeck.exe', 'VoxDeckBridge32.exe', 'VoxDeckBridge64.exe', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll', 'onnxruntime-LICENSE.txt', 'onnxruntime-ThirdPartyNotices.txt', 'README-VoxDeck.txt', 'VoxDeck-Setup-Guide.html', 'VoxDeck-source.zip', 'uninstall.ps1') {
         Copy-Item (Join-Path $here $f) (Join-Path $dest $f) -Force
     }
 

@@ -1,6 +1,7 @@
 #include "FlUi.h"
 #include "Anim.h"
 #include "MashupUi.h"
+#include "StemsUi.h"
 
 using namespace juce;
 
@@ -455,6 +456,7 @@ namespace
             PopupMenu m;
             m.addItem (1, "Preview (only you hear it)");
             m.addItem (2, "Add to the Channel Rack", onAdd != nullptr);
+            m.addItem (4, "Separate stems...");   // StemsUi.cpp
             m.addSeparator();
             m.addItem (3, "Show in Explorer");
             m.showMenuAsync ({}, [this] (int r)
@@ -462,6 +464,7 @@ namespace
                 if (r == 1) engine.soundboard.preview (file);
                 else if (r == 2 && onAdd) onAdd (file);
                 else if (r == 3) file.revealToUser();
+                else if (r == 4 && getOwnerView() != nullptr) StemsUi::separateFile (*getOwnerView(), engine, file);
             });
         }
         String badge;
@@ -2430,6 +2433,7 @@ void PlaylistComp::showClipMenu (int id, Point<float> at)
     m.addItem (12, "Vocode to this  (VX Vocode on MIC)", onVocode != nullptr && ! many);
     m.addItem (11, "Add to the Channel Rack", onAddToRack != nullptr);
     m.addItem (13, "Mashup these 2...  (beat-match by BPM)", targets.size() == 2);
+    m.addItem (300, "Separate stems...", ! many);   // StemsUi.cpp
     m.addItem (9, "Duplicate  (Ctrl+B)");
     m.addItem (10, "Delete  (Del)");
 
@@ -2487,6 +2491,7 @@ void PlaylistComp::showClipMenu (int id, Point<float> at)
         else if (r == 12) { if (onVocode) onVocode (clicked->file); }
         else if (r == 11) { if (onAddToRack) forEach ([this] (Playlist::Clip& x) { onAddToRack (x.file); }); }
         else if (r == 13 && targets.size() == 2) MashupUi::open (*this, engine, targets[0], targets[1]);
+        else if (r == 300) StemsUi::separateClip (*this, engine, id);
         else if (r == 9) duplicateSelection();
         else if (r == 10) deleteClips (targets);
     });

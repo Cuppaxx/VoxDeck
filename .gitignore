@@ -8,3 +8,4 @@ installer/obj/
 build.log
 *.user
 build-dbg/
+/onnxruntime*.dll

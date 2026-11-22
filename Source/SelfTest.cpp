@@ -516,6 +516,7 @@ static int runFifoSpliceTest (const File& logFile)
     out (okAll ? "FIFO SPLICE: ALL OK" : "FIFO SPLICE: FAIL");
     return okAll ? 0 : 1;
 }
+int runStemsSelfTest (const String& which, const File& logFile);   // StemsTest.cpp
 
 int runSelfTest (const String& flpPath, const File& logFile)
 {
@@ -523,6 +524,7 @@ int runSelfTest (const String& flpPath, const File& logFile)
     if (flpPath == "playlist-stream") return runPlaylistStreamTest (logFile);
     if (flpPath == "playlist-tools") return runPlaylistToolsTest (logFile);
     if (flpPath == "mashup") return runMashupSelfTest (logFile);   // tempo detection, time-stretch, mashup render
+    if (flpPath == "stems" || flpPath == "stems-runtime") return runStemsSelfTest (flpPath, logFile);
     // VoxDeck.exe --selftest bridge <log>   ("bridge-ui" also opens the plugin's own window for a moment)
     if (flpPath.equalsIgnoreCase ("bridge") || flpPath.equalsIgnoreCase ("bridge-ui")) return runBridgeSelfTest (logFile, flpPath.endsWithIgnoreCase ("-ui"));
     if (flpPath == "vx") return runVxSelfTest (logFile);

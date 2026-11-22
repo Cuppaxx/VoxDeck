@@ -19,6 +19,15 @@ foreach ($b in 'VoxDeckBridge32.exe', 'VoxDeckBridge64.exe') {
     if (-not (Test-Path $p)) { throw "$b not found next to $Exe" }
     Copy-Item $p (Join-Path $stage $b)
 }
+# ONNX Runtime (the stem separator) sits next to VoxDeck.exe too; its notices go with it
+foreach ($d in 'onnxruntime.dll', 'onnxruntime_providers_shared.dll') {
+    $p = Join-Path (Split-Path -Parent $Exe) $d
+    if (-not (Test-Path $p)) { $p = Join-Path $root "libs\onnxruntime\lib\$d" }
+    if (-not (Test-Path $p)) { throw "$d not found next to $Exe or in libs\onnxruntime\lib" }
+    Copy-Item $p (Join-Path $stage $d)
+}
+Copy-Item (Join-Path $root 'libs\onnxruntime\ThirdPartyNotices.txt') (Join-Path $stage 'onnxruntime-ThirdPartyNotices.txt')
+Copy-Item (Join-Path $root 'libs\onnxruntime\LICENSE') (Join-Path $stage 'onnxruntime-LICENSE.txt')
 Copy-Item (Join-Path $inst 'install.ps1'), (Join-Path $inst 'uninstall.ps1'), (Join-Path $inst 'README-VoxDeck.txt'), (Join-Path $inst 'VoxDeck-Setup-Guide.html') $stage
 
 # source bundle (AGPL/GPL: give recipients the source). JUCE itself is public: JUCE 8.0.4 from github.com/juce-framework/JUCE
@@ -32,6 +41,7 @@ Copy-Item (Join-Path $root 'libs\FST') (Join-Path $src 'libs\FST') -Recurse
 Copy-Item (Join-Path $root 'libs\vst2compat') (Join-Path $src 'libs\vst2compat') -Recurse
 if (Test-Path (Join-Path $root 'libs\asiosdk')) { Copy-Item (Join-Path $root 'libs\asiosdk') (Join-Path $src 'libs\asiosdk') -Recurse }
 if (Test-Path (Join-Path $root 'libs\rnnoise')) { Copy-Item (Join-Path $root 'libs\rnnoise') (Join-Path $src 'libs\rnnoise') -Recurse }
+if (Test-Path (Join-Path $root 'libs\onnxruntime')) { Copy-Item (Join-Path $root 'libs\onnxruntime') (Join-Path $src 'libs\onnxruntime') -Recurse }
 # what the build needs besides the code: icons, the easter egg, the mic starter presets, the Stream Deck plugin, docs
 foreach ($d in 'Resources', 'docs', 'integrations') { if (Test-Path (Join-Path $root $d)) { Copy-Item (Join-Path $root $d) (Join-Path $src $d) -Recurse } }
 @"
@@ -43,6 +53,10 @@ VoxDeck - (c) Cuppax. Licences of what's inside:
 - Steinberg ASIO SDK 2.3.4: dual-licensed, Steinberg ASIO licence or GNU GPL v3 - libs/asiosdk/common/LICENSE.txt.
   ASIO and VST are trademarks of Steinberg Media Technologies GmbH.
 - RNNoise 0.2 (Xiph.Org / Jean-Marc Valin): BSD 3-clause - libs/rnnoise/COPYING
+- ONNX Runtime 1.30.0 (Microsoft): MIT - libs/onnxruntime/LICENSE and libs/onnxruntime/ThirdPartyNotices.txt
+  (onnxruntime.dll / onnxruntime_providers_shared.dll are Microsoft's signed builds from NuGet Microsoft.ML.OnnxRuntime)
+- HT-Demucs stem separation model (Meta AI Research; ONNX export by StemSplitio): MIT. Not bundled: VoxDeck downloads
+  it from https://huggingface.co/StemSplitio/htdemucs-onnx on first use, only after the user agrees.
 - Fonts: VoxDeck uses fonts that come with Windows; none are bundled.
 
 Because JUCE (AGPLv3) and FST (GPLv3) are used under their open-source licences, this source code is offered with

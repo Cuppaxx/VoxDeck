@@ -52,6 +52,7 @@ Last reviewed: 2026-11-22 (after merging all eight branches into main)
 | MIDI controllers + MIDI learn | ✅ | Right-click a control → Learn; Menu → MIDI & remote control |
 | Stream Deck plugin + local control API (loopback only) | ✅ | `integrations/streamdeck`, `docs/control-api.md` |
 | VX Denoise (RNNoise) | ✅ | + VOXDECK FX |
+| Stem separator (HT-Demucs AI: drums / bass / other / vocals + instrumental) | ✅ | Right-click a playlist clip or a browser file → Separate stems... (`Source/Stems.cpp`, `StemsUi.cpp`); the 166 MB model downloads once, only after you agree |
 | App volume mixer | ✅ | APPS key |
 | Tips & hints switchboard | ✅ | Menu → Tips & hints |
 | Any audio interface (Apollo, Focusrite, RME...) | ✅ | Mic channel by name, ASIO A1 pair, driver panel |

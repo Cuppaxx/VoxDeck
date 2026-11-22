@@ -189,6 +189,8 @@ namespace Storage
         {
             if (total <= limit) break;
             if (s.starred.contains (f.getFileName()) || inUse.contains (f.getFullPathName())) continue;
+            // a folder (Recordings\Stems) stays while anything in it is used by a pad or the playlist
+            if (f.isDirectory() && std::any_of (inUse.begin(), inUse.end(), [&f] (const juce::String& p) { return juce::File (p).isAChildOf (f); })) continue;
             const auto sz = sizeOf (f);
             if (moveToRecycleBin (f)) { total -= sz; ++moved; }
         }
