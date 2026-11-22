@@ -897,6 +897,20 @@ StripComp::StripComp (Engine& e, int i, std::function<void (int)> onSelectFx, De
     styleFader (fader);
     fader.onValueChange = [this] { engine.strips[idx].gainDb = (float) fader.getValue(); engine.markDirty(); };
     addAndMakeVisible (fader);
+    if (idx == StripMic)
+    {
+        // how loud YOU hear your own voice: only the copy going to your headphones, Discord / the game hear no change
+        hear.setSliderStyle (Slider::LinearBar);
+        hear.setTextBoxStyle (Slider::NoTextBox, true, 0, 0);
+        hear.setRange (-24.0, 24.0, 0.5);
+        hear.setDoubleClickReturnValue (true, 0.0);
+        hear.setMouseDragSensitivity (240);
+        hear.setVelocityBasedMode (false);
+        hear.setTooltip ("YOU IN HEADPHONES: how loud you hear your own voice. Only your headphones (A1) change - Discord and the game hear exactly the same. Drag, or double-click for 0 dB.");
+        hear.setValue (engine.micHearDb.load(), dontSendNotification);
+        hear.onValueChange = [this] { engine.micHearDb = (float) hear.getValue(); engine.markDirty(); };
+        addAndMakeVisible (hear);
+    }
 
     mute.setClickingTogglesState (true);
     mute.setColour (TextButton::buttonOnColourId, Theme::danger);
@@ -1072,10 +1086,33 @@ void StripComp::showVoiceMenu()
     });
 }
 
+void StripComp::HearBar::paint (Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (Colours::black.withAlpha (0.85f));
+    g.fillRoundedRectangle (r, 3.0f);
+    auto in = r.reduced (1.5f);
+    g.setColour (Theme::tone (Colour (0xff15171a)));
+    g.fillRoundedRectangle (in, 2.0f);
+    // fill from the centre (0 dB) to the value: teal when louder, dim when quieter
+    const double v = getValue();
+    const float cx = in.getCentreX(), x = in.getX() + in.getWidth() * (float) valueToProportionOfLength (v);
+    auto fill = Rectangle<float>::leftTopRightBottom (jmin (cx, x), in.getY(), jmax (cx, x), in.getBottom());
+    g.setColour ((v >= 0.0 ? Theme::accent : Theme::dim).withAlpha (isMouseOverOrDragging() ? 0.55f : 0.4f));
+    g.fillRect (fill);
+    g.setColour (Colours::white.withAlpha (0.25f));
+    g.drawVerticalLine ((int) cx, in.getY() + 1.0f, in.getBottom() - 1.0f);
+    g.setColour (Theme::text.withAlpha (0.92f));
+    g.setFont (Style::font (jmin (11.0f, r.getHeight() * 0.72f), true));
+    const String val = std::abs (v) < 0.05 ? String ("0 dB") : (v > 0.0 ? "+" : "") + String (v, 1) + " dB";
+    g.drawText ("YOU  " + val, getLocalBounds(), Justification::centred, false);
+}
+
 void StripComp::refresh()
 {
     auto& st = engine.strips[idx];
     fader.setValue (st.gainDb.load(), dontSendNotification);
+    if (hear.isVisible()) hear.setValue (engine.micHearDb.load(), dontSendNotification);
     mute.setToggleState (st.mute.load(), dontSendNotification);
     for (int b = 0; b < NumBuses; ++b)
     {
@@ -1158,6 +1195,7 @@ void StripComp::resized()
         r.removeFromBottom (1);
     }
     mute.setBounds (r.removeFromBottom (bh + 2)); r.removeFromBottom (1);
+    if (hear.isVisible()) { hear.setBounds (r.removeFromBottom (compact ? 16 : 18)); r.removeFromBottom (2); }
     auto row2 = r.removeFromBottom (bh);
     auto row1 = r.removeFromBottom (bh); r.removeFromBottom (3);
     const int hw = row1.getWidth() / 2;

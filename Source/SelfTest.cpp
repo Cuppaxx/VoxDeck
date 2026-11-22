@@ -521,7 +521,7 @@ int runStemsSelfTest (const String& which, const File& logFile);   // StemsTest.
 // VoxDeck.exe --selftest monitor-default <log> [<session.xml to load a copy of>]
 // You hear your processed voice: a session saved with the zero-latency monitor (not picked on purpose) loads on the
 // full chain; one where the user picked it keeps it; starter scenes don't switch it.
-static int runMonitorDefaultTest (const File& logFile, const File& sessionCopy)
+int runMonitorDefaultTest (const File& logFile, const File& sessionCopy)
 {
     StringArray log;
     int fails = 0;
@@ -547,6 +547,38 @@ static int runMonitorDefaultTest (const File& logFile, const File& sessionCopy)
         check (e.monitorMode.load() == 0, "the user's own session (a copy) loads on the full chain");
         e.scenes.ensureStarters();
         for (auto& sc : e.scenes.scenes) { e.scenes.recall (sc.id, false); check (e.monitorMode.load() == 0, "scene \"" + sc.name + "\" keeps the full chain"); }
+    }
+    // YOU IN HEADPHONES: +6 dB raises only the mic's A1 copy; Discord (B1) hears exactly the same
+    {
+        Engine::sessionOverride = logFile.getSiblingFile ("monitor-session.xml");
+        Engine e;
+        e.prepareAll (48000.0, 480);
+        for (int st = 0; st < NumStrips; ++st) for (int b = 0; b < NumBuses; ++b) { e.strips[st].route[b] = false; e.routeSmooth[st][b] = 0.0f; }
+        for (int b : { (int) BusA1, (int) BusB1 }) { e.strips[StripMic].route[b] = true; e.routeSmooth[StripMic][b] = 1.0f; }
+        e.strips[StripMic].mute = false; e.strips[StripMic].gainDb = 0.0f; e.micFxBypass = true; e.monitorMode = 0;
+        for (auto& b : e.buses) { b.gainDb = 0.0f; b.mute = false; }
+        std::vector<float> in (480), o0 (480), o1 (480);
+        const float* ins[2] = { in.data(), in.data() };
+        float* outs[2] = { o0.data(), o1.data() };
+        auto rms = [&] (bool a1, float hearDb)
+        {
+            e.asioActive = a1;   // the main output carries A1 with ASIO, B1 without
+            e.micHearDb = hearDb;
+            double sum = 0.0; int cnt = 0;
+            for (int k = 0; k < 40; ++k)
+            {
+                for (int i = 0; i < 480; ++i) in[(size_t) i] = 0.25f * (float) std::sin ((k * 480 + i) * 0.05);
+                e.audioDeviceIOCallbackWithContext (ins, 2, outs, 2, 480, {});
+                if (k >= 10) for (float v : o0) { sum += v * v; ++cnt; }
+            }
+            return Decibels::gainToDecibels ((float) std::sqrt (sum / jmax (1, cnt)), -120.0f);
+        };
+        const float b1At0 = rms (false, 0.0f), a1At0 = rms (true, 0.0f), a1At6 = rms (true, 6.0f), b1At6 = rms (false, 6.0f), a1AtM12 = rms (true, -12.0f);
+        out ("  levels: B1 " + String (b1At0, 2) + " dB, A1 " + String (a1At0, 2) + " dB at 0; A1 " + String (a1At6, 2) + " / B1 " + String (b1At6, 2) + " at +6; A1 " + String (a1AtM12, 2) + " at -12");
+        check (std::abs (a1At0 - b1At0) < 0.05f, "at 0 dB you hear your voice as loud as Discord gets it");
+        check (std::abs ((a1At6 - a1At0) - 6.0f) < 0.1f, "YOU +6 dB: your headphones 6 dB louder");
+        check (std::abs (b1At6 - b1At0) < 0.05f, "...and Discord exactly the same");
+        check (std::abs ((a1AtM12 - a1At0) + 12.0f) < 0.1f, "YOU -12 dB: 12 dB quieter in your headphones");
     }
     out (fails == 0 ? "MONITOR DEFAULT: ALL OK" : "MONITOR DEFAULT: FAIL");
     return fails == 0 ? 0 : 1;

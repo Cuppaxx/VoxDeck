@@ -875,7 +875,11 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
             // a send that switches on / off (route key, scene recall) ramps over this block instead of clicking
             const float tgt = strips[s].route[b].load() ? 1.0f : 0.0f;
             const bool lvl = s == StripMic && b == BusB1;
-            const float g0 = routeSmooth[s][b] * (lvl ? autoGainPrev : 1.0f), g1 = tgt * (lvl ? autoGain : 1.0f);
+            const bool hear = s == StripMic && b == BusA1;   // YOU IN HEADPHONES: only your own copy of your voice
+            const float hearNow = hear ? juce::Decibels::decibelsToGain (micHearDb.load(), -60.0f) : 1.0f;
+            const float g0 = routeSmooth[s][b] * (lvl ? autoGainPrev : 1.0f) * (hear ? micHearPrev : 1.0f),
+                        g1 = tgt * (lvl ? autoGain : 1.0f) * hearNow;
+            if (hear) micHearPrev = hearNow;
             routeSmooth[s][b] = tgt;
             if (g0 == 0.0f && g1 == 0.0f) continue;
             // A1 hears the low-latency monitor of the mic; everything else hears the full chain
@@ -1363,6 +1367,7 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
     }
     m->setAttribute ("monitor", monitorMode.load());
     m->setAttribute ("monitorChosen", monitorChosen);
+    m->setAttribute ("micHearDb", (double) micHearDb.load());
     {
         auto* dk = m->createNewChildElement ("Duck");
         dk->setAttribute ("on", duck.on.load());
@@ -1476,6 +1481,7 @@ bool Engine::loadFrom (const juce::XmlElement& root)
         // you hear your processed voice, like Discord does: the full chain unless you picked another monitor yourself
         monitorChosen = m->getBoolAttribute ("monitorChosen", false);
         monitorMode = monitorChosen ? juce::jlimit (0, 2, m->getIntAttribute ("monitor", 0)) : 0;
+        micHearDb = (float) juce::jlimit (-24.0, 24.0, m->getDoubleAttribute ("micHearDb", 0.0));
         if (auto* dk = m->getChildByName ("Duck"))
         {
             duck.on = dk->getBoolAttribute ("on", false);

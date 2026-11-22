@@ -102,6 +102,8 @@ private:
     MeterComp meter;
     juce::Slider fader;
     juce::TextButton mute { "MUTE" }, fx { "FX" }, voice { "VOICE" };
+    // MIC only: YOU IN HEADPHONES level (the A1 copy of your voice): a small bar that fills from 0 dB, drawn here
+    struct HearBar : juce::Slider { void paint (juce::Graphics&) override; } hear;
     juce::TextButton route[NumBuses];
 };
 
