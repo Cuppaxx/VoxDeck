@@ -51,9 +51,15 @@ namespace Playlist
         int beatsPerBar = 4;
         std::vector<Track> tracks;
         std::vector<Clip> clips;
-        double loopStart = 0.0, loopEnd = 16.0;   // beats
+        double loopStart = 0.0, loopEnd = 16.0;   // beats: the region dragged on the ruler
         bool loopOn = false;
+        bool loopSet = false;                     // false: LOOP repeats the whole song (FL-style); true: the dragged region
         int nextId = 1;
+        static constexpr double minLoopBeats = 1.0;   // shorter "loops" are accidental ruler clicks
+
+        double songEndBeat() const;               // end of the last clip, rounded up to a bar (4 bars when empty)
+        double loopFrom() const { return loopSet ? loopStart : 0.0; }
+        double loopTo() const   { return loopSet ? loopEnd : songEndBeat(); }
 
         double secondsPerBeat() const { return 60.0 / bpm; }
         Clip* find (int id);
@@ -99,16 +105,32 @@ namespace Playlist
             juce::int64 expected = -1;   // next source frame we expect to read
             bool reversed = false;       // playing the reversed render
             juce::AudioBuffer<float> tmp;
+            // the disk buffer is only ever read forward: tmp keeps the few samples the resampler looks ahead,
+            // so nothing is read twice (stepping back makes BufferingAudioSource drop its cache = clicks)
+            juce::int64 readPos = -1;    // the frame the disk buffer delivers next
+            juce::int64 tmpStart = 0;    // source frame of tmp's first sample
+            int have = 0;                // valid samples in tmp
+            double srcOffset = 0.0;      // a live pitch change carries on from where the clip is (no jump, no re-read)
+            double lastRatio = 0.0;
+            // when the loop region cuts through this clip: a second disk buffer already reading the loop start,
+            // swapped in at the wrap so the loop restarts without a gap
+            std::unique_ptr<juce::AudioFormatReaderSource> reader2;
+            std::unique_ptr<juce::BufferingAudioSource> buffer2;
+            juce::int64 spareAt = -1;
         };
-        void renderSegment (juce::AudioBuffer<float>& out, int outOffset, int n, double fromSample);
+        void renderSegment (juce::AudioBuffer<float>& out, int outOffset, int n, double fromSample, bool looping, double ls, double le);
+        std::unique_ptr<Stream> openStream (const Clip&, bool withSpare, double secPerBeat);   // message thread: opens the file
         void preroll (double atBeat);
+        static void seek (Stream&, juce::int64 frame);    // jump: the next read starts here, resampler state cleared
+        static void fill (Stream&, int need);             // tmp[0, need) = source from s.expected, reading forward only
+        double renderedTo = -1.0;                         // audio thread: where the last block ended (a jump resets live offsets)
 
         juce::AudioFormatManager& formats;
         juce::TimeSliceThread thread { "VoxDeck playlist reader" };
         juce::SpinLock lock;
         std::vector<std::unique_ptr<Stream>> streams;
         std::vector<Track> tracks;
-        double bpm = 140.0, loopStart = 0.0, loopEnd = 16.0;
+        double bpm = 140.0, loopStart = 0.0, loopEnd = 16.0;   // the effective region (whole song unless one was dragged)
         bool loopOn = false;
         std::atomic<bool> playing { false }, patternMode { false };
         std::atomic<double> posSamples { 0.0 };

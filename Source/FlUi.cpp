@@ -1171,12 +1171,12 @@ void PlaylistComp::paint (Graphics& g)
     auto ruler = Rectangle<int> (gx, area.getY(), area.getRight() - gx, rulerH);
     g.setColour (Theme::well);
     g.fillRect (ruler);
-    if (arr.loopEnd > arr.loopStart)
+    if ((arr.loopSet || arr.loopOn) && arr.loopTo() > arr.loopFrom())
     {
-        const float lx0 = jmax ((float) gx, beatToX (arr.loopStart)), lx1 = jmin ((float) area.getRight(), beatToX (arr.loopEnd));
+        const float lx0 = jmax ((float) gx, beatToX (arr.loopFrom())), lx1 = jmin ((float) area.getRight(), beatToX (arr.loopTo()));
         if (lx1 > lx0)
         {
-            g.setColour ((arr.loopOn ? Theme::accent2 : Theme::dim).withAlpha (arr.loopOn ? 0.35f : 0.12f));
+            g.setColour ((arr.loopOn ? Theme::accent2 : Theme::dim).withAlpha (arr.loopOn ? (arr.loopSet ? 0.35f : 0.18f) : 0.12f));
             g.fillRect (lx0, (float) ruler.getY() + 2.0f, lx1 - lx0, (float) rulerH - 4.0f);
         }
     }
@@ -1241,7 +1241,7 @@ void PlaylistComp::paint (Graphics& g)
         g.setColour (Theme::dim);
         g.setFont (fl (14.0f));
         g.drawFittedText ("Drag music, sounds or folders' files here from the BROWSER, the CHANNEL RACK or Explorer.\n"
-                          "Drag the ruler to set a loop, Space to play. Double-click a clip for its settings, right-click for its menu. Ctrl+drag copies, Shift+drag an edge for fades, Alt = no snap.",
+                          "Drag the ruler to loop a part (double-click it to loop the whole song), Space to play. Double-click a clip for its settings, right-click for its menu. Ctrl+drag copies, Shift+drag an edge for fades, Alt = no snap.",
                           area.withTrimmedLeft (headerW).withTrimmedTop (rulerH).reduced (30), Justification::centred, 4);
     }
 }
@@ -1938,13 +1938,20 @@ void PlaylistComp::mouseDrag (const MouseEvent& e)
     if (drag == Drag::Ruler)
     {
         const double b = snapE (xToBeat (p.x));
-        if (std::abs (p.x - downPos.x) > 4.0f)
+        const double lo = jmax (0.0, jmin (dragStartBeat, b)), hi = jmax (dragStartBeat, b);
+        if (std::abs (p.x - downPos.x) > 8.0f && hi - lo >= Playlist::Arrangement::minLoopBeats)
         {
             rulerDragged = true;
-            arr.loopStart = jmax (0.0, jmin (dragStartBeat, b));
-            arr.loopEnd = jmax (dragStartBeat, b);
-            if (arr.loopEnd - arr.loopStart < 0.25) arr.loopEnd = arr.loopStart + 0.25;
-            arr.loopOn = true;
+            arr.loopStart = lo;
+            arr.loopEnd = hi;
+            arr.loopSet = arr.loopOn = true;
+            repaint();
+        }
+        else if (rulerDragged && hi - lo < Playlist::Arrangement::minLoopBeats)
+        {
+            // dragged back to (almost) nothing: no region, LOOP goes back to the whole song
+            rulerDragged = false;
+            arr.loopSet = false;
             repaint();
         }
         return;
@@ -2050,7 +2057,7 @@ void PlaylistComp::mouseUp (const MouseEvent&)
     }
     if (drag == Drag::Marquee) { marquee = {}; repaint(); }
     else if (drag == Drag::Volume) changed();
-    else if (drag == Drag::Ruler) { if (rulerDragged) changed(); }
+    else if (drag == Drag::Ruler) { if (rulerDragged || ! arr.loopSet) changed(); }
     else if (drag != Drag::None)
     {
         if (pendingUndo.isNotEmpty() && arr.toXml()->toString() != pendingUndo)
@@ -2081,6 +2088,12 @@ void PlaylistComp::mouseMove (const MouseEvent& e)
 void PlaylistComp::mouseDoubleClick (const MouseEvent& e)
 {
     auto area = gridArea();
+    if (e.position.y >= area.getY() && e.position.y < area.getY() + rulerH && e.position.x >= area.getX() + headerW)
+    {
+        // double-click the ruler: forget the loop region, LOOP repeats the whole song again
+        if (arr.loopSet) { pushUndo(); arr.loopSet = false; changed(); }
+        return;
+    }
     if (e.position.x >= area.getX() + headerW && e.position.y > area.getY() + rulerH)
     {
         int edge = 0;

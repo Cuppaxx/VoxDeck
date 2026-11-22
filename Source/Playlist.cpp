@@ -66,6 +66,13 @@ double Arrangement::endBeat() const
     return e;
 }
 
+double Arrangement::songEndBeat() const
+{
+    const double bar = juce::jmax (1, beatsPerBar);
+    const double e = endBeat();
+    return e <= 0.0 ? 4.0 * bar : std::ceil (e / bar - 1.0e-6) * bar;
+}
+
 Clip* Arrangement::addFile (const juce::File& f, int track, double startBeat, juce::AudioFormatManager& fm, juce::Colour colour)
 {
     std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
@@ -90,6 +97,7 @@ std::unique_ptr<juce::XmlElement> Arrangement::toXml() const
     x->setAttribute ("loopStart", loopStart);
     x->setAttribute ("loopEnd", loopEnd);
     x->setAttribute ("loopOn", loopOn);
+    x->setAttribute ("loopSet", loopSet);
     for (size_t i = 0; i < tracks.size(); ++i)
     {
         auto* t = x->createNewChildElement ("Track");
@@ -131,6 +139,9 @@ void Arrangement::fromXml (const juce::XmlElement& x)
     loopStart = x.getDoubleAttribute ("loopStart", 0.0);
     loopEnd = x.getDoubleAttribute ("loopEnd", 16.0);
     loopOn = x.getBoolAttribute ("loopOn", false);
+    // older sessions: a region counts as set unless it's the untouched default; a sub-beat "loop" was an accidental click
+    loopSet = x.getBoolAttribute ("loopSet", ! (loopStart == 0.0 && loopEnd == 16.0));
+    if (loopSet && loopEnd - loopStart < minLoopBeats) { loopSet = false; loopOn = false; loopStart = 0.0; loopEnd = 16.0; }
     for (auto* t : x.getChildWithTagNameIterator ("Track"))
     {
         const int i = t->getIntAttribute ("index", -1);
@@ -198,46 +209,150 @@ void Player::prepare (double sampleRate, int blockSize)
     work.setSize (2, bs * 2 + 64);
     const juce::SpinLock::ScopedLockType sl (lock);
     for (auto& s : streams)
+    {
         s->tmp.setSize (2, tmpSizeFor (bs, s->srcRate, sr));
+        s->have = 0;
+    }
+}
+
+void Player::seek (Stream& s, juce::int64 frame)
+{
+    s.buffer->setNextReadPosition (frame);
+    s.readPos = s.expected = s.tmpStart = frame;
+    s.have = 0;
+    s.srcOffset = 0.0;
+    s.interp[0].reset(); s.interp[1].reset(); s.sinc[0].reset(); s.sinc[1].reset();
+}
+
+// tmp[0, need) = the source from s.expected on. Samples already in tmp are kept (the resampler looks a few samples
+// ahead of what it consumes); only the missing ones are read, always moving forward through the disk buffer.
+void Player::fill (Stream& s, int need)
+{
+    if (s.have > 0 && s.expected >= s.tmpStart && s.expected <= s.tmpStart + s.have)
+    {
+        const int drop = (int) (s.expected - s.tmpStart), keep = s.have - drop;
+        if (drop > 0 && keep > 0)
+            for (int c = 0; c < s.tmp.getNumChannels(); ++c)
+            {
+                auto* p = s.tmp.getWritePointer (c);
+                std::memmove (p, p + drop, sizeof (float) * (size_t) keep);
+            }
+        s.have = keep;
+    }
+    else s.have = 0;
+    s.tmpStart = s.expected;
+    if (s.have >= need) return;
+
+    const auto from = s.tmpStart + s.have;
+    if (s.readPos != from) { s.buffer->setNextReadPosition (from); s.readPos = from; }
+    juce::AudioSourceChannelInfo info (&s.tmp, s.have, need - s.have);
+    s.buffer->getNextAudioBlock (info);
+    s.readPos += need - s.have;
+    s.have = need;
+}
+
+std::unique_ptr<Player::Stream> Player::openStream (const Clip& c, bool withSpare, double secPerBeat)
+{
+    auto* r = formats.createReaderFor (c.playbackFile());
+    if (r == nullptr) return nullptr;
+    auto s = std::make_unique<Stream>();
+    s->srcRate = r->sampleRate;
+    s->reader = std::make_unique<juce::AudioFormatReaderSource> (r, true);
+    s->buffer = std::make_unique<juce::BufferingAudioSource> (s->reader.get(), thread, false, (int) (s->srcRate * 0.75), 2, false);   // 0.75 s read-ahead per clip
+    s->buffer->prepareToPlay (bs, s->srcRate);
+    s->clip = c;
+    s->reversed = c.reverse && c.playbackFile() != c.file;
+    s->tmp.setSize (2, tmpSizeFor (bs, s->srcRate, sr));
+    seek (*s, (juce::int64) (clipSourceStart (c, secPerBeat, s->reversed) * s->srcRate));
+    if (withSpare)
+        if (auto* r2 = formats.createReaderFor (c.playbackFile()))
+        {
+            s->reader2 = std::make_unique<juce::AudioFormatReaderSource> (r2, true);
+            s->buffer2 = std::make_unique<juce::BufferingAudioSource> (s->reader2.get(), thread, false, (int) (s->srcRate * 0.75), 2, false);
+            s->buffer2->prepareToPlay (bs, s->srcRate);
+        }
+    return s;
 }
 
 void Player::sync (const Arrangement& a)
 {
+    // Message thread only, and the only writer of `streams`, so the list can be read here without the lock.
+    // Files are opened first; the lock is then held just to move pointers, and the audio thread never sees
+    // an empty list in between (it used to, on every edit: a short gap each time a knob moved).
+    const double secPerBeat = 60.0 / a.bpm;
+    const bool pat = patternMode.load();
+    double ls = a.loopFrom(), le = a.loopTo();
+    const bool looping = a.loopOn || pat;
+    if (pat && ! a.loopOn) { ls = 0.0; le = 16.0; }
+    const double soonBeats = 1.5 / secPerBeat;
+    // a clip still playing in the last 1.5 s before the loop end can't pre-read the loop start with its own buffer
+    auto spareFor = [&] (const Clip& c)
+    {
+        return looping && le > ls && c.startBeat < le && c.startBeat + c.lengthBeats > le - soonBeats
+            && c.startBeat + c.lengthBeats > ls && c.startBeat < ls + soonBeats;
+    };
+
+    const size_t n = a.clips.size();
+    std::vector<Stream*> kept (n, nullptr);
+    std::vector<std::unique_ptr<Stream>> fresh (n);
+    std::vector<std::unique_ptr<juce::AudioFormatReaderSource>> newReader2 (n);
+    std::vector<std::unique_ptr<juce::BufferingAudioSource>> newBuffer2 (n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const auto& c = a.clips[i];
+        for (auto& o : streams)
+            if (o->clip.id == c.id && o->clip.playbackFile() == c.playbackFile() && std::find (kept.begin(), kept.end(), o.get()) == kept.end())
+            {
+                kept[i] = o.get();
+                break;
+            }
+        if (kept[i] == nullptr) { fresh[i] = openStream (c, spareFor (c), secPerBeat); continue; }
+        if (spareFor (c) && kept[i]->buffer2 == nullptr)
+            if (auto* r = formats.createReaderFor (c.playbackFile()))
+            {
+                newReader2[i] = std::make_unique<juce::AudioFormatReaderSource> (r, true);
+                newBuffer2[i] = std::make_unique<juce::BufferingAudioSource> (newReader2[i].get(), thread, false, (int) (kept[i]->srcRate * 0.75), 2, false);
+                newBuffer2[i]->prepareToPlay (bs, kept[i]->srcRate);
+            }
+    }
+
     std::vector<std::unique_ptr<Stream>> next, old;
+    std::vector<std::unique_ptr<juce::AudioFormatReaderSource>> oldReader2;
+    std::vector<std::unique_ptr<juce::BufferingAudioSource>> oldBuffer2;   // declared last: destroyed before their readers
+    next.reserve (n);
     {
         const juce::SpinLock::ScopedLockType sl (lock);
         old.swap (streams);
-    }
-    for (auto& c : a.clips)
-    {
-        std::unique_ptr<Stream> s;
-        for (auto& o : old)
-            if (o != nullptr && o->clip.id == c.id && o->clip.playbackFile() == c.playbackFile()) { s = std::move (o); break; }
-        if (s == nullptr)
+        for (size_t i = 0; i < n; ++i)
         {
-            auto* r = formats.createReaderFor (c.playbackFile());
-            if (r == nullptr) continue;
-            s = std::make_unique<Stream>();
-            s->srcRate = r->sampleRate;
-            s->reader = std::make_unique<juce::AudioFormatReaderSource> (r, true);
-            s->buffer = std::make_unique<juce::BufferingAudioSource> (s->reader.get(), thread, false, (int) (s->srcRate * 0.75), 2, false);   // 0.75 s read-ahead per clip (2 s cost ~1 MB a clip)
-            s->buffer->prepareToPlay (bs, s->srcRate);
-            const auto startFrame = (juce::int64) (clipSourceStart (c, 60.0 / a.bpm, c.reverse && c.playbackFile() != c.file) * s->srcRate);
-            s->buffer->setNextReadPosition (startFrame);
-            s->expected = startFrame;
-            s->tmp.setSize (2, tmpSizeFor (bs, s->srcRate, sr));
+            if (kept[i] != nullptr)
+            {
+                auto it = std::find_if (old.begin(), old.end(), [&] (const std::unique_ptr<Stream>& o) { return o.get() == kept[i]; });
+                if (it == old.end()) continue;
+                auto s = std::move (*it);
+                s->clip = a.clips[i];
+                s->reversed = s->clip.reverse && s->clip.playbackFile() != s->clip.file;
+                if (newBuffer2[i] != nullptr)
+                {
+                    s->reader2 = std::move (newReader2[i]);
+                    s->buffer2 = std::move (newBuffer2[i]);
+                    s->spareAt = -1;
+                }
+                else if (s->buffer2 != nullptr && ! spareFor (s->clip))
+                {
+                    oldBuffer2.push_back (std::move (s->buffer2));
+                    oldReader2.push_back (std::move (s->reader2));
+                    s->spareAt = -1;
+                }
+                next.push_back (std::move (s));
+            }
+            else if (fresh[i] != nullptr) next.push_back (std::move (fresh[i]));
         }
-        s->clip = c;
-        s->reversed = c.reverse && c.playbackFile() != c.file;
-        next.push_back (std::move (s));
-    }
-    {
-        const juce::SpinLock::ScopedLockType sl (lock);
         streams.swap (next);
         tracks = a.tracks;
-        bpm = a.bpm; loopStart = a.loopStart; loopEnd = a.loopEnd; loopOn = a.loopOn;
+        bpm = a.bpm; loopStart = a.loopFrom(); loopEnd = a.loopTo(); loopOn = a.loopOn;
     }
-    // old / unused streams are destroyed here, outside the lock
+    // streams and spare buffers no longer used are destroyed here, outside the lock
 }
 
 double Player::positionBeats() const
@@ -263,10 +378,7 @@ void Player::preroll (double atBeat)
         double srcWithin = within * (s->srcRate / sr) * s->clip.speed();
         const double loopLen = (double) s->reader->getTotalLength() - startF;
         if (s->clip.loop && loopLen > 64) srcWithin = std::fmod (srcWithin, loopLen);
-        const auto frame = (juce::int64) (startF + srcWithin);
-        s->buffer->setNextReadPosition (frame);
-        s->expected = frame;
-        s->interp[0].reset(); s->interp[1].reset(); s->sinc[0].reset(); s->sinc[1].reset();
+        seek (*s, (juce::int64) (startF + srcWithin));
         if (at >= S - spb && at < E)   // about to be heard: make sure data is ready
         {
             juce::AudioSourceChannelInfo info (&s->tmp, 0, juce::jmin (s->tmp.getNumSamples(), 256));
@@ -293,7 +405,7 @@ void Player::stop()
 
 void Player::render (juce::AudioBuffer<float>& out, int n)
 {
-    if (! playing.load()) return;
+    if (! playing.load()) { renderedTo = -1.0; return; }
     const juce::SpinLock::ScopedTryLockType sl (lock);
     if (! sl.isLocked()) return;
     if (n > work.getNumSamples()) return;
@@ -305,39 +417,59 @@ void Player::render (juce::AudioBuffer<float>& out, int n)
     if (pat && ! loopOn) { ls = 0.0; le = 16.0 * spb; }
     if (le <= ls + 64) looping = false;
 
+    // the playhead jumped (moved by hand, or the loop wrapped): clips go back to their timeline positions
+    auto jumped = [this] { for (auto& s : streams) s->srcOffset = 0.0; };
     double pos = posSamples.load();
+    if (std::abs (pos - renderedTo) > 1.0) jumped();
     int done = 0;
     while (done < n)
     {
         int seg = n - done;
         if (looping && pos < le && pos + seg > le) seg = juce::jmax (1, (int) (le - pos));
-        renderSegment (out, done, seg, pos);
+        renderSegment (out, done, seg, pos, looping, ls, le);
         pos += seg;
         done += seg;
-        if (looping && pos >= le) pos = ls + (pos - le);
+        if (looping && pos >= le) { pos = ls + (pos - le); jumped(); }
     }
     posSamples = pos;
+    renderedTo = pos;
 }
 
-void Player::renderSegment (juce::AudioBuffer<float>& out, int outOffset, int n, double from)
+void Player::renderSegment (juce::AudioBuffer<float>& out, int outOffset, int n, double from, bool looping, double ls, double le)
 {
     const double spb = sr * 60.0 / bpm;
     const double to = from + n;
+    const double soon = sr * 1.5;
+    const bool wrapSoon = looping && le > ls && from < le && le - from < soon;
     for (auto& sp : streams)
     {
         auto& s = *sp;
         const double S = s.clip.startBeat * spb, E = S + s.clip.lengthBeats * spb;
         const auto startFrame = (juce::int64) (clipSourceStart (s.clip, 60.0 / bpm, s.reversed) * s.srcRate);
+        const double ratio = s.srcRate / sr * s.clip.speed();   // resample: pitch and speed move together
+        const double loopLen = (double) (s.reader->getTotalLength() - startFrame);
+        auto frameAt = [&] (double t)   // the source frame heard at timeline sample t
+        {
+            double within = juce::jmax (0.0, t - S) * ratio;
+            if (s.clip.loop && loopLen > 64) within = std::fmod (within, loopLen);
+            return startFrame + (juce::int64) std::floor (within);
+        };
+
+        // the loop is about to restart and this clip is heard right after: have those samples read already
+        const bool afterWrap = wrapSoon && E > ls && S < ls + soon;
+        if (afterWrap)
+        {
+            const auto target = frameAt (juce::jmax (ls, S));
+            const bool busy = S < le && E > from;   // still to be heard before the wrap
+            if (! busy) { if (s.expected != target) seek (s, target); }
+            else if (s.buffer2 != nullptr && s.spareAt != target) { s.buffer2->setNextReadPosition (target); s.spareAt = target; }
+        }
 
         if (E <= from || S >= to)
         {
-            // coming up soon: get the buffer filling from the clip's start so it doesn't begin with a gap
-            if (S >= to && S - from < sr * 1.5 && s.expected != startFrame)
-            {
-                s.buffer->setNextReadPosition (startFrame);
-                s.expected = startFrame;
-                s.interp[0].reset(); s.interp[1].reset(); s.sinc[0].reset(); s.sinc[1].reset();
-            }
+            // coming up soon in this pass: get the buffer filling from the clip's start so it doesn't begin with a gap
+            if (! afterWrap && S >= to && S - from < soon && (! looping || S < le) && s.expected != startFrame)
+                seek (s, startFrame);
             continue;
         }
         const int tr = juce::jlimit (0, (int) tracks.size() - 1, s.clip.track);
@@ -347,30 +479,41 @@ void Player::renderSegment (juce::AudioBuffer<float>& out, int outOffset, int n,
         const int count = juce::jmin ((int) std::round (b - a), work.getNumSamples());
         if (count <= 0) continue;
         const int oo = outOffset + (int) std::round (a - from);
-        const double ratio = s.srcRate / sr * s.clip.speed();   // resample: pitch and speed move together
-        const double loopLen = (double) (s.reader->getTotalLength() - startFrame);
+
+        // pitch moved while this clip plays: carry on from the sample it's at (the new pitch is heard at once,
+        // nothing is re-read); it lines up with the timeline again at the next jump or loop
+        if (s.lastRatio > 0.0 && std::abs (ratio - s.lastRatio) > 1.0e-9 && s.expected >= 0)
+            s.srcOffset = (double) (s.expected - startFrame) - (a - S) * ratio;
+        s.lastRatio = ratio;
 
         // read in pieces so a looping clip wraps exactly at the end of the file
         int got = 0;
         while (got < count)
         {
-            double within = (a - S + got) * ratio;
+            double within = (a - S + got) * ratio + s.srcOffset;
             int piece = count - got;
             if (s.clip.loop && loopLen > 64)
             {
-                within = std::fmod (within, loopLen);
+                within = std::fmod (juce::jmax (0.0, within), loopLen);
                 piece = juce::jlimit (1, count - got, (int) std::ceil ((loopLen - within) / ratio));
             }
-            const auto want = startFrame + (juce::int64) std::floor (within);
+            const auto want = startFrame + (juce::int64) std::floor (juce::jmax (0.0, within));
             if (std::llabs (want - s.expected) > 2)
             {
-                s.expected = want;
+                if (s.buffer2 != nullptr && s.spareAt >= 0 && std::llabs (want - s.spareAt) <= 2)
+                {
+                    // the loop wrapped: the spare buffer has been reading from here, it becomes the main one
+                    std::swap (s.buffer, s.buffer2);
+                    std::swap (s.reader, s.reader2);
+                    s.readPos = s.expected = s.tmpStart = s.spareAt;
+                    s.have = 0;
+                    s.spareAt = -1;
+                }
+                else s.expected = want;   // fill() moves the disk buffer
                 s.interp[0].reset(); s.interp[1].reset(); s.sinc[0].reset(); s.sinc[1].reset();
             }
             const int need = juce::jmin (s.tmp.getNumSamples(), (int) std::ceil (piece * ratio) + 4);
-            s.buffer->setNextReadPosition (s.expected);
-            juce::AudioSourceChannelInfo info (&s.tmp, 0, need);
-            s.buffer->getNextAudioBlock (info);
+            fill (s, need);
 
             int used = piece;
             if (std::abs (ratio - 1.0) < 1.0e-9)

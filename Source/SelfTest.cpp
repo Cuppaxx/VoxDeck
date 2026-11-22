@@ -62,8 +62,152 @@ bool runExtrasSelfTest (Engine&, const std::function<void (const String&)>&);   
 
 int runBridgeSelfTest (const File& logFile, bool withEditor);   // below
 
+// VoxDeck.exe --selftest playlist-stream <log>
+// Plays a steady 440 Hz tone through the playlist in real time (one 256-sample block every 5.3 ms, like the
+// audio callback) and counts what a listener would hear as crackle: gaps (8+ samples of silence) and clicks
+// (a jump in the waveform). Cases: 48 kHz file, 44.1 kHz file (resampled), live pitch moves, a loop region
+// cutting through the clip, and the whole-song loop.
+static int runPlaylistStreamTest (const File& logFile)
+{
+    StringArray log;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    AudioFormatManager fm;
+    fm.registerBasicFormats();
+    auto dir = logFile.getParentDirectory().getChildFile ("stream-test");
+    dir.createDirectory();
+
+    auto writeTone = [&] (double rate, double seconds) -> File
+    {
+        auto f = dir.getChildFile ("tone-" + String ((int) rate) + ".wav");
+        f.deleteFile();
+        std::unique_ptr<OutputStream> os (f.createOutputStream().release());
+        std::unique_ptr<AudioFormatWriter> w (WavAudioFormat().createWriterFor (os.get(), rate, 2, 24, {}, 0));
+        if (w == nullptr) return {};
+        os.release();
+        const int n = (int) (rate * seconds);
+        AudioBuffer<float> b (2, n);
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = 0.5f * (float) std::sin (MathConstants<double>::twoPi * 440.0 * i / rate);
+            b.setSample (0, i, v); b.setSample (1, i, v);
+        }
+        w->writeFromAudioSampleBuffer (b, 0, n);
+        return f;
+    };
+    const File t48 = writeTone (48000.0, 30.0), t44 = writeTone (44100.0, 30.0);
+    if (! t48.existsAsFile() || ! t44.existsAsFile()) { out ("could not write test tones"); return 1; }
+
+    struct Result { int gaps = 0, clicks = 0, wraps = 0; float peak = 0.0f; };
+    // setup(arr) builds the arrangement; during(block, arr, player) may edit it while playing
+    auto play = [&] (const File& f, double seconds, std::function<void (Playlist::Arrangement&)> setup,
+                     std::function<bool (int, Playlist::Arrangement&)> during, bool clicksMatter) -> Result
+    {
+        Playlist::Arrangement arr;
+        arr.bpm = 140.0;
+        arr.addFile (f, 0, 0.0, fm);
+        if (setup) setup (arr);
+        Playlist::Player pl (fm);
+        const int bs = 256;
+        pl.prepare (48000.0, bs);
+        pl.sync (arr);
+        pl.setPositionBeats (0.0);
+        pl.play();
+        const int blocks = (int) (seconds * 48000.0 / bs);
+        AudioBuffer<float> blk (2, bs);
+        Result r;
+        float x1 = 0.0f, x2 = 0.0f;
+        int quiet = 0;
+        double lastBeat = 0.0;
+        const double t0 = Time::getMillisecondCounterHiRes();
+        for (int k = 0; k < blocks; ++k)
+        {
+            // real-time pacing: block k is due at k * 5.33 ms
+            const double due = t0 + k * (1000.0 * bs / 48000.0);
+            while (Time::getMillisecondCounterHiRes() < due) Thread::sleep (1);
+            if (during && during (k, arr)) pl.sync (arr);
+            blk.clear();
+            pl.render (blk, bs);
+            const double beat = pl.positionBeats();
+            if (beat < lastBeat - 0.5) ++r.wraps;
+            lastBeat = beat;
+            for (int i = 0; i < bs; ++i)
+            {
+                const float x = blk.getSample (0, i);
+                r.peak = jmax (r.peak, std::abs (x));
+                const bool started = k > 2;   // skip the 64-sample declick ramp at the very start
+                if (started)
+                {
+                    if (std::abs (x) < 1.0e-4f) { if (++quiet == 8) ++r.gaps; }
+                    else quiet = 0;
+                    if (clicksMatter && std::abs (x - 2.0f * x1 + x2) > 0.02f) ++r.clicks;
+                }
+                x2 = x1; x1 = x;
+            }
+        }
+        pl.stop();
+        return r;
+    };
+
+    bool bad = false;
+    auto report = [&] (const String& name, const Result& r, bool wantWraps)
+    {
+        const bool ok = r.gaps == 0 && r.clicks == 0 && r.peak > 0.3f && (! wantWraps || r.wraps > 0);
+        out (name + ": gaps " + String (r.gaps) + ", clicks " + String (r.clicks) + ", loops " + String (r.wraps)
+             + ", peak " + String (r.peak, 2) + (ok ? "  ok" : "  FAIL"));
+        if (! ok) bad = true;
+    };
+
+    report ("48 kHz file, 8 s", play (t48, 8.0, {}, {}, true), false);
+    report ("44.1 kHz file (resampled), 8 s", play (t44, 8.0, {}, {}, true), false);
+    // live pitch moves: -1 semitone every 0.4 s, like dragging the PITCH knob down
+    report ("44.1 kHz file, pitch knob moving while it plays", play (t44, 8.0, {}, [] (int k, Playlist::Arrangement& a)
+    {
+        if (k % 75 != 0 || k == 0) return false;
+        a.clips.front().pitchSemis = jmax (-12, a.clips.front().pitchSemis - 1);
+        return true;
+    }, true), false);
+    // a loop region inside the clip: gaps only (the waveform legitimately jumps at the loop point)
+    report ("loop region beats 2-6 inside the clip", play (t44, 8.0, [] (Playlist::Arrangement& a)
+    {
+        a.loopStart = 2.0; a.loopEnd = 6.0; a.loopSet = a.loopOn = true;
+        a.clips.front().startBeat = 0.0;
+    }, {}, false), true);
+    // LOOP on with no region: the whole song repeats. A clip filling both bars plays straight through the wrap...
+    report ("whole-song loop, clip fills the song (2 bars)", play (t48, 8.0, [] (Playlist::Arrangement& a)
+    {
+        a.clips.front().lengthBeats = 8.0;
+        a.loopOn = true;
+    }, {}, false), true);
+    // ...and a shorter one leaves its natural silence before the bar line, then starts again on time with no gap
+    {
+        auto r = play (t48, 8.0, [] (Playlist::Arrangement& a)
+        {
+            a.clips.front().lengthBeats = 7.0;   // the song end rounds up to 8 beats: 0.43 s of real silence per pass
+            a.loopOn = true;
+        }, {}, false);
+        const bool ok = r.wraps > 0 && r.gaps <= r.wraps + 1 && r.clicks == 0;
+        out ("whole-song loop, clip ends before the bar: silences " + String (r.gaps) + " for " + String (r.wraps)
+             + " loops (one each = only the real tail)" + (ok ? "  ok" : "  FAIL"));
+        if (! ok) bad = true;
+    }
+
+    // a session with the accidental quarter-beat loop at bar 5 loads with the loop off
+    {
+        Playlist::Arrangement a;
+        auto x = parseXML ("<Playlist bpm=\"140.0\" loopStart=\"16.0\" loopEnd=\"16.25\" loopOn=\"1\"/>");
+        a.fromXml (*x);
+        const bool ok = ! a.loopOn && ! a.loopSet;
+        out (String ("Accidental 0.25-beat loop from an old session is dropped") + (ok ? "  ok" : "  FAIL"));
+        if (! ok) bad = true;
+    }
+    dir.deleteRecursively();
+    out (bad ? "PLAYLIST STREAM: FAIL" : "PLAYLIST STREAM: ALL OK");
+    return bad ? 1 : 0;
+}
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
+    if (flpPath == "playlist-stream") return runPlaylistStreamTest (logFile);
     // VoxDeck.exe --selftest bridge <log>   ("bridge-ui" also opens the plugin's own window for a moment)
     if (flpPath.equalsIgnoreCase ("bridge") || flpPath.equalsIgnoreCase ("bridge-ui")) return runBridgeSelfTest (logFile, flpPath.endsWithIgnoreCase ("-ui"));
     if (flpPath == "vx") return runVxSelfTest (logFile);
