@@ -73,20 +73,28 @@ Font display (float height)
 }
 
 //==============================================================================
+static Image makeNoiseTile (const ImageType& type)
+{
+    Image im (Image::ARGB, 128, 128, true, type);
+    Random rnd (0x5eed);
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x)
+        {
+            const float v = rnd.nextFloat();
+            im.setPixelAt (x, y, v > 0.5f ? Colours::white.withAlpha ((v - 0.5f) * 0.09f) : Colours::black.withAlpha ((0.5f - v) * 0.14f));
+        }
+    return im;
+}
+
 const Image& noiseTile()
 {
-    static Image img = []
+    // off the message thread (the splash thread) it hands out a software copy: native images there would be Direct2D
+    if (! MessageManager::existsAndIsCurrentThread())
     {
-        Image im (Image::ARGB, 128, 128, true);
-        Random rnd (0x5eed);
-        for (int y = 0; y < 128; ++y)
-            for (int x = 0; x < 128; ++x)
-            {
-                const float v = rnd.nextFloat();
-                im.setPixelAt (x, y, v > 0.5f ? Colours::white.withAlpha ((v - 0.5f) * 0.09f) : Colours::black.withAlpha ((0.5f - v) * 0.14f));
-            }
-        return im;
-    }();
+        static const Image soft = makeNoiseTile (SoftwareImageType());
+        return soft;
+    }
+    static const Image img = makeNoiseTile (NativeImageType());
     return img;
 }
 

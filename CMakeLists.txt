@@ -67,6 +67,7 @@ juce_add_binary_data(VoxDeckData SOURCES Resources/easter-egg/bird.png)
 
 target_sources(VoxDeck PRIVATE
     Source/Main.cpp
+    Source/SplashWindow.cpp
     Source/Engine.cpp
     Source/DeviceIO.cpp
     Source/AppCapture.cpp

@@ -9,13 +9,17 @@
 std::size_t processPrivateBytes();   // ProcStats.cpp
 extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow (unsigned long processId);   // user32
 #include "SetupWizard.h"
+#include "SplashWindow.h"
 
 //==============================================================================
 // Intro: a power-on sequence on a brushed plate. The emblem's LED bars sweep up and the tile powers on with a glow,
 // the wordmark arrives letter by letter and gets a chrome shine, a glass reflection crosses the plate, and a VU bar
 // shows the real loading steps. ~2.2 s; click or any key skips it. Audio starts while it's up.
 // Static art (plate, grain, vignette, watermark, wordmark) is rendered once at the screen's scale; frames only composite.
-class Splash : public juce::Component, private juce::Timer
+// The splash runs in its own window on its own thread (SplashWindow), so it keeps animating while the message thread
+// is busy loading. That thread only composites: every image here is a software image and all text is pre-rendered
+// on the message thread (fonts and Direct2D images stay off the splash thread).
+class Splash : public juce::Component
 {
 public:
     Splash()
@@ -23,42 +27,110 @@ public:
         setSize (640, 360);
         setOpaque (true);
         start = juce::Time::getMillisecondCounterHiRes();
-        setWantsKeyboardFocus (true);
     }
+    ~Splash() override { window.reset(); }   // joins the splash thread before anything it reads goes away
 
     void open()
     {
-        addToDesktop (juce::ComponentPeer::windowHasDropShadow | juce::ComponentPeer::windowIsTemporary);
-        centreWithSize (getWidth(), getHeight());
-        setAlwaysOnTop (true);
-        setVisible (true);
-        toFront (true);
-        startTimerHz (60);
+        float scale = 1.0f;
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            scale = (float) d->scale * juce::Desktop::getInstance().getGlobalScaleFactor();
+        buildLayers (scale);
+        {
+            const juce::ScopedLock sl (lock);
+            stepImg = textImage (step, stepFont(), stepColour(), stepBox(), scale);
+            stepScale = scale;
+        }
+        window = std::make_unique<SplashWindow> (getWidth(), getHeight(), scale,
+                                                 [this, scale] (juce::Graphics& g, juce::uint8& alpha) { return renderFrame (g, alpha, scale); },
+                                                 [this] { skipRequested = true; });
+        window->open();
     }
 
+    // message thread
     void setStep (const juce::String& s)
     {
+        const juce::ScopedLock sl (lock);
         step = s;
         ++steps;
-        repaint();
-        if (auto* p = getPeer()) p->performAnyPendingRepaintsNow();   // loading blocks the message loop; draw now
+        if (stepScale > 0.0f) stepImg = textImage (step, stepFont(), stepColour(), stepBox(), stepScale);
+        stepTimes.add (juce::String (elapsed(), 2) + " s  " + s);
     }
-    void setReady() { ready = true; readyAt = elapsed(); step = "Ready"; steps = totalSteps; }
+    void setReady()
+    {
+        const juce::ScopedLock sl (lock);
+        ready = true;
+        readyAt = elapsed();
+        step = "Ready";
+        steps = totalSteps;
+        if (stepScale > 0.0f) stepImg = textImage (step, stepFont(), stepColour(), stepBox(), stepScale);
+        stepTimes.add (juce::String (readyAt, 2) + " s  Ready");
+    }
+    juce::StringArray loadTimes() const { const juce::ScopedLock sl (lock); return stepTimes; }
+    juce::String frameStats() const { return juce::String (framesDrawn.load()) + " frames in " + juce::String (elapsed(), 2) + " s, longest gap " + juce::String (maxFrameGapMs.load(), 1) + " ms"; }
 
-    std::function<void()> onDone;
-    std::function<void()> onPowerOn;   // optional quiet tick (off by default; the app decides)
+    void requestSkip() { skipRequested = true; }   // tests: same as a click
+    std::function<void()> onDone;      // posted to the message thread once the splash has faded out
+    std::function<void()> onPowerOn;   // optional quiet tick (off by default; the app decides), posted too
     double forcedTime = -1.0;          // snapshots
     static constexpr int totalSteps = 5;
 
+    // snapshots (and any message-thread paint): same frame, drawn here
     void paint (juce::Graphics& g) override
     {
+        const float scale = (float) g.getInternalContext().getPhysicalPixelScaleFactor();
+        buildLayers (scale);
+        {
+            const juce::ScopedLock sl (lock);
+            if (std::abs (stepScale - scale) > 0.01f) { stepImg = textImage (step, stepFont(), stepColour(), stepBox(), scale); stepScale = scale; }
+        }
+        drawFrame (g, (float) (forcedTime >= 0.0 ? forcedTime : elapsed()), scale);
+    }
+
+private:
+    // splash thread: timing (power-on tick, ready, skip, fade-out), then the frame
+    bool renderFrame (juce::Graphics& g, juce::uint8& alpha, float scale)
+    {
+        const double e = elapsed();
+        if (lastFrameAt > 0.0) maxFrameGapMs = juce::jmax (maxFrameGapMs.load(), (e - lastFrameAt) * 1000.0);
+        lastFrameAt = e;
+        ++framesDrawn;
+        if (! tickDone && e > 0.9) { tickDone = true; if (onPowerOn) juce::MessageManager::callAsync (onPowerOn); }
+        bool isReady = false;
+        double readyTime = 0.0;
+        {
+            const juce::ScopedLock sl (lock);
+            isReady = ready;
+            readyTime = readyAt;
+        }
+        float a = 1.0f;
+        if (isReady)
+        {
+            if (skipRequested) return finish();
+            // ~2.2 s in total, and a beat after loading finished
+            if (fadeStart <= 0.0 && e > juce::jmax (2.2, readyTime + 0.3)) fadeStart = e;
+            if (fadeStart > 0.0)
+            {
+                a = juce::jlimit (0.0f, 1.0f, 1.0f - (float) ((e - fadeStart) / 0.25));
+                if (e - fadeStart > 0.25) return finish();
+            }
+        }
+        drawFrame (g, (float) e, scale);
+        alpha = (juce::uint8) juce::roundToInt (a * 255.0f);
+        return true;
+    }
+    bool finish()
+    {
+        if (! done.exchange (true) && onDone) juce::MessageManager::callAsync (onDone);
+        return false;
+    }
+
+    void drawFrame (juce::Graphics& g, const float t, const float scale)
+    {
         using namespace juce;
-        const float t = (float) (forcedTime >= 0.0 ? forcedTime : elapsed());
         auto r = getLocalBounds().toFloat();
         auto ease = [] (float x) { x = jlimit (0.0f, 1.0f, x); return 1.0f - std::pow (1.0f - x, 3.0f); };
         auto back = [] (float x) { x = jlimit (0.0f, 1.0f, x); const float c1 = 1.5f, c3 = c1 + 1.0f; return 1.0f + c3 * std::pow (x - 1.0f, 3.0f) + c1 * std::pow (x - 1.0f, 2.0f); };
-        const float scale = (float) g.getInternalContext().getPhysicalPixelScaleFactor();
-        buildLayers (scale);
 
         // --- plate fades up from black
         g.fillAll (Colours::black);
@@ -80,11 +152,21 @@ public:
         const float lit = ease ((t - 0.30f) / 0.60f);
         const float flash = t > 0.9f ? std::exp (-(t - 0.9f) / 0.18f) : 0.0f;   // power-on surge
         const float glow = jlimit (0.0f, 1.0f, (t - 0.85f) / 0.25f) * (0.55f + 0.12f * std::sin ((t - 1.0f) * 2.6f)) + 0.8f * flash;
+        if (const float ea = jlimit (0.0f, 1.0f, (t - 0.08f) / 0.18f); ea > 0.0f)
         {
-            Graphics::ScopedSaveState ss (g);
-            g.beginTransparencyLayer (jlimit (0.0f, 1.0f, (t - 0.08f) / 0.18f));
-            Style::logoEmblem (g, em, jlimit (0.0f, 1.0f, glow), lit);
-            g.endTransparencyLayer();
+            // drawn into a software scratch image, then faded in (a transparency layer would be a Direct2D image)
+            const auto area = Rectangle<float> (0.0f, 10.0f, 280.0f, 280.0f);   // centred on the emblem, halo included
+            const int side = roundToInt (area.getWidth() * scale);
+            if (emblemImg.getWidth() != side) emblemImg = Image (Image::ARGB, side, side, true, SoftwareImageType());
+            else emblemImg.clear (emblemImg.getBounds());
+            {
+                Graphics eg (emblemImg);
+                eg.addTransform (AffineTransform::translation (-area.getX(), -area.getY()).scaled (scale));
+                Style::logoEmblem (eg, em, jlimit (0.0f, 1.0f, glow), lit);
+            }
+            g.setOpacity (ea);
+            g.drawImage (emblemImg, area);
+            g.setOpacity (1.0f);
         }
         if (flash > 0.01f)
         {
@@ -129,17 +211,13 @@ public:
         }
         {
             const float da = ease ((t - 1.05f) / 0.4f), ta = ease ((t - 1.2f) / 0.45f);
-            Font caps (FontOptions ("Tahoma", 11.0f, Font::bold));
-            caps.setExtraKerningFactor (0.22f);
-            g.setFont (caps);
-            g.setColour (Theme::dim.brighter (0.25f).withAlpha (da));
-            g.drawText ("VOICE MIXER  /  SOUNDBOARD  /  STUDIO", Rectangle<float> (x0 + 2.0f, 174.0f, r.getWidth() - x0, 16.0f), Justification::centredLeft);
-            g.setColour (Theme::text.withAlpha (0.92f * ta));
-            g.setFont (Style::font (13.5f, true));
-            g.drawText ("A mixer + DAW for your voice on Discord", Rectangle<float> (x0 + 2.0f, 200.0f + (1.0f - ta) * 4.0f, r.getWidth() - x0, 18.0f), Justification::centredLeft);
-            g.setColour (Theme::dim.withAlpha (ta));
-            g.setFont (Style::font (11.5f));
-            g.drawText ("Voicemeeter-style routing, FL-style workspace, one light app.", Rectangle<float> (x0 + 2.0f, 220.0f + (1.0f - ta) * 4.0f, r.getWidth() - x0, 16.0f), Justification::centredLeft);
+            // the caption lines are pre-rendered text (no fonts on the splash thread)
+            g.setOpacity (da);
+            g.drawImage (capsImg, capsBox());
+            g.setOpacity (ta);
+            g.drawImage (tagImg, tagBox().translated (0.0f, (1.0f - ta) * 4.0f));
+            g.drawImage (descImg, descBox().translated (0.0f, (1.0f - ta) * 4.0f));
+            g.setOpacity (1.0f);
         }
 
         // --- glass reflection: a soft diagonal band crossing the whole plate once
@@ -159,7 +237,14 @@ public:
         auto bar = Rectangle<float> (0.0f, r.getBottom() - 58.0f, r.getWidth(), 58.0f);
         auto well = Rectangle<float> (26.0f, bar.getY() + 10.0f, r.getWidth() - 52.0f, 20.0f);
         auto ws = well.reduced (8.0f, 0.0f);
-        const float target = (float) jlimit (0, totalSteps, steps) / (float) totalSteps;
+        Image stepI;
+        int stepsNow = 0;
+        {
+            const ScopedLock sl (lock);
+            stepI = stepImg;
+            stepsNow = steps;
+        }
+        const float target = (float) jlimit (0, totalSteps, stepsNow) / (float) totalSteps;
         const float fill = forcedTime >= 0.0 ? target : (vu += (target - vu) * 0.18f);
         auto meter = ws.removeFromRight (ws.getWidth() * 0.42f).reduced (0.0f, 6.0f);
         const int segs = 28;
@@ -181,21 +266,42 @@ public:
                 g.fillRect (cell);
             }
         }
-        g.setColour (Theme::accent.withAlpha (0.9f * sa));
-        g.setFont (Style::font (11.0f, true));
-        g.drawText (step, ws.withTrimmedRight (10.0f), Justification::centredLeft, true);
+        g.setOpacity (sa);
+        g.drawImage (stepI, stepBox());
+        g.setOpacity (1.0f);
     }
-    void mouseDown (const juce::MouseEvent&) override { skip(); }
-    bool keyPressed (const juce::KeyPress&) override { skip(); return true; }
 
-private:
+    // the boxes the pre-rendered text sits in (same places the text used to be drawn)
+    static constexpr float textX = 254.0f;
+    juce::Rectangle<float> capsBox() const { return { textX, 174.0f, (float) getWidth() - textX + 2.0f, 16.0f }; }
+    juce::Rectangle<float> tagBox() const  { return { textX, 200.0f, (float) getWidth() - textX + 2.0f, 18.0f }; }
+    juce::Rectangle<float> descBox() const { return { textX, 220.0f, (float) getWidth() - textX + 2.0f, 16.0f }; }
+    juce::Rectangle<float> stepBox() const
+    {
+        auto ws = juce::Rectangle<float> (26.0f, (float) getHeight() - 58.0f + 10.0f, (float) getWidth() - 52.0f, 20.0f).reduced (8.0f, 0.0f);
+        ws.removeFromRight (ws.getWidth() * 0.42f);
+        return ws.withTrimmedRight (10.0f);
+    }
+    static juce::Font stepFont() { return Style::font (11.0f, true); }
+    static juce::Colour stepColour() { return Theme::accent.withAlpha (0.9f); }
+    static juce::Image textImage (const juce::String& text, const juce::Font& f, juce::Colour c, juce::Rectangle<float> box, float scale)
+    {
+        juce::Image img (juce::Image::ARGB, juce::jmax (1, juce::roundToInt (box.getWidth() * scale)), juce::jmax (1, juce::roundToInt (box.getHeight() * scale)), true, juce::SoftwareImageType());
+        juce::Graphics g (img);
+        g.addTransform (juce::AffineTransform::scale (scale));
+        g.setColour (c);
+        g.setFont (f);
+        g.drawText (text, juce::Rectangle<float> (box.getWidth(), box.getHeight()), juce::Justification::centredLeft, true);
+        return img;
+    }
+
     void buildLayers (float scale)
     {
         using namespace juce;
         if (backdrop.isValid() && std::abs (scale - builtScale) < 0.01f) return;
         builtScale = scale;
         auto r = getLocalBounds().toFloat();
-        backdrop = Image (Image::RGB, roundToInt (r.getWidth() * scale), roundToInt (r.getHeight() * scale), true);
+        backdrop = Image (Image::RGB, roundToInt (r.getWidth() * scale), roundToInt (r.getHeight() * scale), true, SoftwareImageType());
         {
             Graphics g (backdrop);
             g.addTransform (AffineTransform::scale (scale));
@@ -233,7 +339,7 @@ private:
         }
         // the wordmark, once, plus a mask for the shine and the letters' columns for the reveal
         const float wh = 62.0f, ww = std::ceil (Style::wordmarkWidth (wh)) + 6.0f;
-        wordImg = Image (Image::ARGB, roundToInt (ww * scale), roundToInt (wh * scale), true);
+        wordImg = Image (Image::ARGB, roundToInt (ww * scale), roundToInt (wh * scale), true, SoftwareImageType());
         {
             Graphics g (wordImg);
             g.addTransform (AffineTransform::scale (scale));
@@ -241,41 +347,38 @@ private:
         }
         wordMask = wordImg;
         letters = Style::wordmarkLetters ({ 0.0f, 0.0f, ww, wh });
+
+        // the three caption lines, pre-rendered
+        Font caps (FontOptions ("Tahoma", 11.0f, Font::bold));
+        caps.setExtraKerningFactor (0.22f);
+        capsImg = textImage ("VOICE MIXER  /  SOUNDBOARD  /  STUDIO", caps, Theme::dim.brighter (0.25f), capsBox(), scale);
+        tagImg = textImage ("A mixer + DAW for your voice on Discord", Style::font (13.5f, true), Theme::text.withAlpha (0.92f), tagBox(), scale);
+        descImg = textImage ("Voicemeeter-style routing, FL-style workspace, one light app.", Style::font (11.5f), Theme::dim, descBox(), scale);
     }
 
     double elapsed() const { return (juce::Time::getMillisecondCounterHiRes() - start) / 1000.0; }
-    void skip() { if (ready) finish(); else skipRequested = true; }
-    void finish()
-    {
-        if (done) return;
-        done = true;
-        stopTimer();
-        setVisible (false);
-        if (onDone) juce::MessageManager::callAsync (onDone);
-    }
-    void timerCallback() override
-    {
-        repaint();
-        const double e = elapsed();
-        if (! tickDone && e > 0.9) { tickDone = true; if (onPowerOn) onPowerOn(); }
-        if (! ready) return;
-        if (skipRequested) { finish(); return; }
-        // ~2.2 s in total, and a beat after loading finished
-        if (fadeStart <= 0.0 && e > juce::jmax (2.2, readyAt + 0.3)) fadeStart = e;
-        if (fadeStart > 0.0)
-        {
-            setAlpha (juce::jlimit (0.0f, 1.0f, 1.0f - (float) ((e - fadeStart) / 0.25)));
-            if (e - fadeStart > 0.25) finish();
-        }
-    }
 
-    juce::Image backdrop, wordImg, wordMask;
+    std::unique_ptr<SplashWindow> window;
+    juce::Image backdrop, wordImg, wordMask, capsImg, tagImg, descImg;   // message thread builds, splash thread reads
+    juce::Image emblemImg;                                               // splash thread's scratch
     juce::Array<juce::Range<float>> letters;
     float builtScale = 0.0f, vu = 0.0f;
-    double start = 0.0, readyAt = 0.0, fadeStart = 0.0;
+    double start = 0.0, fadeStart = 0.0;
+
+    juce::CriticalSection lock;          // guards step / stepImg / steps / ready / readyAt / stepTimes
     juce::String step { "Starting..." };
+    juce::Image stepImg;
+    float stepScale = 0.0f;
     int steps = 0;
-    bool ready = false, done = false, skipRequested = false, tickDone = false;
+    bool ready = false;
+    double readyAt = 0.0;
+    juce::StringArray stepTimes;
+
+    std::atomic<bool> skipRequested { false }, done { false };
+    bool tickDone = false;
+    std::atomic<int> framesDrawn { 0 };
+    std::atomic<double> maxFrameGapMs { 0.0 };
+    double lastFrameAt = 0.0;
 };
 
 // Writes Resources/icon-*.png and installer/VoxDeck.ico from the vector logo.
@@ -358,7 +461,7 @@ public:
         // forward). We're the foreground process here, so let the running copy take the focus (ASFW_ANY).
         AllowSetForegroundWindow ((unsigned long) -1);
         return cmd.contains ("--scan-plugin") || cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest")
-            || cmd.contains ("--tone") || cmd.contains ("--apptest") || cmd.contains ("--extrastest") || cmd.contains ("--controltest") || cmd.contains ("--snapshot-guide");
+            || cmd.contains ("--tone") || cmd.contains ("--apptest") || cmd.contains ("--extrastest") || cmd.contains ("--controltest") || cmd.contains ("--snapshot-guide") || cmd.contains ("--splashtest");
     }
 
     void initialise (const juce::String& cmd) override
@@ -534,6 +637,36 @@ public:
             args.trim(); args.removeEmptyStrings();
             for (auto& a : args) a = a.unquoted();
             Guide::runSnapshots (args, [this] { quit(); });
+            return;
+        }
+        if (cmd.contains ("--splashtest"))
+        {
+            // the real threaded splash over a message thread that's blocked like a slow load (no audio, no session):
+            // logs how many frames it drew and the longest gap between two
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            args.trim(); args.removeEmptyStrings();
+            for (auto& a : args) a = a.unquoted();
+            const juce::File log (args[args.indexOf ("--splashtest") + 1]);
+            const bool skipEarly = args.contains ("--skip");
+            splash = std::make_unique<Splash>();
+            splash->onDone = [this, log]
+            {
+                log.replaceWithText ("SPLASHTEST " + splash->frameStats() + "\r\n" + splash->loadTimes().joinIntoString ("\r\n") + "\r\n");
+                splash.reset();
+                quit();
+            };
+            splash->open();
+            splash->setStep ("Starting...");
+            juce::MessageManager::callAsync ([this, skipEarly]
+            {
+                for (auto* s : { "Loading session and plugins...", "Starting audio devices...", "Loading sounds...", "Building the workspace..." })
+                {
+                    splash->setStep (s);
+                    juce::Thread::sleep (900);   // the message thread is stuck, like a plugin or ASIO open
+                }
+                if (skipEarly) splash->requestSkip();
+                splash->setReady();
+            });
             return;
         }
         if (cmd.contains ("--snapshot-splash"))
@@ -888,7 +1021,14 @@ public:
                 tray = std::make_unique<Tray> (*this);
                 markRunning();
                 MainComponent::loadStep = nullptr;
-                if (splash != nullptr) splash->setReady(); else showWindow();
+                if (splash != nullptr)
+                {
+                    splash->setReady();
+                    // how long each loading step took, for "the splash sat there for ages" reports
+                    juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("VoxDeck").getChildFile ("startup.txt")
+                        .replaceWithText (juce::Time::getCurrentTime().toISO8601 (true) + "\r\n" + splash->loadTimes().joinIntoString ("\r\n") + "\r\n");
+                }
+                else showWindow();
             });
             return;
         }
