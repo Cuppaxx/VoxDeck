@@ -453,11 +453,13 @@ static int runPlaylistToolsTest (const File& logFile)
     out (fails == 0 ? "PLAYLIST TOOLS: ALL OK" : "PLAYLIST TOOLS: FAIL");
     return fails == 0 ? 0 : 1;
 }
+int runMashupSelfTest (const File& logFile);   // MashupTest.cpp
 
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "playlist-stream") return runPlaylistStreamTest (logFile);
     if (flpPath == "playlist-tools") return runPlaylistToolsTest (logFile);
+    if (flpPath == "mashup") return runMashupSelfTest (logFile);   // tempo detection, time-stretch, mashup render
     // VoxDeck.exe --selftest bridge <log>   ("bridge-ui" also opens the plugin's own window for a moment)
     if (flpPath.equalsIgnoreCase ("bridge") || flpPath.equalsIgnoreCase ("bridge-ui")) return runBridgeSelfTest (logFile, flpPath.endsWithIgnoreCase ("-ui"));
     if (flpPath == "vx") return runVxSelfTest (logFile);

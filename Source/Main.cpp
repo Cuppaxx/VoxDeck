@@ -11,6 +11,8 @@ extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow (unsigne
 #include "SetupWizard.h"
 #include "WinFrame.h"
 #include "SplashWindow.h"
+#include "Mashup.h"
+#include "MashupUi.h"
 
 //==============================================================================
 // Intro: a power-on sequence on a brushed plate. The emblem's LED bars sweep up and the tile powers on with a glow,
@@ -926,6 +928,28 @@ public:
                     juce::FileOutputStream cos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-clip.png"));
                     if (cos.openedOk()) { cos.setPosition (0); cos.truncate(); juce::PNGImageFormat().writeImageToStream (ci, cos); }
                     offscreen->getPlaylist().changed();
+                }
+                if (args.contains ("--mashup-window"))
+                {
+                    // two synthetic songs (written next to the snapshot), the Mashup dialog drawn with their analysis
+                    // done, then again mid-render: <name>-mashup.png, <name>-mashup-render.png
+                    auto& arr = offscreen->engine.arrangement;
+                    auto& fm = offscreen->engine.soundboard.formats;
+                    const auto dir = snapshotFile.getSiblingFile ("mashup-demo");
+                    const auto fa = dir.getChildFile ("Night Drive (120).wav"), fb = dir.getChildFile ("Lights Out (140).wav");
+                    Mashup::writeWav (fa, Mashup::synthSong (120.0, 40.0, 44100.0, 0.0, 3.0, 5), 44100.0);
+                    Mashup::writeWav (fb, Mashup::synthSong (140.0, 40.0, 44100.0, 0.2, 0.0, 6), 44100.0);
+                    auto* ca = arr.addFile (fa, 8, 0.0, fm, juce::Colour (0xff3f8f6f));
+                    const int ida = ca != nullptr ? ca->id : -1;
+                    auto* cb = arr.addFile (fb, 9, 4.0, fm, juce::Colour (0xffc96a3d));
+                    const int idb = cb != nullptr ? cb->id : -1;
+                    offscreen->getPlaylist().changed();
+                    for (int k = 0; k < 2; ++k)
+                    {
+                        auto mi = MashupUi::render (offscreen->getPlaylist(), offscreen->engine, ida, idb, k == 0 ? -1.0 : 0.42);
+                        juce::FileOutputStream mos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + (k == 0 ? "-mashup.png" : "-mashup-render.png")));
+                        if (mos.openedOk()) { mos.setPosition (0); mos.truncate(); juce::PNGImageFormat().writeImageToStream (mi, mos); }
+                    }
                 }
                 if (args.contains ("--extras-demo"))
                     for (int w = 0; w < 2; ++w)
