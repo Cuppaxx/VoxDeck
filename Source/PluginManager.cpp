@@ -2,6 +2,7 @@
 #include "FxChain.h"
 #include "Style.h"
 #include "VxCore.h"
+#include "Engine.h"
 
 #if JUCE_WINDOWS
 extern "C" __declspec(dllimport) unsigned int __stdcall SetErrorMode (unsigned int);
@@ -79,6 +80,8 @@ PluginManager::~PluginManager()
 File PluginManager::cacheFile() const
 {
     if (cacheFileOverride != File()) return cacheFileOverride;
+    // test sessions (snapshots, fuzz, menutest...) never touch the real cache
+    if (Engine::sessionOverride != File()) return Engine::sessionOverride.getSiblingFile ("plugins-test.xml");
     return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("VoxDeck").getChildFile ("plugins.xml");
 }
 
@@ -1003,7 +1006,7 @@ public:
         auto& pm = PluginManager::get();
         pm.load();
         pm.addChangeListener (this);
-        if (! pm.hasCache() && ! pm.isScanning()) pm.scan();   // first use: find what's installed (in the background)
+        if (! pm.hasCache() && ! pm.isScanning() && Engine::sessionOverride == File()) pm.scan();   // first use: find what's installed (not in test sessions)
         search.setTextToShowWhenEmpty ("Type to search plugins...", Theme::dim);
         search.setFont (uiF (14.0f));
         search.onTextChange = [this] { refresh(); };
@@ -1226,7 +1229,8 @@ void showPluginPicker (Component& anchor, std::function<void (const PluginDescri
     box.setDismissalMouseClicksAreAlwaysConsumed (true);
 }
 
-void showVxMenu (Component& anchor, std::function<void (const String&)> onVx, std::function<void()> onEffector)
+void showVxMenu (Component& anchor, std::function<void (const String&)> onVx, std::function<void()> onEffector,
+                 std::function<void (PopupMenu&)> extend, std::function<void (int)> onOther)
 {
     PopupMenu m;
     m.addSectionHeader ("VoxDeck FX  (built in, no plugins needed)");
@@ -1245,11 +1249,13 @@ void showVxMenu (Component& anchor, std::function<void (const String&)> onVx, st
     PopupMenu::Item eff ("Effector  (FL-style multi-effect)");
     eff.itemID = 1000;
     m.addItem (eff);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&anchor), [onVx, onEffector] (int r)
+    if (extend) { m.addSeparator(); extend (m); }
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&anchor), [onVx, onEffector, onOther] (int r)
     {
         const auto& c = vx::catalogue();
         if (r == 1000) { if (onEffector) onEffector(); }
         else if (r >= 1 && r <= (int) c.size() && onVx) onVx (c[(size_t) (r - 1)].id);
+        else if (r >= 4900 && onOther) onOther (r);
     });
 }
 

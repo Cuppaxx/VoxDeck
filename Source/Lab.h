@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "VxCarriers.h"
 #include <atomic>
 #include <memory>
 
@@ -96,8 +97,8 @@ public:
     std::shared_ptr<LabSample> getSample() const;
     bool loadFile (const juce::File&, juce::AudioFormatManager&, juce::String& err);
     void play()                 { proc.noteOn (0, true); }
-    void noteOn (int semis)     { proc.noteOn (semis, params.fullLength.load()); }
-    void noteOff (int semis)    { proc.noteOff (semis); }
+    void noteOn (int semis)     { proc.noteOn (semis, params.fullLength.load()); vx::carriers::noteOn (60 + semis); }
+    void noteOff (int semis)    { proc.noteOff (semis); vx::carriers::noteOff (60 + semis); }
     void stopAll()              { proc.stopAll(); }
     void tapeStop()             { proc.tapeStop(); }
     void getPlayheads (std::vector<float>& out) const;

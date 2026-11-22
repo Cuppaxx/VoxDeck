@@ -675,5 +675,22 @@ private:
 };
 
 AudioProcessorEditor* VxEq::createEditor() { return new VxEqEditor (*this); }
+
+double eqResponseDb (AudioProcessor& p, double f)
+{
+    auto* eq = dynamic_cast<VxEq*> (&p);
+    if (eq == nullptr) return 0.0;
+    double db = eq->value ("output");
+    Svf s[4];
+    for (int b = 0; b < numBands; ++b)
+    {
+        if (! eq->bandOn (b)) continue;
+        const int n = eq->sectionsFor (b, s);
+        std::complex<double> h = 1.0;
+        for (int k = 0; k < n; ++k) h *= s[k].response (f, eq->sampleRate);
+        db += 20.0 * std::log10 (jmax (1.0e-9, std::abs (h)));
+    }
+    return db;
+}
 std::unique_ptr<Processor> makeEq() { return std::make_unique<VxEq>(); }
 }

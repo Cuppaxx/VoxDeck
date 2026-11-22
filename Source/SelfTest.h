@@ -15,3 +15,4 @@ int runStressTest (const juce::String& device, const juce::File& logFile, const 
 int runVxSelfTest (const juce::File& logFile);
 int runVxSnapshots (const juce::File& dir);
 int runPluginScanTest (const juce::File& logFile);
+int runMicPresetsTest (const juce::File& folder);   // --selftest micpresets <folder> (MicStartersTest.cpp)

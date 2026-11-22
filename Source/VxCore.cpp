@@ -18,6 +18,7 @@ const std::vector<Info>& catalogue()
         { "saturate", "VX Saturate", "Tape, tube, wavefold and bitcrush saturation with optional oversampling",                    "Saturation" },
         { "voice",    "VX Voice",    "Live voice changer: pitch and formant shift, independent of each other",                     "Pitch" },
         { "tune",     "VX Tune",     "Real-time pitch correction to a key and scale",                                               "Pitch" },
+        { "vocode",   "VX Vocode",   "Vocoder: talk through a song, another strip (Spotify...) or a synth chord. Zero latency",    "Pitch" },
     };
     return list;
 }
@@ -35,6 +36,7 @@ std::unique_ptr<AudioProcessor> create (const String& id)
     if (id == "saturate") return makeSaturate();
     if (id == "voice") return makeVoice();
     if (id == "tune") return makeTune();
+    if (id == "vocode") return makeVocode();
     return nullptr;
 }
 

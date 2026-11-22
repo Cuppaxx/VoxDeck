@@ -58,6 +58,10 @@ target_sources(VoxDeck PRIVATE
     Source/VxSaturate.cpp
     Source/VxPitch.cpp
     Source/VxDenoise.cpp
+    Source/VxVocode.cpp
+    Source/MicStarters.cpp
+    Source/MicStartersUi.cpp
+    Source/MicStartersTest.cpp
     Source/VxSelfTest.cpp
     Source/PluginManager.cpp
     Source/CrashHandler.cpp)

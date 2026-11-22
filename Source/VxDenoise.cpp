@@ -79,6 +79,7 @@ public:
     float latencyMs() const { return (float) (getLatencySamples() * 1000.0 / sampleRate); }
     String debugInfo() const override { return "voice " + String (vadNow.load(), 2) + ", reduction " + String (reductionDb.load(), 1) + " dB"; }
 
+    HistoryFifo* historyFifo() override { return &history; }
     HistoryFifo history;                 // in = before (dB), out = after (dB), gr = removed (dB), flag = voice
     std::atomic<float> vadNow { 0.0f }, reductionDb { 0.0f }, inPeak { 0.0f }, outPeak { 0.0f };
 

@@ -197,6 +197,9 @@ private:
     };
     void openEditor (int index);
     void showAddMenu();
+public:
+    void openEditorFor (const std::shared_ptr<FxSlot>&);   // opens the slot's window (no toggle)
+private:
 
     Engine& engine;
     FxChain* chain = nullptr;
@@ -273,6 +276,7 @@ public:
     void setHighlightFile (const juce::File& f) { if (f != highlightFile) { highlightFile = f; repaint(); for (auto* c : getChildren()) c->repaint(); grid.repaint(); } }
     Engine& engine;
     std::function<void (int uid)> onOpenInPlayArea;
+    std::function<void (const juce::File&)> onVocode;   // "Vocode to this": VX Vocode on MIC with this sound as the carrier
     bool rackView = true;                // FL channel rack rows (default) or the pad grid
     void setRackView (bool);
     void demoPlaying();   // snapshots: a few pads look like they're playing
@@ -380,6 +384,7 @@ public:
     void showView (int view);                 // ToolbarComp::ViewPlaylist / ViewRack / ViewPlayArea
     void setPanel (int panel, bool on);       // ToolbarComp::PanelBrowser / PanelMixer / PanelFx
     void openPadInPlayArea (int uid);
+    void vocodeTo (const juce::File&);   // VX Vocode on the MIC insert with this file as the carrier (added if needed), editor open
     void closeAllPluginWindows() { chain.closeAllWindows(); chain2.closeAllWindows(); }
     void selectFx (int strip);
     bool keyPressed (const juce::KeyPress&) override;

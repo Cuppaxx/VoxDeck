@@ -185,6 +185,8 @@ void FxChain::processImpl (juce::AudioBuffer<float>& io, int n, juce::AudioBuffe
     if (tapMode == 2) takeTap();
     auto peakIn = juce::jmax (io.getMagnitude (0, 0, n), io.getMagnitude (1, 0, n));
     for (float cur = inPeak.load(); peakIn > cur && ! inPeak.compare_exchange_weak (cur, peakIn);) {}
+    auto* obs = observer.load();
+    if (obs != nullptr) obs->chainInput (io, n);
     struct OutMeter
     {
         FxChain& ch; juce::AudioBuffer<float>& b; int n;
@@ -235,6 +237,7 @@ void FxChain::processImpl (juce::AudioBuffer<float>& io, int n, juce::AudioBuffe
                 io.addFrom (c, 0, s.dry, c, 0, n, 1.0f - mix);
             }
     }
+    if (obs != nullptr) obs->chainOutput (io, n);
     takeTap();   // no lookahead anywhere: the monitor gets the whole chain
 }
 

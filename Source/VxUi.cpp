@@ -99,7 +99,12 @@ void Knob::resized()
 
 void Knob::paint (Graphics& g)
 {
-    Style::engraved (g, caption.toUpperCase(), getLocalBounds().removeFromTop (roundToInt (15.0f * scale)), Justification::centred, 10.0f * scale, Theme::dim.brighter (0.25f));
+    // the caption shrinks to fit narrow knob rows (engraved small caps with extra letter spacing)
+    const auto cap = caption.toUpperCase();
+    float fs = 10.0f * scale;
+    const float tw = GlyphArrangement::getStringWidth (Style::display (fs), cap) * 1.12f;
+    if (tw > (float) getWidth() - 2.0f) fs = jmax (7.0f * scale, fs * ((float) getWidth() - 2.0f) / tw);
+    Style::engraved (g, cap, getLocalBounds().removeFromTop (roundToInt (15.0f * scale)), Justification::centred, fs, Theme::dim.brighter (0.25f));
     if (param != nullptr && typing == nullptr)
         readout (g, readoutArea.toFloat(), param->getCurrentValueAsText(), accent, 11.0f * scale);
 }

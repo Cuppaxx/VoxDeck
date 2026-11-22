@@ -5,6 +5,7 @@
 // which changes the pitch but keeps the grain's shape, so the formants stay where they were. Reading each grain
 // faster or slower moves the formants on their own. Fixed latency: 22 ms (12 ms in low-latency mode).
 #include "VxUi.h"
+#include "VxCarriers.h"
 
 using namespace juce;
 
@@ -359,6 +360,7 @@ private:
         const int ll = lowLat->load() > 0.5f ? 1 : 0;
         if (ll != curLL) { curLL = ll; eng.prepare (sampleRate, ll == 1); setLatencySamples (eng.latency()); }
         const float retuneMs = retune->load(), hum = human->load() * 0.01f;
+        carriers::tuneKey = (int) key->load(); carriers::tuneScale = (int) scale->load();
         const double sr = sampleRate;
         eng.process (ch, numCh, n, 1.0f, mix->load() * 0.01f, [&] (float T, bool voiced)
         {

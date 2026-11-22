@@ -76,6 +76,7 @@ public:
     void move (int from, int to);
     void clear();
     int size() const { return (int) slots.size(); }
+    double getSampleRate() const { return sampleRate; }
     std::shared_ptr<FxSlot> get (int i) const { return i >= 0 && i < (int) slots.size() ? slots[(size_t) i] : nullptr; }
 
     std::shared_ptr<FxSlot> makePluginSlot (const juce::PluginDescription&, juce::String& err);
@@ -95,6 +96,16 @@ public:
     void fromXml (const juce::XmlElement&);
 
     std::function<void()> onChange;
+
+    // Optional listener on the audio thread: sees the chain's input before the first slot and may change its output
+    // after the last one (level-matched Compare, calibration capture). The owner keeps it alive while it's set.
+    struct Observer
+    {
+        virtual ~Observer() = default;
+        virtual void chainInput (juce::AudioBuffer<float>&, int numSamples) = 0;
+        virtual void chainOutput (juce::AudioBuffer<float>&, int numSamples) = 0;
+    };
+    std::atomic<Observer*> observer { nullptr };
 
     // for the FX panel: peak in / out since the UI last looked, and how many slots actually do something
     std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f };

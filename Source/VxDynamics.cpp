@@ -62,6 +62,7 @@ public:
     float curveAt (float in) const { return in + compGain (in, thr->load(), ratio->load(), knee->load()) + makeupDb(); }
 
     HistoryFifo history;
+    HistoryFifo* historyFifo() override { return &history; }
     std::atomic<float> grNow { 0.0f }, inNow { -100.0f }, outNow { -100.0f };
 
 private:
@@ -164,6 +165,7 @@ public:
     }
 
     HistoryFifo history;
+    HistoryFifo* historyFifo() override { return &history; }
     std::atomic<float> grNow { 0.0f }, inNow { -100.0f };
     std::atomic<bool> isOpen { false };
 
@@ -246,6 +248,7 @@ public:
     AudioProcessorEditor* createEditor() override;
 
     HistoryFifo history;
+    HistoryFifo* historyFifo() override { return &history; }
     ScopeTap<8192> tap;
     std::atomic<float> grNow { 0.0f };
 
@@ -342,6 +345,7 @@ public:
     AudioProcessorEditor* createEditor() override;
 
     HistoryFifo history;
+    HistoryFifo* historyFifo() override { return &history; }
     std::atomic<float> grNow { 0.0f }, outNow { -100.0f }, inNow { -100.0f };
     float latencyMs() const { return (float) (getLatencySamples() * 1000.0 / sampleRate); }
 
@@ -355,7 +359,7 @@ private:
     int wpos = 0, curLook = -1, curL = 0;
     double boxSum = 0.0;
     float env = 1.0f;
-    float hist[2][4] {};          // last 4 input samples per channel (true peak)
+    float hist[2][16] {};         // last 16 input samples per channel (true peak)
     Smooth inGain;
     HistoryWriter hw;
     long long t = 0;
@@ -369,17 +373,39 @@ private:
         std::memset (hist, 0, sizeof (hist));
     }
 
-    static inline float hermite (float y0, float y1, float y2, float y3, float x)
+    // 4x true-peak interpolation (BS.1770 style): Kaiser-windowed sinc, 16 taps per phase, for the points 1/4, 1/2, 3/4
+    // of the way to the next sample. Unity gain at DC.
+    static const std::array<std::array<float, 16>, 3>& tpKernel()
     {
-        const float c0 = y1, c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
-        return ((c3 * x + c2) * x + c1) * x + c0;
+        static const auto k = []
+        {
+            std::array<std::array<float, 16>, 3> t {};
+            auto i0 = [] (double x) { double s = 1.0, term = 1.0; for (int k = 1; k < 30; ++k) { term *= (x / (2.0 * k)) * (x / (2.0 * k)); s += term; } return s; };
+            const double beta = 7.0, R = 8.5;
+            for (int p = 0; p < 3; ++p)
+            {
+                const double phi = 0.25 * (p + 1);
+                double sum = 0.0;
+                for (int d = -7; d <= 8; ++d)
+                {
+                    const double x = phi - d;
+                    const double sinc = std::abs (x) < 1e-9 ? 1.0 : std::sin (MathConstants<double>::pi * x) / (MathConstants<double>::pi * x);
+                    const double w = i0 (beta * std::sqrt (jmax (0.0, 1.0 - (x / R) * (x / R)))) / i0 (beta);
+                    t[(size_t) p][(size_t) (d + 7)] = (float) (sinc * w);
+                    sum += sinc * w;
+                }
+                for (auto& v : t[(size_t) p]) v = (float) (v / sum);
+            }
+            return t;
+        }();
+        return k;
     }
 
     void process (float* const* ch, int numCh, int n) override
     {
         const bool truePeak = tp->load() > 0.5f;
         const int L = jlimit (0, maxLook - 8, (int) std::round (look->load() * 0.001 * sampleRate));
-        const int extra = truePeak ? 2 : 0;
+        const int extra = truePeak ? 8 : 0;   // the interpolator looks 8 samples ahead
         const int delay = L + extra;
         if (delay * 4 + extra != curLook)
         {
@@ -402,16 +428,18 @@ private:
                 const float x = ch[c][i] * gIn;
                 raw0 = std::max (raw0, std::abs (ch[c][i]));
                 auto& h = hist[c];
-                h[0] = h[1]; h[1] = h[2]; h[2] = h[3]; h[3] = x;
+                std::memmove (h, h + 1, 15 * sizeof (float));
+                h[15] = x;
                 dl[c][(size_t) wpos] = x;
                 if (truePeak)
                 {
-                    // the sample two back, plus estimated peaks between it and its neighbours
-                    float p = std::abs (h[1]);
-                    for (float fr : { 0.25f, 0.5f, 0.75f })
+                    // the sample 8 back, and the true peaks between it and the next one (4x oversampled)
+                    float p = std::abs (h[7]);
+                    for (const auto& k : tpKernel())
                     {
-                        p = std::max (p, std::abs (hermite (h[0], h[1], h[2], h[3], fr)));
-                        p = std::max (p, std::abs (hermite (h[0], h[0], h[1], h[2], fr)));
+                        float v = 0.0f;
+                        for (int j = 0; j < 16; ++j) v += h[j] * k[(size_t) j];
+                        p = std::max (p, std::abs (v));
                     }
                     pk = std::max (pk, p);
                 }
@@ -680,7 +708,7 @@ public:
         hist.thresholdName = "CEILING";
         hist.dbLo = -36.0f; hist.dbHi = 3.0f; hist.grRange = 12.0f;
         hist.caption = "LEVEL / LIMITING";
-        tp.setTooltip ("True peak: also catches peaks between samples (adds 2 samples of latency)");
+        tp.setTooltip ("True peak: also catches peaks between samples, 4x oversampled (adds 8 samples of latency)");
         gr.caption = "GR"; gr.range = 18.0f; gr.mode = ui::Meter::GainReduction;
         out.caption = "OUT"; out.range = 36.0f;
         addAndMakeVisible (hist); addAndMakeVisible (gr); addAndMakeVisible (out); addAndMakeVisible (tp);

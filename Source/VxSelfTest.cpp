@@ -7,6 +7,7 @@
 #include "FxChain.h"
 #include "PluginManager.h"
 #include "MainComponent.h"
+#include "VxCarriers.h"
 
 using namespace juce;
 
@@ -333,7 +334,7 @@ int runVxSelfTest (const File& logFile)
         VoiceSignal g;
         const float tp = steadyPeakDb (run (*p, 1.0, [&g] (int) { const float v = g.next() * 6.0f; return std::pair<float, float> { v, v }; }), 0.2);
         L.check (c0 <= -0.999f && c3 <= -0.999f && tp <= -0.999f, "Limit +6 dBFS in never exceeds the -1 dB ceiling", "0 ms " + String (c0, 3) + ", 3 ms " + String (c3, 3) + ", true peak " + String (tp, 3) + " dB, latency " + String (p->getLatencySamples()));
-        L.check (p->getLatencySamples() == (int) std::round (0.003 * SR) + 2, "Limit reports its lookahead (+2 for true peak) as latency", String (p->getLatencySamples()));
+        L.check (p->getLatencySamples() == (int) std::round (0.003 * SR) + 8, "Limit reports its lookahead (+8 for true peak) as latency", String (p->getLatencySamples()));
     }
     {
         auto p = make ("gate");
@@ -528,6 +529,122 @@ int runVxSelfTest (const File& logFile)
         L.check (err < 0.05f, "at 44.1 kHz the dry path lines up with the reported latency", "max error " + String (dB (err), 1) + " dB at " + String (dz) + " samples");
     }
 
+    // ---- VX Vocode (offline only: nothing goes to a device)
+    L.out ("");
+    L.out ("== Vocode");
+    {
+        // a "song": two-chord saw pad with a kick, written as a WAV (decoded by the same code as an mp3)
+        const auto song = File::getSpecialLocation (File::tempDirectory).getChildFile ("voxdeck-vocode-test.wav");
+        {
+            AudioBuffer<float> s (2, (int) (6.0 * SR));
+            for (int i = 0; i < s.getNumSamples(); ++i)
+            {
+                const double t = i / SR;
+                const double root = (std::fmod (t, 2.0) < 1.0) ? 110.0 : 98.0;
+                double v = 0.0;
+                for (double r : { 1.0, 1.26, 1.5, 2.0 })
+                    for (int k = 1; k * root * r < 6000.0; ++k) v += std::sin (2.0 * MathConstants<double>::pi * root * r * k * t) / k;
+                const double kick = std::fmod (t, 0.5) < 0.12 ? std::sin (2.0 * MathConstants<double>::pi * 55.0 * t) * (1.0 - std::fmod (t, 0.5) / 0.12) : 0.0;
+                const float x = (float) (v * 0.08 + kick * 0.5);
+                s.setSample (0, i, x); s.setSample (1, i, x);
+            }
+            song.deleteFile();
+            WavAudioFormat wav;
+            if (auto w = std::unique_ptr<AudioFormatWriter> (wav.createWriterFor (new FileOutputStream (song), SR, 2, 16, {}, 0)))
+                w->writeFromAudioSampleBuffer (s, 0, s.getNumSamples());
+        }
+        auto rmsDb = [] (const AudioBuffer<float>& b, int from, int to) { double e = 0; for (int i = from; i < to; ++i) e += b.getSample (0, i) * b.getSample (0, i); return dB ((float) std::sqrt (e / jmax (1, to - from))); };
+        // envelope correlation between the voice and the vocoded output (10 ms RMS): the words come through
+        auto envCorr = [] (const AudioBuffer<float>& a, const AudioBuffer<float>& b)
+        {
+            const int w = (int) (0.01 * SR);
+            std::vector<double> x, y;
+            for (int s = (int) (0.5 * SR); s + w <= a.getNumSamples(); s += w) { x.push_back (a.getRMSLevel (0, s, w)); y.push_back (b.getRMSLevel (0, s, w)); }
+            double mx = 0, my = 0; for (size_t i = 0; i < x.size(); ++i) { mx += x[i]; my += y[i]; } mx /= (double) x.size(); my /= (double) y.size();
+            double sxy = 0, sxx = 0, syy = 0; for (size_t i = 0; i < x.size(); ++i) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) * (x[i] - mx); syy += (y[i] - my) * (y[i] - my); }
+            return sxy / std::sqrt (jmax (1e-20, sxx * syy));
+        };
+        auto p = make ("vocode");
+        L.check (p->getLatencySamples() == 0, "zero reported latency (IIR filter bank)");
+        const bool loaded = vx::vocodeLoadFileNow (*p, song);
+        p->setValue ("bands", 24); p->setValue ("flatten", 80);
+        p->prepareToPlay (SR, BS);
+        VoiceSignal vs;
+        AudioBuffer<float> vin;
+        auto vout = run (*p, 4.0, [&vs] (int) { const float v = vs.next(); return std::pair<float, float> { v, v }; }, &vin);
+        const float lvl = rmsDb (vout, (int) (0.5 * SR), vout.getNumSamples());
+        const double corr = envCorr (vin, vout);
+        L.check (loaded && allFinite (vout) && lvl > -40.0f && corr > 0.6, "speech-like voice x song (file carrier): vocoded, follows the voice",
+                 "level " + String (lvl, 1) + " dBFS, envelope correlation " + String (corr, 2));
+        // the song must not leak while you're quiet (carrier mix 0)
+        auto silentOut = run (*p, 2.0, [] (int) { return std::pair<float, float> { 0.0f, 0.0f }; });
+        const float leak = rmsDb (silentOut, (int) (0.5 * SR), silentOut.getNumSamples());
+        L.check (leak < -70.0f, "carrier doesn't leak when the voice is silent (carrier mix 0)", String (leak, 1) + " dBFS");
+        p->setValue ("carriermix", 50);
+        auto withCar = run (*p, 2.0, [] (int) { return std::pair<float, float> { 0.0f, 0.0f }; });
+        const float carLvl = rmsDb (withCar, (int) (0.5 * SR), withCar.getNumSamples());
+        L.check (carLvl > -40.0f, "carrier mix brings the carrier in", String (carLvl, 1) + " dBFS");
+        p->setValue ("carriermix", 0);
+        // hot voice: never over -1 dBFS
+        auto hot = run (*p, 2.0, [&vs] (int) { const float v = jlimit (-1.0f, 1.0f, vs.next() * 6.0f); return std::pair<float, float> { v, v }; });
+        L.check (peakOf (hot) <= vx::dbToGain (-1.0f) + 1.0e-4f, "safety limiter: a hot voice stays under -1 dBFS", String (dB (peakOf (hot)), 2) + " dBFS peak");
+
+        // strip carrier (what the engine publishes, e.g. SPOTIFY), with ducking
+        auto q = make ("vocode");
+        q->setValue ("source", 4);   // SPOTIFY
+        q->setValue ("duck", 1);
+        q->prepareToPlay (SR, BS);
+        AudioBuffer<float> songBuf (2, BS);
+        double ph = 0.0;
+        VoiceSignal vs2;
+        AudioBuffer<float> qin (2, (int) (3.0 * SR)), qout (2, (int) (3.0 * SR));
+        MidiBuffer mm;
+        for (int s0 = 0; s0 + BS <= qout.getNumSamples(); s0 += BS)
+        {
+            for (int i = 0; i < BS; ++i) { ph += 110.0 / SR; if (ph >= 1.0) ph -= 1.0; const float v = (float) (2.0 * ph - 1.0) * 0.3f; songBuf.setSample (0, i, v); songBuf.setSample (1, i, v); }
+            AudioBuffer<float> blk (2, BS);
+            for (int i = 0; i < BS; ++i) { const float v = vs2.next(); blk.setSample (0, i, v); blk.setSample (1, i, v); qin.setSample (0, s0 + i, v); }
+            q->processBlock (blk, mm);   // the MIC chain runs first...
+            vx::carriers::write (vx::carriers::App3, songBuf, BS); vx::carriers::commit (vx::carriers::App3);   // ...then the engine publishes the strip
+            qout.copyFrom (0, s0, blk, 0, 0, BS); qout.copyFrom (1, s0, blk, 1, 0, BS);
+        }
+        const double c2 = envCorr (qin, qout);
+        L.check (vx::carriers::listeners[vx::carriers::App3].load() == 1 && vx::carriers::stripDuck[4].load() == 0.0f && allFinite (qout) && c2 > 0.6,
+                 "strip carrier (SPOTIFY): listens to the tap, ducks the strip, vocodes", "envelope correlation " + String (c2, 2));
+        q->setValue ("source", 9);   // synth: stops listening, un-ducks
+        run (*q, 0.05, [] (int) { return std::pair<float, float> { 0.0f, 0.0f }; });
+        L.check (vx::carriers::listeners[vx::carriers::App3].load() == 0 && vx::carriers::stripDuck[4].load() == 1.0f, "switching away releases the tap and the duck");
+
+        // built-in synth: a chord, 40 bands, supersaw (the heaviest setting): CPU per instance
+        auto r = make ("vocode");
+        r->setValue ("source", 9); r->setValue ("wave", 1); r->setValue ("chord", 2); r->setValue ("bands", 40);
+        r->prepareToPlay (SR, BS);
+        AudioBuffer<float> b (2, BS);
+        double total = 0, worst = 0;
+        VoiceSignal vs3;
+        const int blocks = (int) (3.0 * SR / BS);
+        for (int k = 0; k < blocks; ++k)
+        {
+            vs3.fill (b);
+            const auto t0 = Time::getHighResolutionTicks();
+            r->processBlock (b, mm);
+            const double us = Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - t0) * 1.0e6;
+            total += us; worst = jmax (worst, us);
+        }
+        const double avg = total / blocks;
+        L.check (avg < 0.15 * BS / SR * 1.0e6 && allFinite (b), "synth carrier, 40 bands, supersaw chord: CPU per instance",
+                 String (avg, 1) + " us avg per 10 ms block (" + String (100.0 * avg / (BS / SR * 1.0e6), 2) + "%), worst " + String (worst, 0) + " us");
+        // Play Area keyboard notes reach the synth (and stay latched after release)
+        r->setValue ("notes", 0);
+        vx::carriers::noteOn (64); vx::carriers::noteOn (67);
+        run (*r, 0.05, [] (int) { return std::pair<float, float> { 0.0f, 0.0f }; });
+        vx::carriers::noteOff (64); vx::carriers::noteOff (67);
+        run (*r, 0.05, [] (int) { return std::pair<float, float> { 0.0f, 0.0f }; });
+        L.check (r->debugInfo().contains ("64") && r->debugInfo().contains ("67"), "Play Area notes drive the synth (latched)", r->debugInfo());
+        song.deleteFile();
+    }
+
+
     // ---- FX chain integration
     L.out ("");
     L.out ("== FX chain");
@@ -571,7 +688,7 @@ int runVxSnapshots (const File& dir)
     LookAndFeel::setDefaultLookAndFeel (&lnf);
     step ("look and feel");
     const std::map<String, int> showPreset { { "eq", 1 }, { "comp", 2 }, { "gate", 1 }, { "deess", 1 }, { "limit", 1 }, { "verb", 2 },
-                                             { "echo", 1 }, { "saturate", 2 }, { "voice", 1 }, { "tune", 0 }, { "denoise", 1 } };
+                                             { "echo", 1 }, { "saturate", 2 }, { "voice", 1 }, { "tune", 0 }, { "denoise", 1 }, { "vocode", 2 } };
     for (auto& info : vx::catalogue())
     {
         auto p = make (info.id);

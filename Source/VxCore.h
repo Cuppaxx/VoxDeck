@@ -196,6 +196,7 @@ public:
     float value (const juce::String& paramId) const;          // real units (message thread / tests)
     void setValue (const juce::String& paramId, float v);      // real units, notifies host
     virtual juce::String debugInfo() const { return {}; }      // tests: internal state worth logging
+    virtual HistoryFifo* historyFifo() { return nullptr; }     // level / GR points (comp, gate, de-ess, limit, denoise)
 
     // A/B compare: two complete settings; switching stores the current one and loads the other.
     void switchAB (int slot);
@@ -226,6 +227,7 @@ private:
 
 // shared factory functions (each in its own .cpp)
 std::unique_ptr<Processor> makeEq();
+double eqResponseDb (juce::AudioProcessor& vxEq, double freq);   // VX EQ's static curve incl. output gain (0 if not a VX EQ)
 std::unique_ptr<Processor> makeComp();
 std::unique_ptr<Processor> makeGate();
 std::unique_ptr<Processor> makeDenoise();
@@ -236,4 +238,7 @@ std::unique_ptr<Processor> makeEcho();
 std::unique_ptr<Processor> makeSaturate();
 std::unique_ptr<Processor> makeVoice();
 std::unique_ptr<Processor> makeTune();
+std::unique_ptr<Processor> makeVocode();
+bool vocodeLoadFile (juce::AudioProcessor& vxVocode, const juce::File&);   // carrier = that file, playing, looped (decoded in the background)
+bool vocodeLoadFileNow (juce::AudioProcessor& vxVocode, const juce::File&);  // same, decoded right here (tests)
 }

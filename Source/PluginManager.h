@@ -109,7 +109,8 @@ void showPluginManager (juce::Component* centreOver, std::function<void (const j
 void showPluginPicker (juce::Component& anchor, std::function<void (const juce::PluginDescription&)> onPlugin,
                        std::function<void (const juce::String&)> onVx);
 // The "+ VOXDECK FX" menu
-void showVxMenu (juce::Component& anchor, std::function<void (const juce::String&)> onVx, std::function<void()> onEffector);
+void showVxMenu (juce::Component& anchor, std::function<void (const juce::String&)> onVx, std::function<void()> onEffector,
+                 std::function<void (juce::PopupMenu&)> extend = {}, std::function<void (int)> onOther = {});   // extend: extra items (ids >= 4900)
 
 // for snapshots / tests: the manager and picker drawn offscreen
 juce::Image renderPluginManager (int w, int h);

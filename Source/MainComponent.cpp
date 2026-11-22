@@ -1,5 +1,7 @@
 #include "MainComponent.h"
 #include "PluginManager.h"
+#include "MicStartersUi.h"
+#include "VxCore.h"
 #include "Anim.h"
 #include "VoiceFx.h"
 
@@ -1790,7 +1792,23 @@ ChainComp::ChainComp (Engine& e) : engine (e)
         add.setTooltip ("Add a VST / VST3 plugin: type to search, favourites first. FIND PLUGINS... scans your folders.");
         add.onClick = [this, addDesc, addVx] { if (chain) showPluginPicker (add, addDesc, addVx); };
         addFx.setTooltip ("VoxDeck's own effects: EQ, compressor, gate, de-esser, limiter, reverb, echo, saturation, voice changer and tuner. No plugins needed.");
-        addFx.onClick = [this, addVx] { if (chain) showVxMenu (addFx, addVx, [this] { if (chain) { chain->add (chain->makeEffectorSlot()); rebuild(); } }); };
+        addFx.onClick = [this, addVx, sp]
+        {
+            if (chain == nullptr) return;
+            std::function<void (PopupMenu&)> extend;
+            std::function<void (int)> other;
+            if (chain == &engine.micChain)   // mic starter presets, Quick calibrate, level-matched Compare
+            {
+                extend = [this] (PopupMenu& m) { MicStarters::addMenuItems (m, engine.micChain); };
+                other = [this, sp] (int r)
+                {
+                    MicStarters::handleMenuResult (r, engine.micChain, getTopLevelComponent(),
+                                                   [this] (AudioBuffer<float> b, double rate) { engine.soundboard.previewSound (std::move (b), rate); },
+                                                   [sp] { if (sp != nullptr) { sp->rebuild(); sp->engine.markDirty(); } });
+                };
+            }
+            showVxMenu (addFx, addVx, [this] { if (chain) { chain->add (chain->makeEffectorSlot()); rebuild(); } }, extend, other);
+        };
     }
     power.setClickingTogglesState (true);
     power.setToggleState (true, dontSendNotification);
@@ -2783,6 +2801,7 @@ void BoardComp::padMenu (int uid)
     m.addSubMenu ("Colour", col);
     m.addItem (75, "Open in Play Area (pitch, reverse, FX...)", p->file.existsAsFile());
     m.addItem (76, "Add to the playlist at the playhead", p->file.existsAsFile() && onAddToPlaylist != nullptr);
+    m.addItem (77, "Vocode to this  (VX Vocode on MIC)", p->file.existsAsFile() && onVocode != nullptr);
     m.addSeparator();
     m.addItem (60, "Rename...");
     m.addItem (61, "Move to group...");
@@ -2849,6 +2868,7 @@ void BoardComp::padMenu (int uid)
         }
         else if (r == 71) p->file.revealToUser();
         else if (r == 75) { if (onOpenInPlayArea) onOpenInPlayArea (uid); }
+        else if (r == 77) { if (onVocode) onVocode (p->file); }
         else if (r == 76) { if (onAddToPlaylist) onAddToPlaylist (uid); }
         else if (r == 80) { engine.soundboard.removePad (uid); rebuild(); }
     });
@@ -3216,6 +3236,8 @@ MainComponent::MainComponent()
     drawerSplit->onDrag = [this] (int d) { drawerH = jlimit (200, 900, (int) drawerSplit->getProperties()["h0"] - d); resized(); };
 
     board.onOpenInPlayArea = [this] (int uid) { openPadInPlayArea (uid); };
+    board.onVocode = [this] (const File& f) { vocodeTo (f); };
+    playlist.onVocode = [this] (const File& f) { vocodeTo (f); };
     playArea.onPadAdded = [this] { board.rebuild(); browser.refreshProject(); };
     playArea.onRecordingSaved = [this] (const File& f) { browser.refreshRecordings(); toolbar.setHint ("Saved to Recordings: " + f.getFileName()); };
     Playlist::recordingsFolder();   // make sure it exists so it shows in the browser from the start
@@ -3496,6 +3518,34 @@ void MainComponent::setPanel (int p, bool on)
         applyMode();
     }
 }
+void MainComponent::vocodeTo (const File& f)
+{
+    if (! f.existsAsFile()) return;
+    auto& mc = engine.micChain;
+    auto slot = mc.findKind ("vx.vocode");
+    if (slot == nullptr)
+    {
+        slot = mc.makeVxSlot ("vocode");
+        if (slot == nullptr) return;
+        mc.add (slot);
+    }
+    slot->enabled = true;
+    if (slot->proc != nullptr) vx::vocodeLoadFile (*slot->proc, f);
+    engine.markDirty();
+    setMode (ToolbarComp::ModeFx);
+    chain.setChain (&engine.micChain, "MIC FX CHAIN");
+    chain.openEditorFor (slot);
+    toolbar.setHint ("VX Vocode on MIC: talk, and your voice plays " + f.getFileNameWithoutExtension());
+}
+
+void ChainComp::openEditorFor (const std::shared_ptr<FxSlot>& s)
+{
+    if (chain == nullptr || s == nullptr) return;
+    rebuild();
+    for (auto& w : windows) if (w->slot == s) { w->toFront (true); return; }
+    for (int i = 0; i < chain->size(); ++i) if (chain->get (i) == s) { openEditor (i); return; }
+}
+
 void MainComponent::openPadInPlayArea (int uid)
 {
     if (auto* p = engine.soundboard.find (uid))
