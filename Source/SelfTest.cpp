@@ -782,6 +782,7 @@ int runSelfTest (const String& flpPath, const File& logFile)
     out ("Formats: " + [&] { String s; for (auto* f : PluginHost::get().formats.getFormats()) s << f->getName() << " "; return s; }());
     engine.micChain.clear();
     engine.soundsChain.clear();
+    if (runAppCaptureTest ([&] (const String& s) { out (s); }, logFile) != 0) bad = true;
     out ("SELFTEST DONE");
     return bad ? 2 : 0;
 }

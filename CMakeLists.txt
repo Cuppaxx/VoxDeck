@@ -69,6 +69,11 @@ target_sources(VoxDeck PRIVATE
     Source/Main.cpp
     Source/Engine.cpp
     Source/DeviceIO.cpp
+    Source/AppCapture.cpp
+    Source/AppCaptureTest.cpp
+    Source/AppPicker.cpp
+    Source/AppMixer.cpp
+    Source/EngineApps.cpp
     Source/FxChain.cpp
     Source/EffectorLite.cpp
     Source/Soundboard.cpp

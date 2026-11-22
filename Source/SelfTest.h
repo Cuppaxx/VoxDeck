@@ -12,3 +12,6 @@ struct StressOptions { int seconds = 20; bool safe = false; int asioSim = 0; boo
 int runStressTest (const juce::String& device, const juce::File& logFile, const StressOptions&);
 // VoxDeck.exe --presettest "<log.txt>" [--fl-dir "<FL Mixer presets folder>"]: FL .fst import + the mic preset library (read-only on FL's files)
 int runPresetTest (const juce::File& logFile, const juce::File& flDir);
+// VoxDeck.exe --apptest "<log>": per-process capture of tone children (AppCaptureTest.cpp); also run by --selftest.
+// VoxDeck.exe --tone "<playback device>" <hz> <seconds>: the tone child itself.
+int runAppCaptureTest (std::function<void (const juce::String&)> out, const juce::File& logFile);

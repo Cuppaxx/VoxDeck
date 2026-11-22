@@ -45,7 +45,7 @@ Click the A1/A2/B1/B2 pills on a strip to route it, the same way you would in Vo
 
 ### APP strips = mix-minus ("the game shouldn't hear itself")
 
-Windows 10 can't capture one app on its own, so each app gets its own playback device and VoxDeck captures that device:
+The classic way to split apps needs no special Windows feature: each app gets its own playback device and VoxDeck captures that device (for capturing the apps themselves, with no extra device, see *Apps and Everything else* below):
 
 1. In Windows **Settings > Sound > App volume and device preferences**, set the game's output to e.g. *Speakers (Steam Streaming Speakers)* and Chrome's to e.g. *Realtek Digital Output*.
 2. In VoxDeck **Settings**, set **APP 1** to that game device and **APP 2** to the browser device. Rename them by double-clicking a strip's name (GAME, CHROME, MUSIC...).
@@ -53,6 +53,26 @@ Windows 10 can't capture one app on its own, so each app gets its own playback d
 
 Defaults (your 3 Voicemeeter channels): DESKTOP = *VoiceMeeter VAIO3 Input*, DISCORD = *VoiceMeeter Aux Input*, SPOTIFY = *VoiceMeeter Input*, each routed to A1 only. Those VB devices take audio even with Voicemeeter closed. If one isn't installed, VoxDeck uses Steam Streaming Speakers / Realtek Digital Output instead, or turns that channel off.
 An empty device means "Windows default output". If an APP strip captures the same device as A1, its A1 route is switched off, because it would echo forever.
+
+#### Apps and Everything else (no virtual device needed)
+
+Click an APP strip's device line and pick what it captures:
+
+- **Device loopback** (the default, and what every older session uses): everything played on one playback device, as above.
+- **Apps...**: opens a picker of the programs that have an audio session right now, each with its icon, exe name, **full path** and a checkbox. The path is what tells Discord from Picklecord (both are `Discord.exe`). A pick made from the list matches that path (version folders like `app-1.0.9163` are ignored, so updates don't break it); a pick without a path matches any program with that exe name. Picked apps that aren't running stay listed and are captured again as soon as they start: VoxDeck checks the audio sessions on every active playback device about once a second, so a restarted app is back within ~1 s. One strip can take several apps and sums them.
+- **Everything else**: every program with an audio session except VoxDeck itself, the apps ticked on the other strips, and anything that only plays on a device another strip captures. Use it as the catch-all next to a strip that holds your game.
+
+This uses Windows 10's per-process loopback (build 19041 / version 2004 or newer, no driver). Each capture takes the app and the programs it starts (Chrome and Discord are many processes: one tree). The apps keep playing to your own speakers or headset exactly as before, so a strip in Apps / Everything else mode starts with **A1 off** (turning A1 on would play them twice); route it to **B1** for Discord. Switching a strip back to Device loopback turns A1 on again. Strips and picks are saved in `session.xml` as extra attributes on the `<App>` entries, so older sessions load unchanged.
+
+**Pre- or post- the app's Windows volume?** Post. Measured on Windows 10 19045 with a test process playing a -12 dBFS tone: setting that app's volume to 25% in the Windows volume mixer (or via `ISimpleAudioVolume`) gave exactly x0.25 in VoxDeck's capture, and muting the app silenced it. So the per-app slider and mute in Windows' *Volume mixer* also change what VoxDeck hears (and what Discord gets); the device volume and the master volume don't matter. To send an app to Discord at full level while keeping it quiet in your headphones, use the strip fader and A1 fader instead of the Windows slider. Re-check with `VoxDeck.exe --apptest "<log.txt>"`, which prints the measurement.
+
+#### APP VOLUMES (the APPS key in HARDWARE OUT)
+
+**APPS** opens a panel with every program that has a Windows audio session: icon, name (Discord and Picklecord are told apart by path), a fader, **MUTE**, a live level meter and the playback device it plays to. The fader and mute *are* the program's volume in Windows' Volume Mixer (the same session volume), so a change made there shows up here within ~0.1 s, and the other way round. VoxDeck remembers nothing by default: Windows owns these volumes. **PIN** keeps one app's volume and mute: VoxDeck sets them again whenever that app starts (the pin follows the fader here; it doesn't fight changes you make in the Windows mixer). Pins are saved in `session.xml` (`<AppVolumes><Pin .../></AppVolumes>`, absent when nothing is pinned) and pinned apps that aren't running stay listed so they can be unpinned.
+
+It is light: a worker thread reads the sessions at 10 Hz only while the panel is open (re-listing them once a second) and at 1 Hz only when something is pinned; with the panel closed and no pins there is no thread at all. Measured: an app's volume at 50% lowers what an Apps strip captures by exactly 6.02 dB (the capture is post-volume).
+
+Tests: `--apptest` (also the last part of `--selftest`) starts tone processes into *Speakers (Steam Streaming Speakers)* (silent), captures them with an Apps source, checks the level and frequency, kills and restarts one to check it re-attaches, checks that Everything else leaves out a claimed app and VoxDeck, drives the APP VOLUMES mixer (50% = -6 dB, outside changes read back, a pin re-applied after a restart), checks the session.xml round trip and an old session, and writes snapshots of the picker and the mixer panel (`<log>-apppicker.png`, `<log>-appmixer.png`). It only ever attaches to processes it started itself.
 
 **B2 via the Steam Streaming Microphone:** set B2 to *Speakers (Steam Streaming Microphone)* and pick *Microphone (Steam Streaming Microphone)* as the mic in the game / Chrome. That cable adds +30 dB, so B2 starts at **-30 dB** the first time you pick it.
 

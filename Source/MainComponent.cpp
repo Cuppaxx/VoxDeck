@@ -2,6 +2,7 @@
 #include "Bridge.h"
 #include "Anim.h"
 #include "VoiceFx.h"
+#include "AppPicker.h"
 
 using namespace juce;
 
@@ -937,6 +938,12 @@ StripComp::StripComp (Engine& e, int i, std::function<void (int)> onSelectFx, De
 
 void StripComp::showSourceMenu()
 {
+    if (isAppStrip (idx))   // Device loopback / Apps... / Everything else (AppPicker.cpp)
+    {
+        AppPicker::showSourceMenu (engine, idx - StripApp1, source,
+                                   [this] { refresh(); if (devicesChanged) devicesChanged(); }, [this] { title.showEditor(); });
+        return;
+    }
     auto& d = engine.devices;
     PopupMenu m;
     StringArray names;
@@ -1072,8 +1079,7 @@ void StripComp::refresh()
             if (isAppStrip (idx))
             {
                 const auto& a = d.apps[idx - StripApp1];
-                s = ! a.on ? String ("off - click to pick") : (a.device.isEmpty() ? String ("default output") : a.device);
-                tip = "Captures everything played on: " + s + "\nClick to change. Point an app at that device in Windows > Sound > App volume and device preferences.";
+                s = engine.appSourceLine (idx - StripApp1, &tip);
                 title.setText (a.label, dontSendNotification);
             }
             break;
@@ -1341,7 +1347,9 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     }
     latency.setColour (Label::textColourId, Theme::accent.withAlpha (0.9f));
     latency.setTooltip ("Estimated delay from your mic to B1 (what Discord hears) and to A1 (what you hear), and how much the FX chain adds (lookahead).");
-    for (Component* c : { (Component*) &micMute, (Component*) &stopAll, (Component*) &status, (Component*) &latency, (Component*) &spectrum, (Component*) &sound, (Component*) &drops }) addAndMakeVisible (c);
+    for (Component* c : { (Component*) &micMute, (Component*) &stopAll, (Component*) &status, (Component*) &latency, (Component*) &spectrum, (Component*) &sound, (Component*) &drops, (Component*) &apps }) addAndMakeVisible (c);
+    apps.setTooltip ("APP VOLUMES: every app with a Windows audio session, with its Windows volume, mute and level (same as the Volume Mixer)");
+    apps.onClick = [this] { AppCap::openMixerPanel (engine.appMixer, [this] { engine.markDirty(); }, apps); };
     drops.setFont (uiFont (11.0f, true));
     drops.addMouseListener (this, false);
     drops.setMouseCursor (MouseCursor::PointingHandCursor);
@@ -1542,7 +1550,9 @@ void HwOutComp::resized()
     r.removeFromBottom (6);
     auto btnRow = r.removeFromTop (jmin (getHeight() < 300 ? 32 : 40, r.getHeight()));
     sound.setBounds (btnRow.removeFromRight (jmin (90, btnRow.getWidth() / 5)));
-    btnRow.removeFromRight (6);
+    btnRow.removeFromRight (4);
+    apps.setBounds (btnRow.removeFromRight (jmin (60, btnRow.getWidth() / 6)));
+    btnRow.removeFromRight (4);
     duck.setBounds (btnRow.removeFromRight (jmin (96, btnRow.getWidth() / 4)));
     btnRow.removeFromRight (6);
     micMute.setBounds (btnRow.removeFromLeft (btnRow.getWidth() / 2 - 3));

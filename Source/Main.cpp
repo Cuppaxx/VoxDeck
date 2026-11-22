@@ -354,7 +354,8 @@ public:
         // a second normal launch hands over to the running copy (JUCE messages it, anotherInstanceStarted brings the window
         // forward). We're the foreground process here, so let the running copy take the focus (ASFW_ANY).
         AllowSetForegroundWindow ((unsigned long) -1);
-        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest");
+        return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest")
+            || cmd.contains ("--tone") || cmd.contains ("--apptest");
     }
 
     void initialise (const juce::String& cmd) override
@@ -561,6 +562,25 @@ public:
             o.rt = ! args.contains ("--no-rt");
             o.oldBridges = args.contains ("--old-bridges");
             setApplicationReturnValue (runStressTest (args[i + 1], juce::File (args[i + 2]), o));
+            quit();
+            return;
+        }
+        if (cmd.contains ("--tone") || cmd.contains ("--apptest"))   // AppCaptureTest.cpp: tone child / app capture test
+        {
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            args.trim(); args.removeEmptyStrings();
+            for (auto& a : args) a = a.unquoted();
+            if (args.contains ("--tone"))
+            {
+                const int i = args.indexOf ("--tone");
+                setApplicationReturnValue (AppCap::runToneProcess (args[i + 1], args[i + 2].getDoubleValue(), args[i + 3].getDoubleValue()));
+            }
+            else
+            {
+                const juce::File log (args[args.indexOf ("--apptest") + 1]);
+                juce::StringArray lines;
+                setApplicationReturnValue (runAppCaptureTest ([&] (const juce::String& s) { lines.add (s); log.replaceWithText (lines.joinIntoString ("\r\n")); }, log));
+            }
             quit();
             return;
         }

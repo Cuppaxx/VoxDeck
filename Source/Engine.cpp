@@ -60,7 +60,7 @@ Engine::~Engine()
     sessionWriter.removeAllJobs (false, 4000);
     deviceManager.removeAudioCallback (this);
     deviceManager.closeAudioDevice();
-    for (auto& c : appCapture) c.stop();
+    stopAppStrips();
     outA1.close(); outA2.close(); outB1.close(); outB2.close(); auxIn.close();
 }
 
@@ -81,6 +81,7 @@ juce::String Engine::appStatus (int app) const
 {
     const auto& a = devices.apps[app];
     if (! a.on) return "off";
+    if (appSource[app].isRunning()) return appSource[app].getStatus();
     return appCapture[app].isRunning() ? appCapture[app].getStatus() : juce::String ("not capturing");
 }
 
@@ -89,7 +90,7 @@ juce::StringArray Engine::echoWarnings()
     juce::StringArray w;
     if (devices.a1Out.isEmpty()) return w;
     for (int a = 0; a < NumApps; ++a)
-        if (devices.apps[a].on && strips[StripApp1 + a].route[BusA1].load() && appDeviceName (a) == devices.a1Out)
+        if (devices.apps[a].on && devices.apps[a].sourceType == AppCap::SourceDevice && strips[StripApp1 + a].route[BusA1].load() && appDeviceName (a) == devices.a1Out)
             w.add (devices.apps[a].label + " captures " + devices.a1Out + ", which is also A1 - routing it back to A1 would echo forever, so A1 was switched off for that strip.");
     return w;
 }
@@ -134,7 +135,7 @@ juce::StringArray Engine::applyDevices()
     DriftFifo::safeMargin = devices.safeMode ? 1024 : 0;   // every bridge keeps ~21 ms more in hand
     juce::StringArray problems;
     deviceManager.closeAudioDevice();
-    for (auto& c : appCapture) c.stop();
+    stopAppStrips();
     outA1.close(); outA2.close(); outB1.close(); outB2.close(); auxIn.close();
     const bool asio = isAsio();
     asioActive = asio;
@@ -156,7 +157,7 @@ juce::StringArray Engine::applyDevices()
         for (int a = 0; a < NumApps; ++a)
         {
             auto& app = devices.apps[a];
-            if (! app.on || app.device != kAppDefaultDevices[a]) continue;
+            if (! app.on || app.sourceType != AppCap::SourceDevice || app.device != kAppDefaultDevices[a]) continue;
             if (outs.isEmpty()) outs = outputNames();
             if (outs.contains (app.device)) continue;
             const juce::String fb (kAppFallbackDevices[a]);
@@ -167,7 +168,7 @@ juce::StringArray Engine::applyDevices()
 
     // an app strip that captures the A1 device must not also play to A1
     for (int a = 0; a < NumApps; ++a)
-        if (devices.apps[a].on && devices.a1Out.isNotEmpty() && appDeviceName (a) == devices.a1Out)
+        if (devices.apps[a].on && devices.apps[a].sourceType == AppCap::SourceDevice && devices.a1Out.isNotEmpty() && appDeviceName (a) == devices.a1Out)
             strips[StripApp1 + a].route[BusA1] = false;
 
     if (simulatedClock)
@@ -182,7 +183,7 @@ juce::StringArray Engine::applyDevices()
         auto e0 = outB1.open ("Windows Audio (Low Latency Mode)", devices.b1Out, ssr, sbb); if (e0.isNotEmpty()) problems.add ("B1: " + e0);
         auto e3 = outB2.open ("Windows Audio (Low Latency Mode)", devices.b2Out, ssr, sbb); if (e3.isNotEmpty()) problems.add ("B2: " + e3);
         for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) o->getFifo().setProducerRate (ssr);
-        for (int a = 0; a < NumApps; ++a) if (devices.apps[a].on && ! noInputs) appCapture[a].start (devices.apps[a].device);
+        for (int a = 0; a < NumApps; ++a) startAppStrip (a);
         return problems;
     }
 
@@ -276,8 +277,7 @@ juce::StringArray Engine::applyDevices()
     auto e3 = outB2.open (bridgeType, devices.b2Out, sr, bb); if (e3.isNotEmpty()) problems.add ("B2: " + e3);
     auto e4 = auxIn.open (bridgeType, noInputs ? juce::String() : devices.auxIn, sr, bb); if (e4.isNotEmpty()) problems.add ("Aux: " + e4);
     for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) o->getFifo().setProducerRate (sr);
-    for (int a = 0; a < NumApps; ++a)
-        if (devices.apps[a].on && ! noInputs) appCapture[a].start (devices.apps[a].device);
+    for (int a = 0; a < NumApps; ++a) startAppStrip (a);
 
     lastDeviceProblems = problems;
     markDirty();
@@ -661,7 +661,7 @@ juce::String Engine::statusText() const
 {
     juce::String s = block.load() > 0 ? mainStatus : juce::String ("Audio stopped");
     int running = 0, on = 0;
-    for (int a = 0; a < NumApps; ++a) { if (devices.apps[a].on) ++on; if (appCapture[a].isRunning()) ++running; }
+    for (int a = 0; a < NumApps; ++a) { if (devices.apps[a].on) ++on; if (appCapture[a].isRunning() || appSource[a].isRunning()) ++running; }
     if (on > 0) s << "  |  Apps " << running << "/" << on << " capturing";
     return s;
 }
@@ -751,9 +751,8 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
         for (int ap = 0; ap < NumApps; ++ap)
         {
             auto& d = stripBuf[StripApp1 + ap];
-            if (appCapture[ap].isRunning())
+            if (pullAppStrip (ap, d, n, sr))
             {
-                appCapture[ap].getFifo().pull (d.getWritePointer (0), d.getWritePointer (1), n, sr);
                 for (int c = 0; c < 2; ++c) appMix.addFrom (c, 0, d, c, 0, n);
                 anyApp = true;
             }
@@ -1180,6 +1179,7 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
         e->setAttribute ("label", devices.apps[a].label);
         e->setAttribute ("device", devices.apps[a].device);
         e->setAttribute ("on", devices.apps[a].on);
+        saveAppSource (a, *e);
     }
     d->setAttribute ("rate", devices.sampleRate);
     d->setAttribute ("buffer", devices.bufferSize);
@@ -1220,6 +1220,7 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
     k->setAttribute ("ptm", ptmKey.serialise());
     k->setAttribute ("panic", panicKey.serialise());
 
+    saveAppVolumes (x);
     x.addChildElement (micChain.toXml ("MicChain").release());
     x.addChildElement (soundsChain.toXml ("SoundsChain").release());
     x.addChildElement (soundboard.toXml().release());
@@ -1279,6 +1280,7 @@ bool Engine::loadFrom (const juce::XmlElement& root)
             devices.apps[a].label = e->getStringAttribute ("label", devices.apps[a].label);
             devices.apps[a].device = e->getStringAttribute ("device");
             devices.apps[a].on = e->getBoolAttribute ("on");
+            loadAppSource (a, *e);
             hadApps = true;
         }
         // older sessions had one DESKTOP loopback: it becomes the DESKTOP channel (APP 1)
@@ -1286,6 +1288,7 @@ bool Engine::loadFrom (const juce::XmlElement& root)
             devices.apps[0] = { "DESKTOP", d->getStringAttribute ("desktop"), true };
     }
     for (int a = 0; a < NumApps; ++a) strips[StripApp1 + a].label = devices.apps[a].label;
+    loadAppVolumes (*x);
     if (auto* snd = x->getChildByName ("Sound"))   // newer sessions only; older ones keep everything off
     {
         playlist.highQuality = snd->getStringAttribute ("resampler") == "sinc";

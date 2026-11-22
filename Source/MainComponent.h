@@ -156,7 +156,7 @@ private:
     void showDriverMenu();
     void showBufferMenu();
     SourceButton a1, a2, driver, buffer;
-    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" }, duck { "DUCK" };
+    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" }, duck { "DUCK" }, apps { "APPS" };
 public:
     std::function<void()> onSoundSettings;
     std::function<void (juce::Component&)> onDuck;
