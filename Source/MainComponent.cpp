@@ -5243,7 +5243,7 @@ bool ChainComp::openFirstBuiltInEditor()
 
 //==============================================================================
 // --uifuzz: random but valid user actions on the real window (silent devices, temp session).
-String MainComponent::fuzzStep (Random& r)
+String MainComponent::fuzzStep (Random& r, const Array<int>& only)
 {
     auto closeExtraWindows = [this]
     {
@@ -5265,7 +5265,7 @@ String MainComponent::fuzzStep (Random& r)
         return fs;
     };
     auto& arr = engine.arrangement;
-    switch (r.nextInt (30))
+    switch (only.isEmpty() ? r.nextInt (30) : only[r.nextInt (only.size())])
     {
         case 0: case 1: return "menu: " + menuStressStep (r.nextInt (60) * 2);
         case 2: PopupMenu::dismissAllActiveMenus(); return "dismiss menus";
@@ -5293,6 +5293,7 @@ String MainComponent::fuzzStep (Random& r)
         {
             auto fs = padFiles();
             if (fs.isEmpty()) return "no files";
+            if (arr.clips.size() >= 60) { playlist.pushUndo(); arr.clips.erase (arr.clips.begin()); playlist.changed(); return "cap: delete clip"; }   // content-neutral: leaks, not content
             playlist.pushUndo();
             arr.addFile (fs[r.nextInt (fs.size())], r.nextInt (8), r.nextInt (64) * 0.25, engine.soundboard.formats, Colour (0xff4f7d8c));
             playlist.changed();
@@ -5374,7 +5375,8 @@ String MainComponent::fuzzStep (Random& r)
                 playlist.filesDropped ({ f }, r.nextInt (jmax (1, playlist.getWidth())), r.nextInt (jmax (1, playlist.getHeight())));
                 return "drop on playlist";
             }
-            if (board.isShowing() && engine.soundboard.pads.size() < 600) { board.filesDropped ({ f }, 10, 10); return "drop on board"; }
+            static size_t padsAtStart = engine.soundboard.pads.size();
+            if (board.isShowing() && engine.soundboard.pads.size() < padsAtStart + 30) { board.filesDropped ({ f }, 10, 10); return "drop on board"; }
             openDuck (*this);
             return "duck panel";
         }

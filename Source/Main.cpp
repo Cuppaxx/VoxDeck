@@ -5,6 +5,7 @@
 #include "Anim.h"
 #include "CrashHandler.h"
 std::size_t processPrivateBytes();   // ProcStats.cpp
+extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow (unsigned long processId);   // user32
 
 //==============================================================================
 // Intro: a power-on sequence on a brushed plate. The emblem's LED bars sweep up and the tile powers on with a glow,
@@ -350,6 +351,9 @@ public:
     {
         // test modes run headless next to a normal running copy
         const auto cmd = getCommandLineParameters();
+        // a second normal launch hands over to the running copy (JUCE messages it, anotherInstanceStarted brings the window
+        // forward). We're the foreground process here, so let the running copy take the focus (ASFW_ANY).
+        AllowSetForegroundWindow ((unsigned long) -1);
         return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest");
     }
 
@@ -384,6 +388,7 @@ public:
             fuzzLog = juce::File (args[i + 1]);
             fuzzSeconds = juce::jmax (10, args[i + 2].getIntValue() > 0 ? args[i + 2].getIntValue() : 600);
             fuzzRandom.setSeed (args[i + 3].getLargeIntValue() != 0 ? args[i + 3].getLargeIntValue() : juce::Time::currentTimeMillis());
+            if (args.contains ("--only")) for (auto& k : juce::StringArray::fromTokens (args[args.indexOf ("--only") + 1], ",", "")) fuzzOnly.add (k.getIntValue());
             CrashHandler::install ("uifuzz", fuzzLog.getParentDirectory());
             fuzzLogger = std::make_unique<juce::FileLogger> (fuzzLog.withFileExtension ("assertions.txt"), "uifuzz assertions (debug builds log JUCE assertions here)");
             juce::Logger::setCurrentLogger (fuzzLogger.get());
@@ -752,6 +757,7 @@ public:
         window = std::make_unique<Window> (! minimized);
         tray = std::make_unique<Tray> (*this);
         markRunning();
+        if (showWhenReady) showWindow();
     }
     juce::File runFlag;
     void markRunning()
@@ -772,6 +778,7 @@ public:
     int fuzzSeconds = 600;
     double fuzzStart = 0.0;
     juce::Random fuzzRandom;
+    juce::Array<int> fuzzOnly;
     std::unique_ptr<juce::FileOutputStream> fuzzOut;
     std::unique_ptr<juce::FileLogger> fuzzLogger;
     double memAt60 = 0.0, memPeak = 0.0;
@@ -797,7 +804,7 @@ public:
             quit();
             return;
         }
-        const auto what = offscreen->fuzzStep (fuzzRandom);
+        const auto what = offscreen->fuzzStep (fuzzRandom, fuzzOnly);
         fuzzWrite (juce::String (i) + " " + juce::String (t, 1) + "s " + juce::String ((int) mb) + "MB: " + what);
         juce::Timer::callAfterDelay (25 + fuzzRandom.nextInt (60), [this, i] { fuzzStep (i + 1); });
     }
@@ -826,9 +833,10 @@ public:
     void systemRequestedQuit() override { quit(); }
     void anotherInstanceStarted (const juce::String&) override { showWindow(); }
 
+    bool showWhenReady = false;
     void showWindow()
     {
-        if (window == nullptr) return;
+        if (window == nullptr) { showWhenReady = true; return; }   // still loading: show it once it exists
         window->setVisible (true);
         window->setMinimised (false);
         window->toFront (true);

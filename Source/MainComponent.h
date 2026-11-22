@@ -362,7 +362,7 @@ public:
     void openDuck (juce::Component& from);
     void exportSettings();
     juce::String menuStressStep (int step);   // --menutest: opens / closes every menu and dropdown in turn
-    juce::String fuzzStep (juce::Random&);    // --uifuzz: one random, valid user action
+    juce::String fuzzStep (juce::Random&, const juce::Array<int>& only = {});   // --uifuzz: one random, valid user action (only: these kinds)
     void importSettings();
     static inline juce::String startupNotice;   // shown as a toast once the window is up (safe mode, crash recovery)
     static inline int startupNoticeKind = 0;

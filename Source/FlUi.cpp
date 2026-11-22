@@ -1555,6 +1555,7 @@ void PlaylistComp::redo()
 {
     if (redoStack.empty()) return;
     undoStack.push_back (arr.toXml()->toString());
+    if (undoStack.size() > 40) undoStack.erase (undoStack.begin());
     auto s = redoStack.back();
     redoStack.pop_back();
     restore (s);

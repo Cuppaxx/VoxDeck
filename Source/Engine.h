@@ -182,7 +182,7 @@ public:
     void refreshDeviceInfo (juce::AudioIODevice*);   // channel positions, names, locked flags after a (re)start
     void checkDevice();                               // 1 Hz watchdog: device lost / back
     std::atomic<bool> applying { false };
-    int lostChecks = 0;
+    int lostChecks = 0, retryIn = 2, retryWait = 2;   // reconnect attempts back off (2, 4, 8 ... 30 s) when the device is there but won't open
 
     // FL import
     juce::StringArray importFlp (const FlpImport::Project&, bool chains, bool sounds);

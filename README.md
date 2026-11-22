@@ -294,6 +294,23 @@ Open them with **SOUND** in the HARDWARE OUT panel or from the main menu. Everyt
 - Menu > **Show intro on startup** turns it off.
 - Panels fade in when you switch views or unfold the mixer, buttons and hover glows ease in and out, playing pads breathe, and the playhead runs at 60 fps while playing. Menu > **Reduce animations** turns all of that off.
 
+## Any audio interface
+
+VoxDeck isn't tied to one interface (AudioBox, Apollo, Focusrite, RME, MOTU...):
+
+- **Mic on any input:** click the MIC strip's source > Mic channel. Pick any input channel, or a pair, by the driver's own names: an Apollo shows Mic/Line 1-8, virtual inputs, S/PDIF, ADAT.
+  - Mono inputs are doubled to both sides; stereo mics are allowed.
+  - The choice is kept by name, so it survives the driver renumbering its channels. When a name doesn't exist on another interface, the nearest channel is used.
+- **ASIO A1 on any output pair:** click A1 in HARDWARE OUT. You can pick the monitor outs, the HP1 / HP2 virtual outs, outputs 3-4...
+- **Drivers that decide for themselves:** many drivers fix the buffer or the sample rate in their own panel (UA Console, Focusrite Control...). VoxDeck then:
+  - shows the real values with "set by driver";
+  - offers BUFFER > Open the driver's control panel;
+  - follows the driver live when it restarts or changes rate. A toast says what changed, and the bridges keep running.
+- **Unplugged:** if the interface disappears, VoxDeck keeps running silent, says so, and reconnects when the interface comes back. It never falls back to some other device on its own, which might be a virtual cable to Discord.
+- **Latency:** if a driver doesn't report its latency (or reports nonsense), the readout says "estimated". MEASURE gives the real number.
+- **Any rate:** 44.1 / 48 / 88.2 / 96 / 192 kHz all work. Bridges to 48 kHz Windows devices low-pass first, so nothing above the band folds back.
+- **UAD plugins** load like any VST3 when the UA software is running. If one fails (no UAD device, no licence, plugin moved), the slot says why in plain words.
+
 ## Safety and comfort
 
 - **PANIC:** F12 or Pause inside VoxDeck (or a global key you pick in Settings) stops the playlist, every sound and preview, and mutes the mic.
@@ -308,6 +325,10 @@ Open them with **SOUND** in the HARDWARE OUT panel or from the main menu. Everyt
   - If ``session.xml`` is damaged, the last good copy (``session.bak.xml``, at most a minute old) is loaded instead.
 - **Export / import settings:** Menu > Export settings... writes everything (devices, mixer, pads, plugins with their states, layout, hotkeys) to a ``.voxdeck`` file. Import puts it back. Your current setup is kept as ``session.before-import.xml`` first.
 
+## Crashes
+
+If VoxDeck ever crashes, it writes a minidump plus a short note (the reason and the stack) to `%APPDATA%\VoxDeck\crashes\`. Send those files along with a bug report.
+
 ## Files
 - Session (devices, APP strips, routing, plugin states, pads, hotkeys): `%APPDATA%\VoxDeck\session.xml`, saved automatically. Sessions from older versions still load; the old DESKTOP strip becomes APP 3.
 - Re-import any time with **IMPORT FL PROJECT** (everything / chains only / sounds only).
@@ -320,7 +341,7 @@ JUCE 8.0.4 is in `libs/JUCE`. VST2 hosting uses the FST headers in `libs/FST`, p
 
 Icons: `VoxDeck.exe --make-icons "<project folder>"` renders the vector logo to `Resources\icon-*.png` (used for the exe icon via `ICON_BIG` / `ICON_SMALL`) and `installer\VoxDeck.ico` (16-256 px).
 
-Test modes: `VoxDeck.exe --selftest "<flp>" "<log>"`, `--loadtest "<plugin>" "<log>"`, `--devtest "<output>|<mic>" "<log>"`, `--snapshot "<png>" [--view mix|board|arrange|fx|pads|playarea] [--mixer folded] [--demo] [--play-area] [--clip-window] [--size 1180x720] [--skin classic] [--scale 1.5] [--shortcuts] [--toast] [--about]` (snapshots open no audio devices at all), `--snapshot-splash "<png>" [--at 1.3]`, `--snapshot-frame "<png>" [--size WxH | --workarea]`, `--animtest "<log>"`, `--latencytest "<output>[|<capture input>]" "<log>" [--type "<driver>"] [--buffer N]`. Test modes can run next to a normal running copy.
+Test modes: `VoxDeck.exe --selftest "<flp>" "<log>"`, `--loadtest "<plugin>" "<log>"`, `--devtest "<output>|<mic>" "<log>"`, `--snapshot "<png>" [--view mix|board|arrange|fx|pads|playarea] [--mixer folded] [--demo] [--play-area] [--clip-window] [--size 1180x720] [--skin classic] [--scale 1.5] [--shortcuts] [--toast] [--about]` (snapshots open no audio devices at all), `--menutest "<log>" [N]` (every menu and dropdown opened and closed N times), `--uifuzz "<log>" [seconds] [seed]` (random but valid UI actions, checking for crashes and memory growth; Debug builds log JUCE assertions next to the log), `--crashtest av|param|abort|terminate "<folder>"` (proves the crash dumps work), `--snapshot-splash "<png>" [--at 1.3]`, `--snapshot-frame "<png>" [--size WxH | --workarea]`, `--animtest "<log>"`, `--latencytest "<output>[|<capture input>]" "<log>" [--type "<driver>"] [--buffer N]`. Test modes can run next to a normal running copy.
 
 ## Look
 

@@ -625,7 +625,7 @@ void Engine::checkDevice()
                                             : (devices.micIn.isEmpty() || setup.inputDeviceName == devices.micIn));
     if (ours && d->isPlaying())
     {
-        lostChecks = 0;
+        lostChecks = 0; retryIn = retryWait = 2;
         if (deviceLost.exchange (false)) ++deviceReconnects;
         return;
     }
@@ -637,8 +637,10 @@ void Engine::checkDevice()
         // never let some other device take over (it could be a virtual cable to Discord): stay silent instead
         if (d != nullptr && ! ours) deviceManager.closeAudioDevice();
     }
-    // every other second: is it back?
-    if (lostChecks % 2 != 0) return;
+    // is it back? (backing off, so a device that's present but busy isn't hammered and the bridges stay steady)
+    if (--retryIn > 0) return;
+    retryWait = juce::jmin (30, retryWait * 2);
+    retryIn = retryWait;
     for (auto* t : deviceManager.getAvailableDeviceTypes())
         if (t->getTypeName() == devices.type)
         {

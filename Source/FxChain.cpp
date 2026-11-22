@@ -131,9 +131,11 @@ private:
 
 static void setStereo (juce::AudioProcessor& p)
 {
-    juce::AudioProcessor::BusesLayout layout;
-    layout.inputBuses.add (juce::AudioChannelSet::stereo());
-    layout.outputBuses.add (juce::AudioChannelSet::stereo());
+    // stereo on the main buses; any other buses (sidechain, aux) keep what the plugin has - the layout has to
+    // list every bus the plugin has, or JUCE rejects it (and asserts)
+    auto layout = p.getBusesLayout();
+    if (! layout.inputBuses.isEmpty()) layout.inputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+    if (! layout.outputBuses.isEmpty()) layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
     if (! p.setBusesLayout (layout))
     {
         // keep whatever the plugin wants; we adapt channel counts at process time
@@ -576,6 +578,10 @@ PluginWindow::PluginWindow (std::shared_ptr<FxSlot> s, juce::Component* centreOv
 PluginWindow::~PluginWindow()
 {
     if (slot != nullptr) { slot->stateDirty = true; FxSlot::anyStateChanged = true; }   // some plugins change state in the editor without telling the host
+    // tell the processor its editor is going, or it keeps a dangling "active editor" and the next
+    // createEditorIfNeeded() hands back freed memory
+    if (auto* ed = dynamic_cast<juce::AudioProcessorEditor*> (getContentComponent()))
+        if (auto* proc = ed->getAudioProcessor()) proc->editorBeingDeleted (ed);
     clearContentComponent();
 }
 
