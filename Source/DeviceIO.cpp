@@ -59,6 +59,51 @@ static double pickRate (juce::AudioIODevice& d, double wanted)
 }
 
 //==============================================================================
+bool CallbackClock::onCallback (double now, int n, double sr)
+{
+    const double period = n / juce::jmax (1.0, sr);
+    bool missed = false;
+    if (anchor <= 0.0) { anchor = now; samples = 0.0; highRun = 0; }
+    else
+    {
+        const int w = written.load();
+        ring[w % ringSize] = (float) ((now - last) * 1000.0);
+        written = w + 1;
+        const double lag = now - (anchor + samples / sr);
+        if (lag > 2.5 * period) { missed = true; anchor = now; samples = 0.0; highRun = 0; }        // fell far behind at once
+        else if (lag > 0.9 * period)
+        {
+            if (++highRun >= 8) { missed = true; anchor = now; samples = 0.0; highRun = 0; }      // stayed a buffer behind: one was skipped
+        }
+        else
+        {
+            highRun = 0;
+            if (lag < -1.0 * period) { anchor = now; samples = 0.0; }                              // early: restart or clock jump
+            else anchor += lag * 0.002;                                                             // follow slow PC-vs-device clock drift
+        }
+    }
+    last = now;
+    samples += n;
+    return missed;
+}
+
+CallbackClock::Stats CallbackClock::stats() const
+{
+    Stats s;
+    const int w = written.load();
+    const int cnt = juce::jmin (w, ringSize);
+    if (cnt < 2) return s;
+    std::vector<float> v ((size_t) cnt);
+    for (int i = 0; i < cnt; ++i) v[(size_t) i] = ring[(w - 1 - i + ringSize * 4) % ringSize];
+    std::sort (v.begin(), v.end());
+    double sum = 0; for (auto x : v) sum += x;
+    s.minMs = v.front(); s.maxMs = v.back(); s.avgMs = (float) (sum / cnt);
+    s.p99Ms = v[(size_t) juce::jmin (cnt - 1, (int) std::floor (cnt * 0.99))];
+    s.count = cnt;
+    return s;
+}
+
+//==============================================================================
 DriftFifo::DriftFifo (int capacityFrames) : fifo (capacityFrames), buf (2, capacityFrames) {}
 
 void DriftFifo::reset()
@@ -70,6 +115,7 @@ void DriftFifo::reset()
 void DriftFifo::push (const float* l, const float* r, int n)
 {
     producerBlock.store (n);
+    lastPushMs = juce::Time::getMillisecondCounterHiRes();
     n = juce::jmin (n, fifo.getFreeSpace());
     if (n <= 0) return;
     int s1, n1, s2, n2;
@@ -130,7 +176,11 @@ bool DriftFifo::pull (float* l, float* r, int n, double consumerRate)
     if (fifo.getNumReady() < need)
     {
         silence(); priming = true;
-        if (pulledSinceReset > (juce::int64) (consumerRate * 5.0)) ++underruns;   // the first seconds after (re)opening are settling, not dropouts
+        // count it as this bridge's dropout only after start-up settling, and only if the producer was still
+        // delivering: when the main device itself stalls, that's counted once, on MAIN, not again on every bridge
+        const double producerBlockMs = producerBlock.load() * 1000.0 / juce::jmax (1.0, producerRate.load());
+        const bool producerStalled = juce::Time::getMillisecondCounterHiRes() - lastPushMs.load() > juce::jmax (30.0, 3.0 * producerBlockMs);
+        if (pulledSinceReset > (juce::int64) (consumerRate * 5.0) && ! producerStalled) ++underruns;
         if (everRan) margin = juce::jmin (kMaxMargin, margin + margin / 2 + 64);   // ran dry: give it more room
         calmPulls = 0;
         return false;

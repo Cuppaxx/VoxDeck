@@ -423,7 +423,31 @@ int runSelfTest (const String& flpPath, const File& logFile)
         out ("A1 monitor tap: dry tap = input " + String (dDry, 6) + ", zero-latency tap = full chain " + String (dFull, 6) + (okTap ? "  ok" : "  FAIL"));
         if (! okTap) bad = true;
     }
-    // ---- playlist: offline render of a 2-clip arrangement, plus clip timing
+    // ---- missed-block detection: bursty-but-on-time callbacks count nothing, a skipped buffer counts once
+    {
+        const double sr = 48000.0; const int bs = 256; const double p = bs / sr;
+        // drivers jitter around a fixed time grid (they can't drift away from the hardware clock), so the cases
+        // are given as each callback's absolute time
+        auto run = [&] (std::function<double (int)> at, int blocks)
+        {
+            CallbackClock cc; int missed = 0;
+            for (int k = 0; k < blocks; ++k) if (cc.onCallback (100.0 + at (k), bs, sr)) ++missed;
+            return missed;
+        };
+        Random rnd (11);
+        const int regular = run ([&] (int k) { return k * p; }, 4000);
+        const int bursty  = run ([&] (int k) { return k * p + (k % 2 == 1 ? 0.7 * p : 0.0); }, 4000);   // spacing 1.7 / 0.3
+        const int bursty2 = run ([&] (int k) { return k * p + (k % 2 == 1 ? 0.9 * p : 0.0); }, 4000);   // spacing 1.9 / 0.1
+        const int jitter  = run ([&] (int k) { return k * p + 0.8 * p * rnd.nextDouble(); }, 4000);
+        const int drift   = run ([&] (int k) { return k * p * 1.0003; }, 20000);                         // PC clock vs device clock
+        const int skipped = run ([&] (int k) { return k * p + (k >= 1500 ? p : 0.0); }, 4000);           // one buffer never came
+        const int stall   = run ([&] (int k) { return k * p + (k >= 1500 ? 5.0 * p : 0.0); }, 4000);     // a long stall
+        const bool okCb = regular == 0 && bursty == 0 && bursty2 == 0 && jitter == 0 && drift == 0 && skipped == 1 && stall == 1;
+        out ("Missed-block detection: regular " + String (regular) + ", bursty 0.3/1.7 " + String (bursty) + ", bursty 0.1/1.9 " + String (bursty2)
+             + ", random jitter " + String (jitter) + ", clock drift " + String (drift) + ", one skipped buffer " + String (skipped) + ", stall " + String (stall) + (okCb ? "  ok" : "  FAIL"));
+        if (! okCb) bad = true;
+    }
+
     {
         const File dir ("C:/Program Files/Image-Line/FL Studio 21/Data/Patches/Packs/Legacy/Drums/Dance");
         const File kick = dir.getChildFile ("Basic 808 Kick.wav"), snare = dir.getChildFile ("Basic 808 Snare.wav");
@@ -819,6 +843,13 @@ int runStressTest (const String& deviceName, const File& logFile, const StressOp
         engine.strips[StripSounds].route[BusA1] = true;   // tone -> A1 bridge -> device -> loopback -> APP1
     }
     auto problems = engine.applyDevices();
+    const auto appliedAt = Time::getMillisecondCounter();
+    String lastCounts;
+    auto watchCounts = [&]
+    {
+        String s; for (auto& r : engine.glitchRows()) s << r.key << "=" << r.count << " ";
+        if (s != lastCounts) { out ("  [" + String ((int) (Time::getMillisecondCounter() - appliedAt)) + " ms after start] " + s); lastCounts = s; }
+    };
     out ("devices: " + (problems.isEmpty() ? String ("ok") : problems.joinIntoString (" / ")) + "   [" + engine.statusText() + "]");
 
     // a long, steady tone so gaps and clicks are easy to see
@@ -883,13 +914,13 @@ int runStressTest (const String& deviceName, const File& logFile, const StressOp
     };
 
     const auto settle = Time::getMillisecondCounter();
-    while (Time::getMillisecondCounter() - settle < 1500) { uiFrame(); Thread::sleep (16); }
+    while (Time::getMillisecondCounter() - settle < 1500) { uiFrame(); watchCounts(); Thread::sleep (16); }
     engine.soundboard.trigger (uid);
     // a few pads playing too, so the visualizers have work
     for (int k = 0, n = 0; k < (int) engine.soundboard.pads.size() && n < 4; ++k)
         if (engine.soundboard.pads[(size_t) k].file.existsAsFile() && engine.soundboard.pads[(size_t) k].uid != uid) { engine.soundboard.trigger (engine.soundboard.pads[(size_t) k].uid, 0.05f); ++n; }
     const auto warm = Time::getMillisecondCounter();
-    while (Time::getMillisecondCounter() - warm < 1000) { uiFrame(); Thread::sleep (16); }
+    while (Time::getMillisecondCounter() - warm < 7000) { uiFrame(); watchCounts(); Thread::sleep (16); }   // long enough to see start-up settling
     const int glitchBefore = engine.glitchCount();
     const int missedBefore = clock.missed.load(), blocksBefore = clock.blocks.load();
     const double sumBefore = clock.sumMs.load();

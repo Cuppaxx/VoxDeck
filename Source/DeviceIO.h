@@ -13,6 +13,28 @@ namespace RtThread
     inline std::atomic<bool> enabled { true }; // --stresstest --no-rt: measure without any of this
 }
 
+// Tells real missed buffers from harmless callback jitter. Some drivers (the AudioBox ASIO one, for example)
+// call back in bursts: two callbacks close together, then a long gap. On average they're on time and nothing is
+// lost, so "gap > N periods" would count false dropouts. Instead this tracks where the stream *should* be
+// (an anchor + samples delivered, slowly following clock drift) and counts a miss only when the stream stays a
+// full buffer behind (a block really was skipped) or falls far behind at once.
+class CallbackClock
+{
+public:
+    void reset() { anchor = 0.0; }
+    // at the start of each callback: returns true when this callback revealed a missed block
+    bool onCallback (double nowSeconds, int n, double sampleRate);
+    // spacing between callbacks, in ms, for the tooltip (written by the audio thread, read by the UI)
+    struct Stats { float minMs = 0, avgMs = 0, maxMs = 0, p99Ms = 0; int count = 0; };
+    Stats stats() const;
+private:
+    double anchor = 0.0, last = 0.0, samples = 0.0;
+    int highRun = 0;
+    static constexpr int ringSize = 2048;
+    float ring[ringSize] {};
+    std::atomic<int> written { 0 };
+};
+
 // Stereo single-producer / single-consumer FIFO that bridges two audio clocks.
 // The consumer resamples with a ratio that is nudged by the fill level, so slow
 // drift between devices never causes clicks from over/underruns.
@@ -52,6 +74,7 @@ private:
     float lastL = 0.0f, lastR = 0.0f;   // last output sample: a dropout fades from here instead of jumping to 0
     int fadeIn = 0;                     // samples of fade-in left after recovering from a dropout
     juce::int64 pulledSinceReset = 0;   // start-up settling isn't counted as a dropout
+    std::atomic<double> lastPushMs { 0.0 };   // when the producer last delivered (a stalled producer isn't this bridge's fault)
     juce::HeapBlock<float> monoScratch; int monoScratchSize = 0;
 public:
     static inline std::atomic<int> safeMargin { 0 };   // extra frames for every bridge (BUFFER > Gaming / safe)

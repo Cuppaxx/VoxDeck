@@ -257,6 +257,7 @@ void Engine::prepareAll (double sr, int bs)
     }
     lufsBlockLen = juce::jmax (64, (int) (sr * 0.1));
     lastCbTicks = 0;
+    cbClock.reset();   // a (re)started device isn't a missed block
     lufsBlockSum = 0.0; lufsBlockFill = 0;
     for (auto& v : lufsBlocks) v = 0.0;
 }
@@ -318,7 +319,15 @@ juce::String Engine::glitchTooltip()
     {
         const char led = r.count == 0 ? 'g' : r.count <= 5 ? 'a' : 'r';
         t << "@" << led << "|" << r.name << "|" << juce::String (r.count) << "\n";
-        if (r.key == "main" && r.driverNA) t << "~   driver xruns: n/a, VoxDeck's own timing counted\n";
+        if (r.key == "main")
+        {
+            int dx = -1; if (auto* d = deviceManager.getCurrentAudioDevice()) dx = d->getXRunCount();
+            t << "~   driver xruns " << (dx < 0 ? juce::String ("n/a") : juce::String (dx)) << " · over budget " << cbOverruns.load() << " · missed blocks " << cbLate.load() << "\n";
+            const auto st = cbClock.stats();
+            if (st.count > 10)
+                t << "~   callback spacing min " << juce::String (st.minMs, 1) << " / avg " << juce::String (st.avgMs, 1)
+                  << " / max " << juce::String (st.maxMs, 1) << " / p99 " << juce::String (st.p99Ms, 1) << " ms\n";
+        }
         (r.bridge ? bridgeCount : mainCount) += r.count;
     }
     t << "~" << (mainCount > 0 ? "Main climbing? Raise the BUFFER."
@@ -437,13 +446,12 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
     // callback health: a block that arrives late (ASIO) or takes longer than its own duration is a pop
     const auto cbStart = juce::Time::getHighResolutionTicks();
     const double periodSec = n / juce::jmax (8000.0, rate.load());
-    if (lastCbTicks != 0 && asioActive.load() && juce::Time::highResolutionTicksToSeconds (cbStart - lastCbTicks) > periodSec * 1.75) ++cbLate;
-    lastCbTicks = cbStart;
+    if (cbClock.onCallback (juce::Time::highResolutionTicksToSeconds (cbStart), n, juce::jmax (8000.0, rate.load()))) ++cbLate;
     struct CbTimer
     {
         std::atomic<int>& over; juce::int64 start; double budget;
         ~CbTimer() { if (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start) > budget) ++over; }
-    } cbTimer { cbOverruns, cbStart, periodSec * 0.95 };
+    } cbTimer { cbOverruns, cbStart, periodSec };   // over a whole block = it can't have made the deadline
     juce::AudioProcessLoadMeasurer::ScopedTimer timer (load_, n);
     if (n > kMaxBlock) { for (int c = 0; c < numOut; ++c) if (out[c]) juce::FloatVectorOperations::clear (out[c], n); return; }
     const double sr = rate.load();

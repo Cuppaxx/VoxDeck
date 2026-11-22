@@ -161,6 +161,7 @@ public:
     static inline bool bridgeDefaultPeriods = false;   // --stresstest --old-bridges: the previous bridge setup, for before/after   // --stresstest: no main device; the test drives the callback like ASIO would
     // main callback health (the ASIO side of pops): blocks that ran over their time budget, or arrived late
     std::atomic<int> cbOverruns { 0 }, cbLate { 0 };
+    CallbackClock cbClock;   // missed-block detection that ignores harmless bursty spacing; also the spacing stats
     juce::String glitchSummary();   // one line per source, for the HARDWARE OUT panel
     std::atomic<juce::int64> callbacks { 0 };
 
