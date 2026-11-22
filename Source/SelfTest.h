@@ -15,3 +15,5 @@ int runPresetTest (const juce::File& logFile, const juce::File& flDir);
 // VoxDeck.exe --apptest "<log>": per-process capture of tone children (AppCaptureTest.cpp); also run by --selftest.
 // VoxDeck.exe --tone "<playback device>" <hz> <seconds>: the tone child itself.
 int runAppCaptureTest (std::function<void (const juce::String&)> out, const juce::File& logFile);
+// VoxDeck.exe --extrastest "<log.txt>": pad loudness normalize, CLIP THAT, scenes, mic safety (headless, temp files only)
+int runExtrasTest (const juce::File& logFile);

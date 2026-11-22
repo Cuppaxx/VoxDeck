@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "Hotkeys.h"
+#include "Normalize.h"
 #include <atomic>
 #include <map>
 
@@ -16,6 +17,7 @@ struct Pad
     int mode = Toggle;
     bool bypassFx = false; // skip the Sounds FX insert (by default the whole SOUNDS strip goes through it, like an FL mixer track)
     bool loop = false;
+    bool excludeNorm = false;   // intentionally loud / quiet sound: leave it out of loudness normalize
     Hotkey hotkey;
     juce::Colour colour { 0xff3a4252 };
     juce::String group;
@@ -48,6 +50,19 @@ public:
     int numPlaying() const;
     void getLevels (std::map<int, float>& out) const;   // uid -> output peak since the last call (playing pads only)
     juce::String lastError;
+
+    // PAD LOUDNESS NORMALIZE (see Normalize.h): a gain toward the target loudness, applied on top of the pad's own volume
+    PadNormalizer normalizer;
+    std::atomic<bool> normOn { false };
+    std::atomic<float> normTargetLufs { -18.0f };       // pads: -18 LUFS by default
+    static constexpr float normCeilingDb = -1.0f;       // true-peak ceiling for the normalised pad
+    float normGainDb (const Pad&);                      // message thread: 0 when off / excluded / not analysed yet / silent
+    float effectiveGain (const Pad& p) { return p.gain * juce::Decibels::decibelsToGain (normGainDb (p)); }
+    void markNormalizeDirty() { normDirty = true; }      // the pad list / a file changed: the 20 Hz timer queues what needs analysing (once per batch)
+    bool normDirty = false;
+    void refreshNormalize();                            // pad list changed or normalize switched: queue what isn't analysed, re-apply to playing pads
+    std::function<void()> onNormalizeChanged;           // an analysis result arrived (the owner marks the session dirty)
+    int normSeenGeneration = 0;
 
     std::vector<Pad> pads;
     int nextUid = 1;

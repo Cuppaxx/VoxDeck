@@ -237,9 +237,11 @@ public:
     void resized() override;
     void tick();
     std::function<void()> onExpand;
-    juce::TextButton expand { "MIXER" }, micMute { "MIC MUTE" }, stopAll { "STOP ALL" };
+    juce::TextButton expand { "MIXER" }, micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, clipBtn { "CLIP" };
+    std::function<void()> onClip;
 private:
     Engine& engine;
     juce::OwnedArray<juce::Component> meters;
     float levels[NumBuses] {};
+    bool micPulse = false;
 };

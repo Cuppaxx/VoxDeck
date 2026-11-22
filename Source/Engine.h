@@ -11,6 +11,9 @@
 #include "Metronome.h"
 #include "AppCapture.h"
 #include "AppMixer.h"
+#include "ClipThat.h"
+#include "Scenes.h"
+#include "MicSafety.h"
 #include <atomic>
 
 // APP strips capture what an app plays into its own (otherwise unused) playback device, Voicemeeter-style.
@@ -173,6 +176,13 @@ public:
         std::atomic<float> nowDb { 0.0f };   // current reduction, for the UI
         float gainDb = 0.0f; int holdLeft = 0;   // audio thread
     } duck;
+    // CLIP THAT / SCENES / MIC SAFETY (see ClipThat.h, Scenes.h, MicSafety.h)
+    ClipThat clip;                          // replay buffer: B1 + the Discord strip; hotkey = clip.key (default Ctrl+Shift+C)
+    SceneManager scenes { *this };          // named mixer snapshots, recalled with a crossfade
+    MicSafety safety;                       // talking-while-muted, level coach, AUTO-LEVEL on the mic's B1 send
+    std::function<void()> onClipRequest;    // the UI runs the clip (toast, Recordings refresh); without one the hotkey saves silently
+    void clipNow();                         // save the last N seconds now (hotkey / CLIP key)
+    void stealHotkey (const Hotkey&);       // a key was just assigned somewhere: take it away from every other binding
     bool recoveredFromBackup = false;       // load(): session.xml was unreadable, the backup was used
     std::unique_ptr<juce::XmlElement> buildSession();   // everything save() writes (also: export)
     bool loadFrom (const juce::XmlElement&);            // load() / import
@@ -246,6 +256,7 @@ public:
 
 private:
     friend int runSelfTest (const juce::String&, const juce::File&);   // drives the mixer offline
+    friend bool runExtrasSelfTest (Engine&, const std::function<void (const juce::String&)>&);   // ExtrasTest.cpp
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                            const juce::AudioIODeviceCallbackContext&) override;
     void audioDeviceAboutToStart (juce::AudioIODevice*) override;
@@ -264,6 +275,8 @@ private:
     SecondaryInput auxIn;
     LoopbackCapture appCapture[NumApps];
 
+    float routeSmooth[NumStrips][NumBuses] {};   // audio thread: bus sends ramp over one block, so recalling a scene / clicking a route never clicks
+    float autoGainPrev = 1.0f;                  // audio thread: AUTO-LEVEL gain at the end of the previous block
     juce::AudioBuffer<float> stripBuf[NumStrips], busBuf[NumBuses], fxBus, labBuf, appMix, previewBuf, recMic, recSounds, recMix, micMon;
     float monSmoothGain = 1.0f;
     juce::String lastB2Out;

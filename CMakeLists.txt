@@ -97,7 +97,13 @@ target_sources(VoxDeck PRIVATE
     Source/SelfTest.cpp
     Source/CrashHandler.cpp
     Source/Tips.cpp
-    Source/Bridge.cpp)
+    Source/Bridge.cpp
+    Source/Normalize.cpp
+    Source/ClipThat.cpp
+    Source/Scenes.cpp
+    Source/MicSafety.cpp
+    Source/ExtrasUi.cpp
+    Source/ExtrasTest.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 

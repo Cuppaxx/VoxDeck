@@ -55,6 +55,7 @@ int runLoadTest (const String& pluginPath, const File& logFile)
 }
 
 bool padWavesSelfCheck (const File&, String&);   // MainComponent.cpp
+bool runExtrasSelfTest (Engine&, const std::function<void (const String&)>&);   // ExtrasTest.cpp
 
 int runBridgeSelfTest (const File& logFile, bool withEditor);   // below
 
@@ -778,6 +779,7 @@ int runSelfTest (const String& flpPath, const File& logFile)
         out (String ("Tips: master / safety / dismiss / persistence ") + (ok ? "ok" : "FAIL"));
         if (! ok) bad = true;
     }
+    if (! runExtrasSelfTest (engine, out)) bad = true;   // pad normalize, clip that, scenes, mic safety
     out ("ASIO drivers: " + Engine::asioDriverNames().joinIntoString (" | "));
     out ("Formats: " + [&] { String s; for (auto* f : PluginHost::get().formats.getFormats()) s << f->getName() << " "; return s; }());
     engine.micChain.clear();

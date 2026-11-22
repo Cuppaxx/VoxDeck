@@ -6,6 +6,7 @@
 #include "Style.h"
 #include "FlUi.h"
 #include "MicPresets.h"
+#include "ExtrasUi.h"
 
 class VoxLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -156,10 +157,14 @@ private:
     void showDriverMenu();
     void showBufferMenu();
     SourceButton a1, a2, driver, buffer;
-    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" }, duck { "DUCK" }, apps { "APPS" };
+    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" }, duck { "DUCK" }, apps { "APPS" }, clipBtn { "CLIP" }, scenesBtn { "SCENES" };
+    bool micPulse = false; juce::uint32 clipFlashUntil = 0;
 public:
     std::function<void()> onSoundSettings;
     std::function<void (juce::Component&)> onDuck;
+    std::function<void()> onClip;                                        // CLIP THAT
+    std::function<void (juce::Component&)> onClipMenu, onScenes;         // right-click CLIP: its settings; SCENES: the panel
+    void flashClip() { clipFlashUntil = juce::Time::getMillisecondCounter() + 900; }
 private:
     juce::Label status, latency, drops;
     void mouseDown (const juce::MouseEvent&) override;   // click the latency line: fixes
@@ -259,6 +264,7 @@ public:
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override { repaint(); }
     void resized() override;
+    juce::String getTooltip() override;  // the usual text plus the LUFS badge (loudness normalize)
     void makeRack();                     // switch this pad to an FL channel-rack row
     BoardComp& board; int uid;
     double progress = -1.0;
@@ -304,7 +310,13 @@ public:
     bool rackView = true;                // FL channel rack rows (default) or the pad grid
     void setRackView (bool);
     void demoPlaying();   // snapshots: a few pads look like they're playing
+    juce::String getFilterGroup() const;                 // "" = all sounds, "@playing", "@hotkeys" or a group name (scenes remember it)
+    void setFilterGroup (const juce::String&);
+    void updateNormBar (bool force = false);             // NORMALIZE toggle, target, "analysed 212/449"
 private:
+    juce::TextButton normBtn { "NORMALIZE" }, normTargetBtn;
+    juce::Label normInfo;
+    int normTick = 0, normSeenGen = -1;
     juce::TextEditor search;
     juce::ComboBox group;
     juce::Slider size;
@@ -400,6 +412,12 @@ public:
     juce::Image renderTipsSettings (int highlightCategory);   // snapshots
     static inline juce::String startupNoticeId;
     void showShortcuts();
+    void clipThat();                                  // CLIP THAT: save the last N seconds to Recordings
+    void openClipPanel (juce::Component& from);
+    void openScenes (juce::Component& from);
+    void extrasDemo();                                // snapshots: show the new UI states
+    void extrasRefresh();                             // snapshots: the frame timer barely runs offscreen, so refresh the readouts by hand
+    juce::Image renderExtrasPanel (int which);        // snapshots: 0 CLIP THAT panel, 1 SCENES panel
     void panic();   // stop the transport, every sound and preview; mute the mic
     void openDuck (juce::Component& from);
     void exportSettings();
@@ -483,6 +501,11 @@ private:
     juce::String lastHint;
     std::unique_ptr<juce::FileChooser> chooser;
     ToastComp toastComp;
+    CoachChip coachChip;                      // clip / too-quiet hints with a one-click fix
+    LevelCoach coach;
+    int seenMutedEvents = 0;
+    void extrasTick();                        // mic safety events -> toast / tone / coach chip (runs even while hidden)
+    void applyCoachFix (const CoachHint&);
     ShortcutOverlay shortcuts { engine };
     juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
     // hover tooltips: Settings > Tips & hints decides the delay, or turns them off

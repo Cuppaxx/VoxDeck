@@ -980,6 +980,7 @@ void StripComp::showSourceMenu()
             mon.addItem (31, "Zero-latency FX - skips lookahead slots   (" + String (fastA1, 1) + " ms)", true, engine.monitorMode.load() == 1);
             mon.addItem (32, "Dry - no FX   (" + String (fastA1, 1) + " ms)", true, engine.monitorMode.load() == 2);
             m.addSubMenu ("What you hear on A1 (Discord always gets the full chain)", mon);
+            addSafetyMenu (m, engine);   // AUTO-LEVEL, talking-while-muted warning, level coach
         }
     }
     else if (isAppStrip (idx))
@@ -1000,6 +1001,7 @@ void StripComp::showSourceMenu()
     {
         if (r == 0) return;
         auto& d = engine.devices;
+        if (idx == StripMic && handleSafetyMenu (r, engine, [this] (const String& t, int k) { if (auto* mc = findParentComponentOfClass<MainComponent>()) mc->toast (t, k); })) return;
         if (idx == StripMic)
         {
             if (r >= 30 && r <= 32) { engine.monitorMode = r - 30; engine.markDirty(); return; }
@@ -1359,6 +1361,12 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     duck.setTooltip ("# AUTO-DUCK\nWhile you talk, the strips you pick get quieter (music, game, Discord...).\n~Click to set it up.");
     duck.onClick = [this] { if (onDuck) onDuck (duck); };
     addAndMakeVisible (duck);
+    clipBtn.setTooltip ("# CLIP THAT\nSaves the last 30 / 60 / 120 s of what you and your friends hear (B1 + the Discord strip) to Recordings as \"Clip <date time>\".\n~Click or use the hotkey (Ctrl+Shift+C by default). Right-click for its settings.");
+    clipBtn.onClick = [this] { if (onClip) onClip(); };
+    clipBtn.addMouseListener (this, false);
+    scenesBtn.setTooltip ("# SCENES\nSave the mixer as a scene (faders, bus keys, mutes, monitor, duck, voice preset...) and recall it with one click or a hotkey.");
+    scenesBtn.onClick = [this] { if (onScenes) onScenes (scenesBtn); };
+    addAndMakeVisible (clipBtn); addAndMakeVisible (scenesBtn);
     latency.addMouseListener (this, false);
     refresh();
 }
@@ -1454,8 +1462,30 @@ void HwOutComp::tick()
     {
         // push-to-talk / push-to-mute: the mic key says whether you're on air
         const bool ptt = engine.pttKey.isSet() || engine.ptmKey.isSet();
-        const String t = ! ptt || m ? String ("MIC MUTE") : engine.micGated.load() ? String ("OFF AIR (PTT)") : String ("ON AIR");
+        String t = ! ptt || m ? String ("MIC MUTE") : engine.micGated.load() ? String ("OFF AIR (PTT)") : String ("ON AIR");
+        // MIC SAFETY: talking while muted -> the key pulses red (works for the mic strip, B1 and push-to-talk)
+        const bool tm = engine.safety.talkingMuted.load();
+        if (tm)
+        {
+            const float ph = 0.5f + 0.5f * std::sin (Time::getMillisecondCounter() * 0.0105f);
+            const auto c = Theme::danger.interpolatedWith (Colours::white, 0.4f * ph);
+            micMute.setColour (TextButton::buttonOnColourId, c);
+            micMute.setColour (TextButton::buttonColourId, c.darker (0.25f));
+            t = micMute.getWidth() >= 110 ? "YOU'RE MUTED!" : "MUTED!";
+        }
+        else if (micPulse) { micMute.setColour (TextButton::buttonOnColourId, Theme::danger); micMute.removeColour (TextButton::buttonColourId); }
+        micPulse = tm;
         if (micMute.getButtonText() != t) micMute.setButtonText (t);
+        {
+            const bool flash = Time::getMillisecondCounter() < clipFlashUntil;
+            const String ct = engine.clip.on.load() ? "CLIP " + String (engine.clip.seconds.load()) + "s" : String ("CLIP OFF");
+            if (clipBtn.getButtonText() != ct) clipBtn.setButtonText (ct);
+            const auto cc = flash ? Theme::good : engine.clip.on.load() ? Theme::panel2 : Theme::panel2.darker (0.4f);
+            if (clipBtn.findColour (TextButton::buttonColourId) != cc) clipBtn.setColour (TextButton::buttonColourId, cc);
+            String sn = "SCENES";
+            if (auto* sc = engine.scenes.find (engine.scenes.currentId)) sn = sc->name.toUpperCase().substring (0, 11);
+            if (scenesBtn.getButtonText() != sn) scenesBtn.setButtonText (sn);
+        }
         const bool dOn = engine.duck.on.load();
         if (duck.getToggleState() != dOn) duck.setToggleState (dOn, dontSendNotification);
         const float gr = engine.duck.nowDb.load();
@@ -1500,6 +1530,7 @@ void HwOutComp::tick()
 
 void HwOutComp::mouseDown (const MouseEvent& e)
 {
+    if (e.eventComponent == &clipBtn) { if (e.mods.isPopupMenu() && onClipMenu) onClipMenu (clipBtn); return; }
     if (e.eventComponent == &drops)
     {
         CallOutBox::launchAsynchronously (std::make_unique<DropoutsPanel> (engine), drops.getScreenBounds(), nullptr);
@@ -1558,6 +1589,16 @@ void HwOutComp::resized()
     micMute.setBounds (btnRow.removeFromLeft (btnRow.getWidth() / 2 - 3));
     btnRow.removeFromLeft (6);
     stopAll.setBounds (btnRow);
+    {
+        // second key row: CLIP THAT and SCENES (given priority over the spectrum when space is short)
+        r.removeFromTop (4);
+        auto row2 = r.removeFromTop (jmin (26, r.getHeight()));
+        const bool room = row2.getHeight() >= 20;
+        clipBtn.setVisible (room); scenesBtn.setVisible (room);
+        clipBtn.setBounds (row2.removeFromLeft (row2.getWidth() * 2 / 5 - 3));
+        row2.removeFromLeft (6);
+        scenesBtn.setBounds (row2);
+    }
     r.removeFromTop (8);
     spectrum.setVisible (r.getHeight() >= 30);
     spectrum.setBounds (r);
@@ -2284,6 +2325,13 @@ void PadComp::pushLevel (float peak)
     level = Decibels::decibelsToGain (smoothDb);
 }
 
+String PadComp::getTooltip()
+{
+    auto t = SettableTooltipClient::getTooltip();
+    if (auto* p = board.engine.soundboard.find (uid)) t = t.replace ("\nClick: play", "\n" + padLoudnessText (board.engine.soundboard, *p) + "\nClick: play");
+    return t;
+}
+
 void PadComp::flash()
 {
     if (! Animator::get().enabled) return;
@@ -2569,6 +2617,55 @@ BoardComp::BoardComp (Engine& e) : engine (e)
         b->setColour (TextButton::buttonOnColourId, Theme::accent);
         addAndMakeVisible (b);
     }
+    // PAD LOUDNESS NORMALIZE
+    normBtn.setClickingTogglesState (true);
+    normBtn.setToggleState (engine.soundboard.normOn.load(), dontSendNotification);
+    normBtn.setColour (TextButton::buttonOnColourId, Theme::accent);
+    normBtn.setTooltip ("# NORMALIZE\nEvens out the pads: each file is analysed once in the background (LUFS + true peak) and gets a gain toward the target, on top of its own volume. Never clips. Right-click a pad > Exclude from normalize for sounds that should stay loud.");
+    normBtn.onClick = [this]
+    {
+        engine.soundboard.normOn = normBtn.getToggleState();
+        engine.soundboard.refreshNormalize();
+        engine.markDirty();
+        updateNormBar (true);
+    };
+    normTargetBtn.setTooltip ("Target loudness for pads (-18 LUFS is a good default; Discord voices sit around -20 to -16).");
+    normTargetBtn.onClick = [this]
+    {
+        PopupMenu m;
+        m.addSectionHeader ("Normalize pads to...");
+        const float cur = engine.soundboard.normTargetLufs.load();
+        const std::pair<int, const char*> opts[] = { { -23, "-23 LUFS  (EBU broadcast, quiet)" }, { -20, "-20 LUFS" }, { -18, "-18 LUFS  (default)" }, { -16, "-16 LUFS  (as loud as a levelled voice)" },
+                                                     { -14, "-14 LUFS  (streaming loud)" }, { -12, "-12 LUFS  (very loud)" } };
+        for (auto& o : opts) m.addItem (100 - o.first, o.second, true, std::abs (cur - (float) o.first) < 0.05f);
+        m.addSeparator();
+        m.addItem (1, "Custom...");
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&normTargetBtn), [this] (int r)
+        {
+            if (r == 0) return;
+            auto apply = [this] (double v)
+            {
+                engine.soundboard.normTargetLufs = (float) jlimit (-40.0, -6.0, v);
+                engine.soundboard.refreshNormalize();
+                engine.markDirty();
+                updateNormBar (true);
+            };
+            if (r == 1)
+            {
+                auto* aw = new AlertWindow ("Normalize target", "Target loudness for pads, in LUFS (-40 to -6)", MessageBoxIconType::NoIcon);
+                aw->addTextEditor ("v", String (engine.soundboard.normTargetLufs.load(), 1));
+                aw->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+                aw->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+                aw->enterModalState (true, ModalCallbackFunction::create ([aw, apply] (int res) { if (res == 1) apply (aw->getTextEditorContents ("v").getDoubleValue()); }), true);
+            }
+            else apply (100 - r);
+        });
+    };
+    normInfo.setFont (uiFont (11.5f));
+    normInfo.setColour (Label::textColourId, Theme::dim);
+    normInfo.setMinimumHorizontalScale (0.7f);
+    addAndMakeVisible (normBtn); addAndMakeVisible (normTargetBtn); addAndMakeVisible (normInfo);
+    updateNormBar (true);
     rackBtn.setTooltip ("Channel rack rows, like FL (mute LED, pan, volume, name)");
     padsBtn.setTooltip ("Big pad grid");
     rackBtn.onClick = [this] { setRackView (true); };
@@ -2683,6 +2780,49 @@ void BoardComp::relayout()
     grid.setSize (jmax (1, avail), jmax (1, ((pads.size() + cols - 1) / cols) * (h + gap)));
 }
 
+String BoardComp::getFilterGroup() const
+{
+    const int id = group.getSelectedId();
+    if (id <= 1) return {};
+    if (id == 2) return "@playing";
+    if (id == 3) return "@hotkeys";
+    return group.getText();
+}
+
+void BoardComp::setFilterGroup (const String& g)
+{
+    int id = 1;
+    if (g == "@playing") id = 2;
+    else if (g == "@hotkeys") id = 3;
+    else if (g.isNotEmpty())
+        for (int i = 0; i < group.getNumItems(); ++i) if (group.getItemText (i) == g) id = group.getItemId (i);
+    if (group.getSelectedId() == id) return;
+    group.setSelectedId (id, dontSendNotification);
+    rebuild();
+}
+
+void BoardComp::updateNormBar (bool force)
+{
+    auto& sb = engine.soundboard;
+    if (normBtn.getToggleState() != sb.normOn.load()) normBtn.setToggleState (sb.normOn.load(), dontSendNotification);
+    const auto tt = String (sb.normTargetLufs.load(), 0) + " LUFS";
+    if (normTargetBtn.getButtonText() != tt) normTargetBtn.setButtonText (tt);
+    const int gen = sb.normalizer.generation.load();
+    if (! force && gen == normSeenGen && (++normTick % 10) != 0) return;
+    normSeenGen = gen;
+    int done = 0, total = 0;
+    sb.normalizer.progress (done, total);
+    int excluded = 0;
+    for (auto& p : sb.pads) if (p.excludeNorm) ++excluded;
+    String t;
+    if (total == 0) t = sb.normOn.load() ? "no sounds to analyse" : "";
+    else if (! sb.normOn.load() && done == 0) t = "off";
+    else t = "analysed " + String (done) + "/" + String (total) + (excluded > 0 ? "   (" + String (excluded) + " excluded)" : String());
+    const bool busy = sb.normOn.load() && sb.normalizer.busy();
+    normInfo.setColour (Label::textColourId, busy ? Theme::accent : Theme::dim);
+    if (normInfo.getText() != t) normInfo.setText (t, dontSendNotification);
+}
+
 void BoardComp::demoPlaying()
 {
     Random rnd (3);
@@ -2736,6 +2876,7 @@ void BoardComp::tick()
         }
     }
     count.setText (String ((int) engine.soundboard.pads.size()) + " sounds  |  " + String ((int) playing.size()) + " playing", dontSendNotification);
+    updateNormBar();
 }
 
 void BoardComp::paint (Graphics& g)
@@ -2766,7 +2907,15 @@ void BoardComp::resized()
     search.setVisible (top.getWidth() >= 110);
     if (group.isVisible()) { group.setBounds (top.removeFromRight (narrow ? 120 : 150)); top.removeFromRight (6); }
     search.setBounds (top);
-    r.removeFromTop (8);
+    r.removeFromTop (4);
+    {
+        auto nb = r.removeFromTop (24);   // NORMALIZE row
+        normBtn.setBounds (nb.removeFromLeft (100)); nb.removeFromLeft (4);
+        normTargetBtn.setBounds (nb.removeFromLeft (84)); nb.removeFromLeft (10);
+        normInfo.setVisible (nb.getWidth() >= 80);
+        normInfo.setBounds (nb);
+    }
+    r.removeFromTop (6);
     view.setBounds (r);
     relayout();
 }
@@ -2789,6 +2938,8 @@ void BoardComp::padMenu (int uid)
     for (int i = 0; i < 11; ++i) vol.addItem (20 + i, (dbs[i] > 0 ? "+" : "") + String ((int) dbs[i]) + " dB", true, std::abs (cur - dbs[i]) < 1.5f);
     m.addSubMenu ("Volume (now " + String (cur, 1) + " dB)", vol);
     m.addItem (40, "Bypass Sounds FX", true, p->bypassFx);
+    m.addItem (90, "Exclude from normalize  (keeps its own loudness)", true, p->excludeNorm);
+    m.addItem (91, padLoudnessText (engine.soundboard, *p), false);
     m.addItem (41, "Loop", true, p->loop);
     const uint32 palette[] = { 0xff3a4252, 0xffc53030, 0xffdd6b20, 0xffd69e2e, 0xff38a169, 0xff319795, 0xff3182ce, 0xff5a67d8, 0xff805ad5, 0xffd53f8c };
     const char* pnames[] = { "Slate", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Indigo", "Purple", "Pink" };
@@ -2822,6 +2973,7 @@ void BoardComp::padMenu (int uid)
                         if (engine.micMuteKey == k) engine.micMuteKey = {};
                         if (engine.stopAllKey == k) engine.stopAllKey = {};
                         for (auto* other : { &engine.pttKey, &engine.ptmKey, &engine.panicKey }) if (*other == k) *other = {};
+                        engine.stealHotkey (k);   // also the CLIP THAT key and scene keys
                         pad->hotkey = k;
                     }
                     changed();
@@ -2832,6 +2984,7 @@ void BoardComp::padMenu (int uid)
         else if (r >= 10 && r <= 13) { p->mode = r - 10; changed(); }
         else if (r >= 20 && r <= 30) { p->gain = Decibels::decibelsToGain (dbs[r - 20]); changed(); }
         else if (r == 40) { p->bypassFx = ! p->bypassFx; changed(); }
+        else if (r == 90) { p->excludeNorm = ! p->excludeNorm; engine.soundboard.refreshNormalize(); engine.soundboard.setLiveGain (uid); changed(); }
         else if (r == 41) { p->loop = ! p->loop; changed(); }
         else if (r >= 50 && r < 60) { p->colour = Colour (palette[r - 50]); changed(); }
         else if (r == 60 || r == 61)
@@ -2857,7 +3010,7 @@ void BoardComp::padMenu (int uid)
             chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this, uid, changed] (const FileChooser& c)
             {
                 if (c.getResult() == File()) return;
-                if (auto* pad = engine.soundboard.find (uid)) { pad->file = c.getResult(); if (pad->group == "Missing") pad->group = {}; changed(); }
+                if (auto* pad = engine.soundboard.find (uid)) { pad->file = c.getResult(); if (pad->group == "Missing") pad->group = {}; engine.soundboard.markNormalizeDirty(); changed(); }
             });
         }
         else if (r == 71) p->file.revealToUser();
@@ -3197,6 +3350,15 @@ MainComponent::MainComponent()
     hwOut = std::make_unique<HwOutComp> (engine, changed);
     hwOut->onSoundSettings = [this] { openSoundSettings(); };
     hwOut->onDuck = [this] (Component& c) { openDuck (c); };
+    hwOut->onClip = [this] { clipThat(); };
+    hwOut->onClipMenu = [this] (Component& c) { openClipPanel (c); };
+    hwOut->onScenes = [this] (Component& c) { openScenes (c); };
+    miniMixer.onClip = [this] { clipThat(); };
+    engine.onClipRequest = [this] { clipThat(); };
+    engine.scenes.getBoardFilter = [this] { return board.getFilterGroup(); };
+    engine.scenes.setBoardFilter = [this] (const String& g) { board.setFilterGroup (g); };
+    engine.scenes.onRecalled = [this] (const Scene& sc) { refreshAll(); toast ("Scene: " + sc.name, 1); };
+    coachChip.onFix = [this] (const CoachHint& h) { applyCoachFix (h); };
     engine.onPanic = [this] { panic(); };
     addChildComponent (toastComp);
     toastComp.onOpenTips = [this] (int cat) { openTipsSettings (cat); };
@@ -3207,6 +3369,7 @@ MainComponent::MainComponent()
         if (! Tips::get().allowed (Tips::HoverTooltips)) tips.hideTip();
         engine.markDirty();
     };
+    addChildComponent (coachChip);
     addChildComponent (shortcuts);
     hwOut->onTuneBuffer = [this] { openBufferTuner(); };
     hwOut->onMeasureLatency = [this] { openLatencyMeter(); };
@@ -3250,6 +3413,7 @@ MainComponent::MainComponent()
     auto step = [] (const char* s) { if (loadStep) loadStep (s); };
     step ("Loading session and plugins...");
     const bool hadSession = engine.load();
+    engine.scenes.ensureStarters();   // Gaming / Streaming / Music session, once
     step ("Starting audio devices...");
     auto problems = engine.applyDevices();
     fxStrip = StripMic;
@@ -3630,6 +3794,8 @@ void MainComponent::showMenu()
     m.addItem (1, "Import FL project...");
     m.addItem (2, "Audio devices & hotkeys...");
     m.addItem (9, "Sound settings...");
+    m.addItem (30, "Clip That (replay buffer) settings...");
+    m.addItem (31, "Scenes...");
     m.addSeparator();
     m.addItem (3, "Close all plugin windows");
     m.addItem (4, "Save now  (Ctrl+S)");
@@ -3669,6 +3835,8 @@ void MainComponent::showMenu()
         else if (r == 15) exportSettings();
         else if (r == 16) importSettings();
         else if (r == 9) openSoundSettings();
+        else if (r == 30) openClipPanel (toolbar.menuBtn);
+        else if (r == 31) openScenes (toolbar.menuBtn);
         else if (r == 12) { engine.introTick = ! engine.introTick; saveUiState(); engine.markDirty(); }
         else if (r == 13) { engine.funSounds = ! engine.funSounds; saveUiState(); engine.markDirty(); }
         else if (r == 11) { engine.minimiseToTray = ! engine.minimiseToTray; saveUiState(); engine.markDirty(); }
@@ -4707,6 +4875,7 @@ void MainComponent::timerCallback()
     ++frameCount;
     // hidden in the tray or minimised: the audio keeps going, but don't spend CPU on drawing
     if (countingIn && engine.countInDone.exchange (false)) { countingIn = false; startPlayback(); }
+    extrasTick();   // mic safety events: also while hidden or behind a game
     if (! isShowing() && ! headless)
     {
         if (getTimerInterval() != 250) startTimer (250);
@@ -4727,6 +4896,7 @@ void MainComponent::timerCallback()
         return;
     }
     toastComp.tick();
+    coachChip.tick();
     {
         // interfaces come and go (unplugged, driver restarted, rate changed in its own panel): say so, keep running
         static int seenRestarts = 0, seenReconnects = 0;
@@ -4836,6 +5006,7 @@ void MainComponent::resized()
 {
     if (shortcuts.isVisible()) shortcuts.setBounds (getLocalBounds());
     if (toastComp.isVisible()) toastComp.setCentrePosition (getWidth() / 2, getHeight() - 42);
+    if (coachChip.isVisible()) coachChip.place();
     auto r = getLocalBounds();
     toolbar.setBounds (r.removeFromTop (46));
     r.reduce (8, 0);
@@ -5022,7 +5193,8 @@ namespace
             { "SAFETY", { { "F12", "PANIC: stop every sound, mute the mic" }, { "Pause", "PANIC (same)" } } },
             { "GLOBAL HOTKEYS  (work in games)", { { key (e.micMuteKey), "Mic mute" }, { key (e.stopAllKey), "Stop all sounds" },
                                                    { key (e.pttKey), "Push-to-talk (hold)" }, { key (e.ptmKey), "Push-to-mute (hold)" },
-                                                   { key (e.panicKey), "Panic" } } },
+                                                   { key (e.panicKey), "Panic" }, { key (e.clip.key), "Clip That: save the last seconds" },
+                                                   { "SCENES key", "Recall a scene (set the key per scene)" } } },
             { "PLAYLIST", { { "Ctrl+B", "Duplicate selection" }, { "Del", "Delete" }, { "Ctrl+Z / Ctrl+Y", "Undo / redo" },
                             { "Ctrl+A", "Select all" }, { "Ctrl+wheel", "Zoom" }, { "Alt+wheel", "Track height" },
                             { "Shift+drag edge", "Fade" }, { "Alt+drag", "No snap" }, { "Ctrl+drag", "Copy" } } },
@@ -5190,6 +5362,130 @@ namespace
         OwnedArray<TextButton> targets;
         Rectangle<int> targetsArea, grArea;
     };
+}
+
+//==============================================================================
+// CLIP THAT / mic safety / scenes (see docs/extras.md)
+void MainComponent::clipThat()
+{
+    auto& c = engine.clip;
+    if (! c.on.load()) { toast ("CLIP THAT is off. Right-click the CLIP key to turn it on.", 2, 3.5); return; }
+    c.format = engine.recorder.format.load();
+    Component::SafePointer<MainComponent> sp (this);
+    c.saveAsync (Playlist::recordingsFolder(), [sp] (File f, double secs)
+    {
+        if (sp == nullptr) return;
+        if (! f.existsAsFile()) { sp->toast ("Nothing to clip yet: the buffer is still empty", 2, 3.5); return; }
+        sp->toast ("Clipped " + String (roundToInt (secs)) + " s " + String (CharPointer_UTF8 ("\xe2\x86\x92")) + " Recordings", 1, 3.5);
+        sp->browser.refreshRecordings();
+        sp->toolbar.setHint ("Saved to Recordings: " + f.getFileName());
+    });
+    if (hwOut) hwOut->flashClip();
+}
+
+void MainComponent::openClipPanel (Component& from)
+{
+    CallOutBox::launchAsynchronously (std::make_unique<ClipPanel> (engine, [this] { clipThat(); }, [] { Playlist::recordingsFolder().startAsProcess(); }),
+                                      from.getScreenBounds(), nullptr);
+}
+
+void MainComponent::openScenes (Component& from)
+{
+    CallOutBox::launchAsynchronously (std::make_unique<ScenesPanel> (engine, [this] { refreshAll(); }), from.getScreenBounds(), nullptr);
+}
+
+void MainComponent::extrasTick()
+{
+    auto& sf = engine.safety;
+    if (const int me = sf.mutedEvents.load(); me != seenMutedEvents)
+    {
+        seenMutedEvents = me;
+        toast ("You're talking while muted", 2, 3.5);
+        if (sf.mutedTone.load() && ! headless)
+        {
+            const double sr = jmax (8000.0, engine.currentRate());
+            engine.soundboard.previewSound (makeMutedTone (sr), sr);   // A1 only: nobody else hears it
+        }
+    }
+    LevelCoach::Inputs in;
+    in.clipRawEvents = sf.clipRawEvents.load(); in.clipChainEvents = sf.clipChainEvents.load();
+    in.b1ShortLufs = engine.lufsShort.load();
+    in.talking = sf.talking.load();
+    in.micMuted = engine.strips[StripMic].mute.load() || engine.micGated.load();
+    in.autoLevelOn = sf.level.on.load();
+    in.rawPeakDb = sf.rawPeakDb.load(); in.chainPeakDb = sf.chainPeakDb.load();
+    const auto h = coach.update (Time::getMillisecondCounterHiRes(), in);
+    if (h.kind != CoachHint::None && sf.coach.load())
+    {
+        if (headless) headlessLog.add ("coach: " + h.text + " [" + h.fixLabel + "]");
+        coachChip.show (h);
+    }
+}
+
+void MainComponent::applyCoachFix (const CoachHint& h)
+{
+    auto& mic = engine.strips[StripMic];
+    switch (h.fix)
+    {
+        case CoachHint::LowerMicFader: mic.gainDb = jlimit (-60.0f, 12.0f, mic.gainDb.load() - 3.0f); toast ("Mic fader " + String (mic.gainDb.load(), 1) + " dB", 1); break;
+        case CoachHint::RaiseMicFader: mic.gainDb = jlimit (-60.0f, 12.0f, mic.gainDb.load() + 6.0f); toast ("Mic fader " + String (mic.gainDb.load(), 1) + " dB", 1); break;
+        case CoachHint::AutoLevelOn:   engine.safety.level.on = true; toast ("AUTO-LEVEL on: your voice is levelled toward -16 LUFS on B1", 1); break;
+        case CoachHint::OpenSoundSettings: if (! headless) Process::openDocument ("ms-settings:sound", {}); break;
+        default: break;
+    }
+    engine.markDirty();
+    refreshAll();
+}
+
+void MainComponent::extrasDemo()
+{
+    // snapshots: the new UI in its interesting states (nothing here touches a real device)
+    engine.soundboard.normOn = true;
+    engine.soundboard.normTargetLufs = -18.0f;
+    engine.soundboard.refreshNormalize();
+    board.updateNormBar (true);
+    engine.scenes.ensureStarters();
+    if (! engine.scenes.scenes.empty()) engine.scenes.currentId = engine.scenes.scenes.front().id;
+    StringArray labels;
+    for (int a = 0; a < NumApps; ++a) labels.add (engine.strips[StripApp1 + a].label);
+    engine.clip.resolveFriends (labels, StripApp1);
+    engine.clip.configure (48000.0);
+    engine.strips[StripMic].mute = true;
+    engine.safety.talkingMuted = true;
+    CoachHint h;
+    h.kind = CoachHint::TooQuiet; h.fix = CoachHint::AutoLevelOn;
+    h.text = "You're quiet on Discord (-34 LUFS, aim for about -18 to -16).";
+    h.fixLabel = "TURN ON AUTO-LEVEL";
+    coachChip.show (h, 600.0);
+    toast ("Clipped 60 s " + String (CharPointer_UTF8 ("\xe2\x86\x92")) + " Recordings", 1, 600.0);
+    refreshAll();
+    extrasRefresh();
+}
+
+void MainComponent::extrasRefresh()
+{
+    board.updateNormBar (true);
+    if (hwOut) hwOut->tick();
+    miniMixer.tick();
+    repaint();
+}
+
+Image MainComponent::renderExtrasPanel (int which)
+{
+    std::unique_ptr<Component> comp;
+    if (which == 0) comp = std::make_unique<ClipPanel> (engine, nullptr, nullptr);
+    else comp = std::make_unique<ScenesPanel> (engine, nullptr);
+    comp->setLookAndFeel (&lnf);
+    comp->resized();
+    auto panel = comp->createComponentSnapshot (comp->getLocalBounds());
+    comp->setLookAndFeel (nullptr);
+    Image out (Image::ARGB, panel.getWidth(), panel.getHeight(), true);
+    {
+        Graphics g (out);
+        g.fillAll (Theme::panel);
+        g.drawImageAt (panel, 0, 0);
+    }
+    return out;
 }
 
 void MainComponent::toast (const String& text, int kind, double seconds, bool essential)

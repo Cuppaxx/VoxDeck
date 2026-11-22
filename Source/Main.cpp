@@ -355,7 +355,7 @@ public:
         // forward). We're the foreground process here, so let the running copy take the focus (ASFW_ANY).
         AllowSetForegroundWindow ((unsigned long) -1);
         return cmd.contains ("--selftest") || cmd.contains ("--loadtest") || cmd.contains ("--devtest") || cmd.contains ("--snapshot") || cmd.contains ("--latencytest") || cmd.contains ("--make-icons") || cmd.contains ("--animtest") || cmd.contains ("--stresstest") || cmd.contains ("--crashtest") || cmd.contains ("--uifuzz") || cmd.contains ("--menutest") || cmd.contains ("--presettest")
-            || cmd.contains ("--tone") || cmd.contains ("--apptest");
+            || cmd.contains ("--tone") || cmd.contains ("--apptest") || cmd.contains ("--extrastest");
     }
 
     void initialise (const juce::String& cmd) override
@@ -565,6 +565,14 @@ public:
             quit();
             return;
         }
+        if (cmd.contains ("--extrastest"))   // pad normalize, clip that, scenes, mic safety: no FL project, no plugins
+        {
+            auto args = juce::StringArray::fromTokens (cmd, true);
+            for (auto& a : args) a = a.unquoted();
+            setApplicationReturnValue (runExtrasTest (juce::File (args[args.indexOf ("--extrastest") + 1])));
+            quit();
+            return;
+        }
         if (cmd.contains ("--tone") || cmd.contains ("--apptest"))   // AppCaptureTest.cpp: tone child / app capture test
         {
             auto args = juce::StringArray::fromTokens (cmd, true);
@@ -614,6 +622,7 @@ public:
             if (args.contains ("--import-fst"))   // --import-fst <file>: import an FL preset into the MIC chain (the library goes next to the snapshot, never to Documents)
                 MicPresets::libraryOverride = snapshotFile.getSiblingFile ("preset-library");
             offscreen = std::make_unique<MainComponent>();
+            if (args.contains ("--extras-demo")) { auto& sb = offscreen->engine.soundboard; sb.normOn = true; sb.refreshNormalize(); }   // analysis gets the whole run to make progress
             {
                 const auto sz = args[args.indexOf ("--size") + 1];   // e.g. --size 1180x720
                 const int w = args.contains ("--size") ? sz.upToFirstOccurrenceOf ("x", false, true).getIntValue() : 1440;
@@ -628,8 +637,8 @@ public:
                 const bool noFx = args.contains ("--fx") && args[args.indexOf ("--fx") + 1] == "off";
                 const bool demo = args.contains ("--demo");
                 SpectrumComp::demo = demo;
-                const bool showKeys = args.contains ("--shortcuts"), showToast = args.contains ("--toast");
-                juce::Timer::callAfterDelay (6500, [this, view, mixer, noBrowser, noFx, demo, showKeys, showToast]
+                const bool showKeys = args.contains ("--shortcuts"), showToast = args.contains ("--toast"), extras = args.contains ("--extras-demo");
+                juce::Timer::callAfterDelay (6500, [this, view, mixer, noBrowser, noFx, demo, showKeys, showToast, extras]
                 {
                     auto& mc = *offscreen;
                     if (demo)
@@ -667,6 +676,7 @@ public:
                     mc.settleLayout();
                     if (showKeys) mc.showShortcuts();
                     if (showToast) mc.tip ("demo-mic-coach", Tips::MicCoaching, "Speak into the side of the Yeti, not the top", 0, 60.0);
+                    if (extras) mc.extrasDemo();   // NORMALIZE bar on, a coach chip, a "Clipped" toast, the MIC key pulsing, scenes + CLIP THAT set up
                 });
             }
             if (cmd.contains ("--play-area"))
@@ -700,6 +710,13 @@ public:
                     if (cos.openedOk()) { cos.setPosition (0); cos.truncate(); juce::PNGImageFormat().writeImageToStream (ci, cos); }
                     offscreen->getPlaylist().changed();
                 }
+                if (args.contains ("--extras-demo"))
+                    for (int w = 0; w < 2; ++w)
+                    {
+                        auto pi = offscreen->renderExtrasPanel (w);
+                        juce::FileOutputStream pos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + (w == 0 ? "-clip-panel.png" : "-scenes-panel.png")));
+                        if (pos.openedOk()) { pos.setPosition (0); pos.truncate(); juce::PNGImageFormat().writeImageToStream (pi, pos); }
+                    }
                 if (args.contains ("--tips"))
                 {
                     // the rich tooltips, drawn side by side (they can't appear in an offscreen snapshot)
@@ -749,6 +766,7 @@ public:
                         juce::FileOutputStream aos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-about" + juce::String (tab) + ".png"));
                         if (aos.openedOk()) { aos.setPosition (0); aos.truncate(); juce::PNGImageFormat().writeImageToStream (ai, aos); }
                     }
+                if (args.contains ("--extras-demo")) offscreen->extrasRefresh();
                 MainComponent::headlessLog.add ("ui frames: " + juce::String (offscreen->frameCount) + ", animator frames: " + juce::String (Animator::get().ticks) + (Animator::get().busy() ? " (still animating)" : " (settled)"));
                 Animator::get().shutdown();
                 const float shotScale = args.contains ("--scale") ? juce::jlimit (1.0f, 3.0f, args[args.indexOf ("--scale") + 1].getFloatValue()) : 1.0f;   // HiDPI check
