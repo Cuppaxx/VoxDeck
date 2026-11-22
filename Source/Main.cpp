@@ -315,6 +315,14 @@ static int makeIcons (const juce::File& root)
 }
 
 // Reads "Show intro on startup" straight from the saved session (read-only), default on.
+static bool introTickEnabled()
+{
+    auto f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("VoxDeck").getChildFile ("session.xml");
+    if (auto x = juce::parseXML (f))
+        if (auto* ui = x->getChildByName ("UI"))
+            return ui->getBoolAttribute ("introTick", false);
+    return false;
+}
 static bool introEnabled()
 {
     auto f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("VoxDeck").getChildFile ("session.xml");
@@ -377,6 +385,7 @@ public:
             session.deleteFile();
             Engine::sessionOverride = session;
             Engine::safeOutputs = true;
+            Engine::noInputs = true;
             MainComponent::headless = true;
             window = std::make_unique<Window> (false);
             if (args.contains ("--workarea"))   // what a maximised window covers on the main monitor
@@ -472,6 +481,7 @@ public:
             if (! cmd.contains ("--keep-session")) session.deleteFile();
             Engine::sessionOverride = session;
             Engine::safeOutputs = true;
+            Engine::noInputs = true;
             MainComponent::headless = true;
             offscreen = std::make_unique<MainComponent>();
             {
@@ -579,6 +589,23 @@ public:
                     juce::FileOutputStream tos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-tips.png"));
                     if (tos.openedOk()) { tos.setPosition (0); tos.truncate(); juce::PNGImageFormat().writeImageToStream (img, tos); }
                 }
+                if (args.contains ("--about"))
+                {
+                    int fi = 0;
+                    for (double bt : { 0.12, 0.25, 0.4, 0.6, 0.95, 1.35, 1.9, 2.3 })
+                    {
+                        auto ai = offscreen->renderAbout (bt, 0);
+                        juce::FileOutputStream aos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-bird" + juce::String (fi++) + ".png"));
+                        if (aos.openedOk()) { aos.setPosition (0); aos.truncate(); juce::PNGImageFormat().writeImageToStream (ai, aos); }
+                    }
+                }
+                if (args.contains ("--about"))
+                    for (int tab = 0; tab < 3; ++tab)
+                    {
+                        auto ai = offscreen->renderAbout (tab == 0 ? 1.1 : tab == 1 ? -1.0 : 2.3, tab);
+                        juce::FileOutputStream aos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-about" + juce::String (tab) + ".png"));
+                        if (aos.openedOk()) { aos.setPosition (0); aos.truncate(); juce::PNGImageFormat().writeImageToStream (ai, aos); }
+                    }
                 MainComponent::headlessLog.add ("ui frames: " + juce::String (offscreen->frameCount) + ", animator frames: " + juce::String (Animator::get().ticks) + (Animator::get().busy() ? " (still animating)" : " (settled)"));
                 Animator::get().shutdown();
                 auto img = offscreen->createComponentSnapshot (offscreen->getLocalBounds());
@@ -595,6 +622,7 @@ public:
         {
             splash = std::make_unique<Splash>();
             splash->onDone = [this] { splash.reset(); showWindow(); };
+            if (introTickEnabled()) splash->onPowerOn = [this] { if (auto* mc = main()) mc->playUiSound (0); };
             splash->open();
             MainComponent::loadStep = [this] (const juce::String& s) { if (splash != nullptr) splash->setStep (s); };
             splash->setStep ("Starting...");   // paints the splash right now

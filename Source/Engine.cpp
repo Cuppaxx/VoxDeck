@@ -178,7 +178,7 @@ juce::StringArray Engine::applyDevices()
         auto e0 = outB1.open ("Windows Audio (Low Latency Mode)", devices.b1Out, ssr, sbb); if (e0.isNotEmpty()) problems.add ("B1: " + e0);
         auto e3 = outB2.open ("Windows Audio (Low Latency Mode)", devices.b2Out, ssr, sbb); if (e3.isNotEmpty()) problems.add ("B2: " + e3);
         for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) o->getFifo().setProducerRate (ssr);
-        for (int a = 0; a < NumApps; ++a) if (devices.apps[a].on) appCapture[a].start (devices.apps[a].device);
+        for (int a = 0; a < NumApps; ++a) if (devices.apps[a].on && ! noInputs) appCapture[a].start (devices.apps[a].device);
         return problems;
     }
 
@@ -190,7 +190,7 @@ juce::StringArray Engine::applyDevices()
 
     // Main device = the master clock. WASAPI: mic in + B1 out. ASIO: the interface's driver for mic in
     // AND A1 out (outputs 1-2), so the path you monitor on is as short as the driver allows; B1 is bridged.
-    const juce::String mainIn = asio ? devices.asioDriver : devices.micIn;
+    const juce::String mainIn = noInputs ? juce::String() : asio ? devices.asioDriver : devices.micIn;
     juce::AudioDeviceManager::AudioDeviceSetup setup;
     setup.inputDeviceName = mainIn;
     setup.outputDeviceName = asio ? devices.asioDriver : devices.b1Out;
@@ -231,10 +231,10 @@ juce::StringArray Engine::applyDevices()
     else        { auto e0 = outB1.open (bridgeType, devices.b1Out, sr, bb); if (e0.isNotEmpty()) problems.add ("B1: " + e0); }
     auto e2 = outA2.open (bridgeType, devices.a2Out, sr, bb); if (e2.isNotEmpty()) problems.add ("A2: " + e2);
     auto e3 = outB2.open (bridgeType, devices.b2Out, sr, bb); if (e3.isNotEmpty()) problems.add ("B2: " + e3);
-    auto e4 = auxIn.open (bridgeType, devices.auxIn, sr, bb); if (e4.isNotEmpty()) problems.add ("Aux: " + e4);
+    auto e4 = auxIn.open (bridgeType, noInputs ? juce::String() : devices.auxIn, sr, bb); if (e4.isNotEmpty()) problems.add ("Aux: " + e4);
     for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) o->getFifo().setProducerRate (sr);
     for (int a = 0; a < NumApps; ++a)
-        if (devices.apps[a].on) appCapture[a].start (devices.apps[a].device);
+        if (devices.apps[a].on && ! noInputs) appCapture[a].start (devices.apps[a].device);
 
     lastDeviceProblems = problems;
     markDirty();

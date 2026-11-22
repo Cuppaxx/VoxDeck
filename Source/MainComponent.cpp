@@ -3528,6 +3528,8 @@ void MainComponent::showMenu()
     m.addItem (5, "Keyboard shortcuts");
     m.addSeparator();
     m.addItem (6, "Show intro on startup", true, engine.showIntro);
+    m.addItem (12, "Intro tick sound (quiet, A1 only)", engine.showIntro, engine.introTick);
+    m.addItem (13, "Playful sounds", true, engine.funSounds);
     m.addItem (7, "Reduce animations", true, engine.reduceAnimations);
     m.addItem (11, "Minimise to tray", true, engine.minimiseToTray);
     m.addSeparator();
@@ -3542,6 +3544,8 @@ void MainComponent::showMenu()
         else if (r == 7) { engine.reduceAnimations = ! engine.reduceAnimations; Animator::get().enabled = ! engine.reduceAnimations; saveUiState(); engine.markDirty(); repaint(); }
         else if (r == 8) showAbout();
         else if (r == 9) openSoundSettings();
+        else if (r == 12) { engine.introTick = ! engine.introTick; saveUiState(); engine.markDirty(); }
+        else if (r == 13) { engine.funSounds = ! engine.funSounds; saveUiState(); engine.markDirty(); }
         else if (r == 11) { engine.minimiseToTray = ! engine.minimiseToTray; saveUiState(); engine.markDirty(); }
         else if (r == 5)
             showReport ("Keyboard shortcuts", { "Space        play / stop the playlist",
@@ -3560,39 +3564,355 @@ void MainComponent::showMenu()
 }
 
 //==============================================================================
+// Little synthesized interface sounds (played on the A1 preview bus only - never to Discord / B1 / B2).
+namespace UiSounds
+{
+    // a two-note bird chirp: quick upward FM sweeps with a soft decay
+    static AudioBuffer<float> chirp (double sr)
+    {
+        const int n = (int) (sr * 0.34);
+        AudioBuffer<float> b (2, n);
+        b.clear();
+        double ph = 0.0, vib = 0.0;
+        struct Note { double at, len, f0, f1; };
+        for (auto note : { Note { 0.0, 0.075, 2500.0, 4300.0 }, Note { 0.11, 0.09, 2900.0, 5000.0 }, Note { 0.23, 0.06, 3600.0, 4400.0 } })
+        {
+            const int s0 = (int) (note.at * sr), len = (int) (note.len * sr);
+            for (int i = 0; i < len && s0 + i < n; ++i)
+            {
+                const double x = (double) i / len;
+                const double f = note.f0 + (note.f1 - note.f0) * std::sqrt (x);
+                vib += MathConstants<double>::twoPi * 38.0 / sr;
+                ph += MathConstants<double>::twoPi * f * (1.0 + 0.02 * std::sin (vib)) / sr;
+                const double env = std::sin (MathConstants<double>::pi * std::pow (x, 0.35)) * (1.0 - 0.4 * x);
+                const float v = (float) (0.16 * env * std::sin (ph));
+                b.addSample (0, s0 + i, v);
+                b.addSample (1, s0 + i, v);
+            }
+        }
+        return b;
+    }
+    // the intro's power-on tick: a soft, short wooden click, very quiet
+    static AudioBuffer<float> tick (double sr)
+    {
+        const int n = (int) (sr * 0.06);
+        AudioBuffer<float> b (2, n);
+        double ph = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = i / sr;
+            ph += MathConstants<double>::twoPi * 1450.0 / sr;
+            const float atk = (float) jlimit (0.0, 1.0, t / 0.0006);
+            const float v = (float) (0.05 * std::exp (-t / 0.010) * std::sin (ph)) * atk;
+            b.setSample (0, i, v);
+            b.setSample (1, i, v);
+        }
+        return b;
+    }
+}
+
+void MainComponent::playUiSound (int which)
+{
+    const double sr = jmax (8000.0, engine.currentRate());
+    engine.soundboard.previewSound (which == 0 ? UiSounds::tick (sr) : UiSounds::chirp (sr), sr);
+}
+
+//==============================================================================
+// About: the logo, version and credits, then CREDITS / LICENCES / SYSTEM. And somewhere in here, a bird.
+// (Click the orange LED at the tip of the emblem five times, or just type "bird".)
 namespace
 {
-    class AboutComp : public Component
+    class AboutComp : public Component, private Timer
     {
     public:
-        AboutComp() { setSize (460, 330); }
+        AboutComp (Engine& e, std::function<void()> chirp) : engine (e), onChirp (std::move (chirp))
+        {
+            setSize (560, 470);
+            setWantsKeyboardFocus (true);
+            const char* names[] = { "CREDITS", "LICENCES", "SYSTEM" };
+            for (int i = 0; i < 3; ++i)
+            {
+                auto& t = tabs[i];
+                t.setButtonText (names[i]);
+                t.setClickingTogglesState (true);
+                t.setRadioGroupId (4411);
+                t.onClick = [this, i] { if (tabs[i].getToggleState()) showTab (i); };
+                addAndMakeVisible (t);
+            }
+            copy.setTooltip ("Copy the system info (handy for bug reports)");
+            copy.onClick = [this] { SystemClipboard::copyTextToClipboard (systemText()); copy.setButtonText ("COPIED"); };
+            addChildComponent (copy);
+            text.setMultiLine (true, true);
+            text.setReadOnly (true);
+            text.setCaretVisible (false);
+            text.setScrollbarsShown (true);
+            text.setFont (Style::font (12.5f));
+            text.setColour (TextEditor::backgroundColourId, Colour (0xff111316));
+            text.setColour (TextEditor::outlineColourId, Colours::black);
+            text.setColour (TextEditor::focusedOutlineColourId, Colours::black);
+            text.setColour (TextEditor::textColourId, Theme::text.withAlpha (0.9f));
+            text.setWantsKeyboardFocus (false);
+            addAndMakeVisible (text);
+            tabs[0].setToggleState (true, dontSendNotification);
+            showTab (0);
+            bird = ImageCache::getFromMemory (BinaryData::bird_png, BinaryData::bird_pngSize);
+        }
+
+        // snapshots: a frozen moment of the easter egg
+        void freezeBird (double t) { birdT0 = 0.0; forced = t; }
+        void selectTab (int i) { tabs[i].setToggleState (true, dontSendNotification); showTab (i); }
+
+        void visibilityChanged() override
+        {
+            if (isShowing())
+            {
+                auto sp = SafePointer<AboutComp> (this);
+                MessageManager::callAsync ([sp] { if (sp != nullptr) sp->grabKeyboardFocus(); });
+            }
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (20, 0);
+            r.removeFromTop (header);
+            auto row = r.removeFromTop (28);
+            for (auto& t : tabs) { t.setBounds (row.removeFromLeft (96)); row.removeFromLeft (4); }
+            copy.setBounds (row.removeFromRight (80));
+            r.removeFromTop (8);
+            text.setBounds (r.withTrimmedBottom (18));
+        }
+
         void paint (Graphics& g) override
         {
             auto r = getLocalBounds().toFloat();
             Style::brushed (g, r, Colour (0xff2c3036));
-            g.setGradientFill (ColourGradient (Colours::transparentBlack, r.getCentreX(), r.getCentreY() - 40.0f, Colours::black.withAlpha (0.45f), r.getX(), r.getBottom(), true));
+            g.setGradientFill (ColourGradient (Colours::transparentBlack, r.getCentreX(), 120.0f, Colours::black.withAlpha (0.45f), r.getX(), r.getBottom(), true));
             g.fillRect (r);
             Style::screws (g, r, 10.0f);
-            auto a = r.reduced (26.0f, 18.0f);
-            Style::logoEmblem (g, a.removeFromTop (118.0f).withSizeKeepingCentre (118.0f, 118.0f), 0.7f);
-            a.removeFromTop (6.0f);
-            Style::logoWordmark (g, a.removeFromTop (40.0f).withSizeKeepingCentre (Style::wordmarkWidth (40.0f) + 4.0f, 40.0f));
-            a.removeFromTop (4.0f);
+
+            // emblem with its tip LED (the clickable one)
+            auto em = emblemBox();
+            Style::logoEmblem (g, em, 0.7f);
+            const float led = ledFlash();
+            if (led > 0.01f)
+            {
+                const auto c = tipPoint();
+                g.setGradientFill (ColourGradient (Theme::accent2.withAlpha (0.8f * led), c.x, c.y, Theme::accent2.withAlpha (0.0f), c.x + 16.0f, c.y, true));
+                g.fillEllipse (Rectangle<float> (32.0f, 32.0f).withCentre (c));
+            }
+
+            const float x0 = em.getRight() + 22.0f;
+            const float wh = 46.0f;
+            Style::logoWordmark (g, { x0, 34.0f, Style::wordmarkWidth (wh) + 4.0f, wh });
             g.setColour (Theme::text);
-            g.setFont (Style::font (12.5f, true));
-            g.drawText ("A mixer + DAW for your voice on Discord", a.removeFromTop (18.0f), Justification::centred);
+            g.setFont (Style::font (13.0f, true));
+            g.drawText ("A mixer + DAW for your voice on Discord", Rectangle<float> (x0 + 2.0f, 88.0f, r.getRight() - x0, 18.0f), Justification::centredLeft);
             g.setColour (Theme::dim);
-            g.setFont (Style::font (11.0f));
-            g.drawText ("a Voicemeeter + FL-style alternative", a.removeFromTop (16.0f), Justification::centred);
-            a.removeFromTop (12.0f);
-            Style::engraved (g, "Version " + JUCEApplication::getInstance()->getApplicationVersion() + "      Developed by Cuppax",
-                             a.removeFromTop (16.0f).toNearestInt(), Justification::centred, 11.5f, Theme::accent2);
-            a.removeFromTop (8.0f);
-            g.setColour (Theme::dim.withAlpha (0.75f));
+            g.setFont (Style::font (11.5f));
+            g.drawText ("Voicemeeter-style routing, FL-style workspace, one light app.", Rectangle<float> (x0 + 2.0f, 106.0f, r.getRight() - x0, 16.0f), Justification::centredLeft);
+            Style::engraved (g, "Version " + JUCEApplication::getInstance()->getApplicationVersion(), Rectangle<int> ((int) x0 + 2, 132, 200, 16), Justification::centredLeft, 11.5f, Theme::accent2);
+            Style::engraved (g, "Developed by Cuppax", Rectangle<int> ((int) x0 + 2, 150, 260, 16), Justification::centredLeft, 12.0f, Theme::text.withAlpha (0.85f));
+            // the shelf the tabs sit on
+            g.setColour (Colours::black.withAlpha (0.6f));
+            g.drawHorizontalLine (header - 8, 20.0f, r.getRight() - 20.0f);
+            g.setColour (Colours::white.withAlpha (0.07f));
+            g.drawHorizontalLine (header - 7, 20.0f, r.getRight() - 20.0f);
+            g.setColour (Theme::dim.withAlpha (0.6f));
             g.setFont (Style::font (9.5f));
-            g.drawFittedText ("Built with JUCE. VST and ASIO are trademarks of Steinberg Media Technologies GmbH.",
-                              a.removeFromTop (26.0f).toNearestInt(), Justification::centred, 2);
+            g.drawText ("VST and ASIO are trademarks of Steinberg Media Technologies GmbH.", getLocalBounds().removeFromBottom (18).toFloat(), Justification::centred);
         }
+
+        void paintOverChildren (Graphics& g) override { paintBird (g); }
+
+        void mouseDown (const MouseEvent& e) override
+        {
+            if (e.position.getDistanceFrom (tipPoint()) > 14.0f) return;
+            ledAt = Time::getMillisecondCounterHiRes();
+            const auto now = Time::getMillisecondCounter();
+            clicks = (now - lastClick < 900) ? clicks + 1 : 1;
+            lastClick = now;
+            if (clicks >= 5) { clicks = 0; summon(); }
+            startTimerHz (60);
+        }
+        void mouseMove (const MouseEvent& e) override
+        {
+            setMouseCursor (e.position.getDistanceFrom (tipPoint()) <= 14.0f ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
+        }
+        bool keyPressed (const KeyPress& k) override
+        {
+            const auto c = k.getTextCharacter();
+            if (! CharacterFunctions::isLetter (c)) return false;
+            typed = (typed + String::charToString (c)).toLowerCase().getLastCharacters (4);
+            if (typed == "bird") { typed.clear(); summon(); }
+            return true;
+        }
+
+    private:
+        static constexpr int header = 196;
+        Rectangle<float> emblemBox() const { return { 32.0f, 30.0f, 128.0f, 128.0f }; }
+        Point<float> tipPoint() const { auto em = emblemBox(); return { em.getCentreX(), em.getCentreY() + em.getHeight() * 0.25f }; }
+        float ledFlash() const
+        {
+            if (ledAt <= 0.0) return 0.0f;
+            return (float) jmax (0.0, 1.0 - (Time::getMillisecondCounterHiRes() - ledAt) / 300.0);
+        }
+        double birdTime() const { return forced >= 0.0 ? forced : (Time::getMillisecondCounterHiRes() - birdT0) / 1000.0; }
+
+        void summon()
+        {
+            if (birdT0 > 0.0 && birdTime() < 3.8) return;   // one bird at a time
+            birdT0 = Time::getMillisecondCounterHiRes();
+            chirps = 0;
+            startTimerHz (60);
+        }
+
+        void timerCallback() override
+        {
+            repaint();
+            if (birdT0 > 0.0)
+            {
+                const double t = birdTime();
+                if (chirps == 0 && t > 0.55) { ++chirps; if (onChirp) onChirp(); }
+                if (chirps == 1 && t > 1.75) { ++chirps; if (onChirp) onChirp(); }
+                if (t > 4.2) birdT0 = 0.0;
+            }
+            if (birdT0 <= 0.0 && ledFlash() <= 0.0f) stopTimer();
+        }
+
+        // pops out of the emblem's tip, lands on the shelf, hops, looks around, then waddles off to the right
+        void paintBird (Graphics& g)
+        {
+            if (birdT0 <= 0.0 && forced < 0.0) return;
+            if (! bird.isValid()) return;
+            const float t = (float) birdTime();
+            const float h = 70.0f, w = h * bird.getWidth() / (float) bird.getHeight();
+            const float floorY = (float) header - 8.0f;
+            const auto tip = tipPoint();
+            const Point<float> land { 488.0f, floorY };   // the empty end of the shelf, right of the credits
+            auto ease = [] (float x) { x = jlimit (0.0f, 1.0f, x); return 1.0f - std::pow (1.0f - x, 3.0f); };
+            float x = land.x, y = floorY, sx = 1.0f, sy = 1.0f, rot = 0.0f, alpha = 1.0f;
+            bool flip = false;
+            auto squash = [&] (float since, float amount)   // a landing: squash, then a little overshoot
+            {
+                if (since < 0.0f || since > 0.22f) return;
+                const float k = std::sin (since / 0.22f * MathConstants<float>::pi) * std::exp (-since * 6.0f);
+                sy = 1.0f - amount * k; sx = 1.0f + amount * 0.8f * k;
+            };
+            if (t < 0.5f)
+            {
+                // out of the tip in an arc, growing as it comes
+                const float lin = jlimit (0.0f, 1.0f, t / 0.5f);
+                const float p = lin * lin * (3.0f - 2.0f * lin);   // smoothstep: it leaves the LED gently, then flies
+                x = tip.x + (land.x - tip.x) * p;
+                y = tip.y + (floorY - tip.y) * p - std::sin (p * MathConstants<float>::pi) * 78.0f;
+                const float s = 0.15f + 0.85f * ease (lin * 1.4f);
+                sx = s; sy = s * (1.0f + 0.15f * (1.0f - p));   // a bit stretched in flight
+                rot = (1.0f - p) * -0.6f;
+                alpha = jlimit (0.0f, 1.0f, t / 0.08f);
+            }
+            else if (t < 1.7f)
+            {
+                // two hops on the spot; looks back at the logo between them
+                const float u = t - 0.5f;
+                squash (u, 0.28f);
+                for (float hopAt : { 0.35f, 0.85f })
+                {
+                    const float k = (u - hopAt) / 0.3f;
+                    if (k > 0.0f && k < 1.0f) y = floorY - std::sin (k * MathConstants<float>::pi) * 18.0f;
+                    squash (u - hopAt - 0.3f, 0.2f);
+                }
+                flip = u > 0.6f && u < 1.0f;
+            }
+            else
+            {
+                // waddle off: little hops with a side-to-side rock, picking up speed
+                const float u = t - 1.7f;
+                x = land.x + u * 90.0f + u * u * 30.0f;
+                const float step = std::fmod (u, 0.24f) / 0.24f;
+                y = floorY - std::sin (step * MathConstants<float>::pi) * 6.0f;
+                rot = 0.12f * std::sin (u / 0.24f * MathConstants<float>::pi);
+                if (step < 0.15f) { sy = 0.93f; sx = 1.05f; }
+            }
+            if (x - w > (float) getWidth()) return;
+            // soft shadow on the shelf
+            const float lift = jlimit (0.0f, 1.0f, (floorY - y) / 60.0f);
+            g.setColour (Colours::black.withAlpha (0.35f * alpha * (1.0f - lift)));
+            g.fillEllipse (Rectangle<float> (w * 0.6f * sx * (1.0f - 0.4f * lift), 6.0f).withCentre ({ x, floorY + 1.0f }));
+            // the bird, anchored at its feet
+            auto tr = AffineTransform::scale (w / (float) bird.getWidth(), h / (float) bird.getHeight())
+                     .translated (-w * 0.5f, -h)
+                     .scaled ((flip ? -1.0f : 1.0f) * sx, sy)
+                     .rotated (rot)
+                     .translated (x, y);
+            g.setOpacity (alpha);
+            g.drawImageTransformed (bird, tr);
+            g.setOpacity (1.0f);
+        }
+
+        void showTab (int i)
+        {
+            copy.setVisible (i == 2);
+            copy.setButtonText ("COPY");
+            if (i == 0)
+                text.setText ("VoxDeck " + JUCEApplication::getInstance()->getApplicationVersion() + "\n"
+                              "Developed by Cuppax\n\n"
+                              "Design, audio engine and interface: Cuppax\n"
+                              "Built with the JUCE framework.\n"
+                              "VST 2 hosting through FST (Free Studio Technology).\n"
+                              "ASIO support through the Steinberg ASIO SDK.\n\n"
+                              "Thanks to everyone who tested early builds live on Discord.\n");
+            else if (i == 1)
+                text.setText ("VoxDeck - (c) Cuppax. All rights reserved for VoxDeck's own code and artwork.\n\n"
+                              "Third-party components\n\n"
+                              "JUCE 8 (Raw Material Software)\n"
+                              "  Used under the AGPLv3 or the JUCE 8 licence. https://juce.com/legal/juce-8-licence/\n\n"
+                              "FST - Free Studio Technology (IOhannes m zmoelnig)\n"
+                              "  GNU General Public License v3. https://git.iem.at/zmoelnig/FST\n\n"
+                              "Steinberg ASIO SDK 2.3.4\n"
+                              "  Dual-licensed: Steinberg ASIO licence or GNU GPL v3.\n"
+                              "  ASIO is a trademark and software of Steinberg Media Technologies GmbH.\n\n"
+                              "VST is a registered trademark of Steinberg Media Technologies GmbH.\n\n"
+                              "Fonts\n"
+                              "  VoxDeck draws with fonts that come with Windows (Bahnschrift, Tahoma, Segoe UI).\n"
+                              "  No font files are bundled.\n\n"
+                              "Full licence texts are included in the source distribution (libs/*/LICENSE*).\n");
+            else
+                text.setText (systemText());
+        }
+
+        String systemText() const
+        {
+            String s;
+            s << "VoxDeck " << JUCEApplication::getInstance()->getApplicationVersion() << "  (built " << __DATE__ << ")\n";
+            s << SystemStats::getJUCEVersion() << "\n\n";
+            s << "OS:      " << SystemStats::getOperatingSystemName() << (SystemStats::isOperatingSystem64Bit() ? " (64-bit)" : "") << "\n";
+            s << "CPU:     " << SystemStats::getCpuModel().trim() << "  -  " << SystemStats::getNumCpus() << " threads\n";
+            s << "RAM:     " << String (SystemStats::getMemorySizeInMegabytes() / 1024.0, 1) << " GB\n";
+            if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay())
+                s << "Display: " << d->totalArea.getWidth() << " x " << d->totalArea.getHeight() << " at " << roundToInt (d->scale * 100.0) << "% scaling\n";
+            s << "\n";
+            if (auto* d = engine.deviceManager.getCurrentAudioDevice())
+            {
+                s << "Audio:   " << d->getTypeName() << "  -  " << d->getName() << "\n";
+                s << "         " << String (d->getCurrentSampleRate() / 1000.0, 1) << " kHz, " << d->getCurrentBufferSizeSamples() << " samples ("
+                  << String (d->getCurrentBufferSizeSamples() * 1000.0 / jmax (1.0, d->getCurrentSampleRate()), 1) << " ms)\n";
+                const auto L = engine.latency();
+                s << "         you hear yourself (A1) after " << String (L.micToA1, 1) << " ms, Discord (B1) after " << String (L.micToB1, 1) << " ms\n";
+            }
+            else s << "Audio:   no device open\n";
+            s << "Dropouts this session: " << engine.glitchCount() << "\n";
+            return s;
+        }
+
+        Engine& engine;
+        std::function<void()> onChirp;
+        TextButton tabs[3], copy { "COPY" };
+        TextEditor text;
+        Image bird;
+        double birdT0 = 0.0, forced = -1.0, ledAt = 0.0;
+        int clicks = 0, chirps = 0;
+        uint32 lastClick = 0;
+        String typed;
     };
 }
 
@@ -4099,6 +4419,18 @@ void MainComponent::openSoundSettings()
                                               [sp] { if (sp != nullptr) sp->soundWin.reset(); });
 }
 
+Image MainComponent::renderAbout (double birdTime, int tab)
+{
+    AboutComp comp (engine, nullptr);
+    comp.setLookAndFeel (&lnf);
+    comp.selectTab (tab);
+    if (birdTime >= 0.0) comp.freezeBird (birdTime);
+    comp.resized();
+    auto img = comp.createComponentSnapshot (comp.getLocalBounds());
+    comp.setLookAndFeel (nullptr);
+    return img;
+}
+
 Image MainComponent::renderSoundSettings()
 {
     SoundSettingsComp comp (engine, nullptr);
@@ -4112,7 +4444,8 @@ Image MainComponent::renderSoundSettings()
 void MainComponent::showAbout()
 {
     DialogWindow::LaunchOptions o;
-    o.content.setOwned (new AboutComp());
+    auto sp = Component::SafePointer<MainComponent> (this);
+    o.content.setOwned (new AboutComp (engine, [sp] { if (sp != nullptr && sp->engine.funSounds) sp->playUiSound (1); }));
     o.dialogTitle = "About VoxDeck";
     o.dialogBackgroundColour = Theme::bg;
     o.useNativeTitleBar = false;
@@ -4139,6 +4472,8 @@ void MainComponent::saveUiState()
     x->setAttribute ("zoom", playlist.pxPerBeat);
     x->setAttribute ("trackH", playlist.trackH);
     x->setAttribute ("intro", engine.showIntro);
+    x->setAttribute ("introTick", engine.introTick);
+    x->setAttribute ("funSounds", engine.funSounds);
     x->setAttribute ("reduceAnim", engine.reduceAnimations);
     x->setAttribute ("minToTray", engine.minimiseToTray);
     x->setAttribute ("recSrc", engine.recordSource.load());
@@ -4190,6 +4525,8 @@ void MainComponent::loadUiState()
         playlist.pxPerBeat = jlimit (2.0, 200.0, x->getDoubleAttribute ("zoom", playlist.pxPerBeat));
         playlist.trackH = jlimit (24, 120, x->getIntAttribute ("trackH", playlist.trackH));
         engine.showIntro = x->getBoolAttribute ("intro", true);
+    engine.introTick = x->getBoolAttribute ("introTick", false);
+    engine.funSounds = x->getBoolAttribute ("funSounds", true);
         engine.reduceAnimations = x->getBoolAttribute ("reduceAnim", false);
         engine.minimiseToTray = x->getBoolAttribute ("minToTray", false);
         engine.recordSource = jlimit (0, 4, x->getIntAttribute ("recSrc", 0));

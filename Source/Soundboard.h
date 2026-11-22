@@ -38,6 +38,7 @@ public:
     void setLiveGain (int uid); // pad volume/pan changed: apply it to copies already playing
     void preview (const juce::File&);   // browser preview: plays on its own bus (A1 only)
     void stopPreview();
+    void previewSound (juce::AudioBuffer<float> sound, double rate);   // a short in-memory sound on the preview bus (interface sounds)
     juce::File previewing() const;          // the file being previewed right now (empty if none)
     float previewLevel() const;              // its output peak since the last call
     void stopAll();
@@ -71,6 +72,7 @@ private:
         float gainMul = 1.0f, smoothGain = -1.0f;
         bool fx = false;
         std::unique_ptr<juce::AudioFormatReaderSource> reader;
+        std::unique_ptr<juce::MemoryAudioSource> mem;
         juce::AudioTransportSource transport;
         std::atomic<bool> stopRequested { false };
         std::atomic<bool> finished { false };

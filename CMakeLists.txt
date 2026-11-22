@@ -16,6 +16,8 @@ juce_add_gui_app(VoxDeck
 
 juce_generate_juce_header(VoxDeck)
 
+juce_add_binary_data(VoxDeckData SOURCES Resources/easter-egg/bird.png)
+
 target_sources(VoxDeck PRIVATE
     Source/Main.cpp
     Source/Engine.cpp
@@ -70,6 +72,7 @@ target_link_libraries(VoxDeck PRIVATE
     juce::juce_audio_devices
     juce::juce_dsp
     juce::juce_gui_extra
+    VoxDeckData
     ole32 avrt
     PUBLIC
     juce::juce_recommended_config_flags

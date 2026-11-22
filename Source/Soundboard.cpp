@@ -197,9 +197,22 @@ void Soundboard::preview (const juce::File& f)
     voices.push_back (std::move (v));
 }
 
+void Soundboard::previewSound (juce::AudioBuffer<float> sound, double rate)
+{
+    auto v = std::make_shared<Voice>();
+    v->uid = -2;
+    v->isPreview = true;
+    v->mem = std::make_unique<juce::MemoryAudioSource> (sound, true, false);
+    v->transport.setSource (v->mem.get(), 0, nullptr, rate, 2);
+    v->transport.prepareToPlay (blockSize, sampleRate);
+    v->transport.start();
+    const juce::SpinLock::ScopedLockType sl (voiceLock);
+    voices.push_back (std::move (v));
+}
+
 juce::File Soundboard::previewing() const
 {
-    for (auto& v : voices) if (v->isPreview && ! v->finished.load() && ! v->stopRequested.load()) return previewFile;
+    for (auto& v : voices) if (v->isPreview && v->uid == -1 && ! v->finished.load() && ! v->stopRequested.load()) return previewFile;
     return {};
 }
 

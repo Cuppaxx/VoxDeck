@@ -122,7 +122,7 @@ public:
     float analysisRing[analysisSize] {};          // mono B1 for the spectrum view (benign races are fine here)
     std::atomic<int> analysisWrite { 0 };
     void copyAnalysis (float* dest, int n) const; // newest n samples
-    bool showIntro = true, reduceAnimations = false, minimiseToTray = false;   // UI prefs, saved in the session's UI element
+    bool showIntro = true, reduceAnimations = false, minimiseToTray = false, introTick = false, funSounds = true;   // UI prefs, saved in the session's UI element
     Hotkeys hotkeys;
     Hotkey micMuteKey, stopAllKey;
     std::atomic<bool> micFxBypass { false };
@@ -157,6 +157,7 @@ public:
     // test hooks: alternate session file, and never open output devices
     static inline juce::File sessionOverride;
     static inline bool safeOutputs = false;
+    static inline bool noInputs = false;   // snapshots: open no capture device at all (mic, aux, app loopbacks) - the settings stay as they are
     static inline bool simulatedClock = false;
     static inline bool bridgeDefaultPeriods = false;   // --stresstest --old-bridges: the previous bridge setup, for before/after   // --stresstest: no main device; the test drives the callback like ASIO would
     // main callback health (the ASIO side of pops): blocks that ran over their time budget, or arrived late
