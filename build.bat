@@ -43,4 +43,8 @@ set "BR32=build32\VoxDeckBridge32_artefacts\Release\VoxDeckBridge32.exe"
 if exist "%BR32%" copy /y "%BR32%" "build\VoxDeck_artefacts\Release\VoxDeckBridge32.exe" >nul 2>nul
 if exist "%BR32%" copy /y "%BR32%" "VoxDeckBridge32.exe" >nul 2>nul || echo NOTE: a VoxDeckBridge32.exe is running, so it wasn't updated. Close VoxDeck and run build.bat again.
 copy /y "build\VoxDeck_artefacts\Release\VoxDeckBridge64.exe" "VoxDeckBridge64.exe" >nul 2>nul || echo NOTE: a VoxDeckBridge64.exe is running, so it wasn't updated.
+rem ONNX Runtime (stem separator) sits next to VoxDeck.exe too; the build copies it into build\ itself
+for %%D in (onnxruntime.dll onnxruntime_providers_shared.dll) do (
+    fc /b "libs\onnxruntime\lib\%%D" "%%D" >nul 2>nul || copy /y "libs\onnxruntime\lib\%%D" "%%D" >nul 2>nul || echo NOTE: %%D is in use by a running VoxDeck, so it wasn't updated.
+)
 echo BUILD OK

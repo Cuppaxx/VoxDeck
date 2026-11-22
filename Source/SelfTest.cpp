@@ -232,9 +232,12 @@ static int runPlaylistStreamTest (const File& logFile)
     return bad ? 1 : 0;
 }
 
+int runStemsSelfTest (const String& which, const File& logFile);   // StemsTest.cpp
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "playlist-stream") return runPlaylistStreamTest (logFile);
+    if (flpPath == "stems" || flpPath == "stems-runtime") return runStemsSelfTest (flpPath, logFile);
     // VoxDeck.exe --selftest bridge <log>   ("bridge-ui" also opens the plugin's own window for a moment)
     if (flpPath.equalsIgnoreCase ("bridge") || flpPath.equalsIgnoreCase ("bridge-ui")) return runBridgeSelfTest (logFile, flpPath.endsWithIgnoreCase ("-ui"));
     if (flpPath == "vx") return runVxSelfTest (logFile);

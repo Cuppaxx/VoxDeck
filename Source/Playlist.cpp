@@ -142,6 +142,14 @@ void Arrangement::fromXml (const juce::XmlElement& x)
     // older sessions: a region counts as set unless it's the untouched default; a sub-beat "loop" was an accidental click
     loopSet = x.getBoolAttribute ("loopSet", ! (loopStart == 0.0 && loopEnd == 16.0));
     if (loopSet && loopEnd - loopStart < minLoopBeats) { loopSet = false; loopOn = false; loopStart = 0.0; loopEnd = 16.0; }
+    {
+        // 12 tracks at least; more when the arrangement has them (e.g. stems added under a clip). Undo shrinks back.
+        int saved = 0;
+        for (auto* t : x.getChildWithTagNameIterator ("Track")) saved = juce::jmax (saved, t->getIntAttribute ("index", -1) + 1);
+        const int want = juce::jlimit (12, 128, saved);
+        while ((int) tracks.size() < want) tracks.push_back ({ "Track " + juce::String ((int) tracks.size() + 1), false, 0.0f });
+        if ((int) tracks.size() > want) tracks.resize ((size_t) want);
+    }
     for (auto* t : x.getChildWithTagNameIterator ("Track"))
     {
         const int i = t->getIntAttribute ("index", -1);

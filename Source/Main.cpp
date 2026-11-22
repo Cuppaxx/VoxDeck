@@ -11,6 +11,7 @@ extern "C" __declspec(dllimport) int __stdcall AllowSetForegroundWindow (unsigne
 #include "SetupWizard.h"
 #include "WinFrame.h"
 #include "SplashWindow.h"
+#include "StemsUi.h"
 
 //==============================================================================
 // Intro: a power-on sequence on a brushed plate. The emblem's LED bars sweep up and the tile powers on with a glow,
@@ -901,6 +902,13 @@ public:
                     if (cos.openedOk()) { cos.setPosition (0); cos.truncate(); juce::PNGImageFormat().writeImageToStream (ci, cos); }
                     offscreen->getPlaylist().changed();
                 }
+                if (args.contains ("--stems-panel"))   // the stem separator panel in each state: <snapshot>-stems-<n>.png
+                    for (int s = 0; s < StemsUi::kPanelStates; ++s)
+                    {
+                        auto pi = StemsUi::renderPanel (s, offscreen->getLookAndFeel());
+                        juce::FileOutputStream pos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-stems-" + juce::String (s) + ".png"));
+                        if (pos.openedOk()) { pos.setPosition (0); pos.truncate(); juce::PNGImageFormat().writeImageToStream (pi, pos); }
+                    }
                 if (args.contains ("--extras-demo"))
                     for (int w = 0; w < 2; ++w)
                     {

@@ -65,3 +65,7 @@ TIPS
 VoxDeck is built with JUCE (AGPLv3), the FST VST2 headers (GPLv3), the
 Steinberg ASIO SDK (GPLv3) and RNNoise (BSD). Its source code is included next
 to the program as VoxDeck-source.zip (see LICENSES.txt inside).
+The stem separator runs on Microsoft ONNX Runtime 1.30.0 (MIT: onnxruntime.dll,
+onnxruntime-LICENSE.txt, onnxruntime-ThirdPartyNotices.txt). Its HT-Demucs model
+(MIT) isn't included: VoxDeck asks before downloading it (166 MB) from
+huggingface.co/StemSplitio/htdemucs-onnx into %APPDATA%\VoxDeck\models.
