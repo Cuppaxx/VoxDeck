@@ -1016,7 +1016,7 @@ void StripComp::showSourceMenu()
         if (idx == StripMic && handleSafetyMenu (r, engine, [this] (const String& t, int k) { if (auto* mc = findParentComponentOfClass<MainComponent>()) mc->toast (t, k); })) return;
         if (idx == StripMic)
         {
-            if (r >= 30 && r <= 32) { engine.monitorMode = r - 30; engine.markDirty(); return; }
+            if (r >= 30 && r <= 32) { engine.monitorMode = r - 30; engine.monitorChosen = r != 30; engine.markDirty(); return; }
             if (r >= 10 && r < 14) d.micChannels = r - 10;
             else if (r >= 3000) { d.micInB = r - 3000; d.micInBName = {}; if (d.micChannels == 0) d.micChannels = 2; }
             else if (r >= 2000) { d.micInA = r - 2000; d.micInAName = {}; }
@@ -1565,7 +1565,7 @@ void HwOutComp::mouseDown (const MouseEvent& e)
     m.addItem (5, "Gaming / safe buffer (more delay, no pops)", ! engine.devices.safeMode);
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&latency), [this] (int r)
     {
-        if (r == 1) { engine.monitorMode = 1; engine.markDirty(); }
+        if (r == 1) { engine.monitorMode = 1; engine.monitorChosen = true; engine.markDirty(); }
         else if (r == 2) engine.micChain.setLowLatency (true);
         else if (r == 3 && onTuneBuffer) onTuneBuffer();
         else if (r == 4 && onMeasureLatency) onMeasureLatency();
@@ -1818,6 +1818,7 @@ ChainComp::Row::Row (ChainComp& o, int i) : owner (o), index (i)
         {
             if (sp == nullptr || r != 1) return;
             sp->engine.monitorMode = 0;
+            sp->engine.monitorChosen = false;
             sp->engine.markDirty();
             sp->updateMonitorTags();
         });
@@ -3652,7 +3653,6 @@ MainComponent::MainComponent()
     const bool wizardShowing = Guide::attach (*this, hadSession);   // SetupWizard.cpp: first-run wizard (or --setup-wizard) + missing tooltips
     if (! hadSession)
     {
-        engine.monitorMode = 1;   // new users: hear yourself through the zero-latency part of the chain
         if (! wizardShowing) MessageManager::callAsync ([this] { firstRunSetup(); });   // the wizard does this job when it's up
     }
     else if (! problems.isEmpty() && ! wizardShowing)

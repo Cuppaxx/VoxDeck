@@ -297,6 +297,7 @@ private:
     double dragStartBeat = 0.0;
     juce::Point<float> downPos;
     bool rulerDragged = false;
+    enum class RulerMode { Scrub, NewLoop, LoopStart, LoopEnd } rulerMode = RulerMode::Scrub;   // what a ruler drag does
     juce::Rectangle<int> dropHint;
     float lastPlayheadX = -1.0f;
 

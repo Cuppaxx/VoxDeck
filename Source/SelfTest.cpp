@@ -518,8 +518,43 @@ static int runFifoSpliceTest (const File& logFile)
 }
 int runStemsSelfTest (const String& which, const File& logFile);   // StemsTest.cpp
 
+// VoxDeck.exe --selftest monitor-default <log> [<session.xml to load a copy of>]
+// You hear your processed voice: a session saved with the zero-latency monitor (not picked on purpose) loads on the
+// full chain; one where the user picked it keeps it; starter scenes don't switch it.
+static int runMonitorDefaultTest (const File& logFile, const File& sessionCopy)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    auto loadWith = [&] (const String& mixerAttrs) -> int
+    {
+        const auto f = logFile.getSiblingFile ("monitor-session.xml");
+        f.replaceWithText ("<VoxDeck><Mixer " + mixerAttrs + "/></VoxDeck>");
+        Engine::sessionOverride = f;
+        Engine e;
+        e.load();
+        return e.monitorMode.load();
+    };
+    check (loadWith ("monitor=\"1\"") == 0, "saved zero-latency, never picked on purpose -> loads on the full chain");
+    check (loadWith ("monitor=\"2\"") == 0, "saved dry, never picked -> full chain");
+    check (loadWith ("monitor=\"1\" monitorChosen=\"1\"") == 1, "picked on purpose -> kept");
+    if (sessionCopy.existsAsFile())
+    {
+        Engine::sessionOverride = sessionCopy;
+        Engine e;
+        e.load();
+        check (e.monitorMode.load() == 0, "the user's own session (a copy) loads on the full chain");
+        e.scenes.ensureStarters();
+        for (auto& sc : e.scenes.scenes) { e.scenes.recall (sc.id, false); check (e.monitorMode.load() == 0, "scene \"" + sc.name + "\" keeps the full chain"); }
+    }
+    out (fails == 0 ? "MONITOR DEFAULT: ALL OK" : "MONITOR DEFAULT: FAIL");
+    return fails == 0 ? 0 : 1;
+}
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
+    if (flpPath == "monitor-default") return runMonitorDefaultTest (logFile, logFile.getSiblingFile ("user-session-copy.xml"));
     if (flpPath == "fifo-splice") return runFifoSpliceTest (logFile);
     if (flpPath == "playlist-stream") return runPlaylistStreamTest (logFile);
     if (flpPath == "playlist-tools") return runPlaylistToolsTest (logFile);

@@ -203,7 +203,8 @@ public:
     std::atomic<bool> micFxBypass { false };
     // What you hear on A1 from your mic: 0 full FX chain, 1 zero-latency FX (skips slots with lookahead), 2 dry.
     // B1 / B2 always get the full chain.
-    std::atomic<int> monitorMode { 0 };
+    std::atomic<int> monitorMode { 0 };   // headphones (A1): 0 the full processed chain (default), 1 zero-latency, 2 dry
+    bool monitorChosen = false;           // the user picked 1 / 2 themselves (Mic menu); otherwise always the full chain
     // Measure real latency: 1 = emit a click on A1 next block, 2 = listening for it on the raw input
     std::atomic<int> rtPhase { 0 };
     std::atomic<juce::int64> rtResult { -1 };   // samples from click out to click in (-2 = not heard)

@@ -351,7 +351,7 @@ Undo apply (Engine& engine, Built& built)
 
     auto old = engine.micChain.replaceAll (std::move (built.slots), built.lowLatency);
     built.slots.clear();
-    if (built.monitorMode >= 0) engine.monitorMode = built.monitorMode;
+    if (built.monitorMode >= 0 && engine.monitorChosen) engine.monitorMode = built.monitorMode;   // presets never take your processed voice away
 
     // The replaced plugins no longer run, so their state can be read without holding the audio thread's lock (a state read under that
     // lock would pass the mic through dry for its duration); the snapshot is what "Revert to previous chain" rebuilds from.

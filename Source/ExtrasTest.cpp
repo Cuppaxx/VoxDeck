@@ -234,13 +234,13 @@ bool runExtrasSelfTest (Engine& engine, const std::function<void (const String&)
         engine.strips[StripMic].gainDb = -3.0f; engine.strips[StripMic].mute = false;
         engine.strips[StripApp1].gainDb = -12.0f; engine.strips[StripApp1].route[BusB1] = true; engine.strips[StripApp1].route[BusA1] = false;
         engine.buses[BusB1].gainDb = -2.0f; engine.buses[BusA1].mute = false;
-        engine.monitorMode = 1; engine.duck.on = true; engine.duck.depthDb = -9.0f; engine.duck.target[StripAux] = true;
+        engine.monitorMode = 1; engine.monitorChosen = true; engine.duck.on = true; engine.duck.depthDb = -9.0f; engine.duck.target[StripAux] = true;
         const int idA = sm.add ("A");
         // state B: everything different
         engine.strips[StripMic].gainDb = 4.0f; engine.strips[StripMic].mute = true;
         engine.strips[StripApp1].gainDb = 0.0f; engine.strips[StripApp1].route[BusB1] = false; engine.strips[StripApp1].route[BusA1] = true;
         engine.buses[BusB1].gainDb = 0.0f; engine.buses[BusA1].mute = true;
-        engine.monitorMode = 0; engine.duck.on = false; engine.duck.depthDb = -20.0f; engine.duck.target[StripAux] = false;
+        engine.monitorMode = 0; engine.monitorChosen = false; engine.duck.on = false; engine.duck.depthDb = -20.0f; engine.duck.target[StripAux] = false;
         sm.recall (idA, false);
         const bool restored = std::abs (engine.strips[StripMic].gainDb.load() + 3.0f) < 0.001f && ! engine.strips[StripMic].mute.load()
                               && std::abs (engine.strips[StripApp1].gainDb.load() + 12.0f) < 0.001f && engine.strips[StripApp1].route[BusB1].load() && ! engine.strips[StripApp1].route[BusA1].load()

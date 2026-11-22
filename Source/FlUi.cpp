@@ -1641,7 +1641,7 @@ void PlaylistComp::paint (Graphics& g)
         struct Hint { const char* text; float size; };
         static const Hint hints[] = {
             { "Drag music, sounds or folders' files here from the BROWSER, the CHANNEL RACK or Explorer.\n"
-              "Drag the ruler to loop a part (double-click it to loop the whole song), Space to play. Double-click a clip for its settings, "
+              "Click or drag the ruler to move the playhead, Shift+drag it to loop a part (double-click: loop the whole song). Space plays. Double-click a clip for its settings, "
               "right-click for its menu. Ctrl+drag copies, Shift+drag an edge for fades, Alt = no snap.", 14.0f },
             { "Drag music or sounds here from the BROWSER, the CHANNEL RACK or Explorer.\nSpace plays, double-click a clip for its settings.", 13.5f },
             { "Drag music or sounds here from the BROWSER, the RACK or Explorer", 13.0f },
@@ -2508,11 +2508,22 @@ void PlaylistComp::mouseDown (const MouseEvent& e)
     rulerDragged = false;
     noSnap = e.mods.isAltDown();
 
-    // ruler: click = move playhead, drag = loop region
+    // ruler: click / drag = move the playhead (scrub, heard while playing); Shift+drag = draw a loop region;
+    // grab a drawn region's edge to move it. Never a loop by accident.
     if (p.y >= area.getY() && p.y < area.getY() + rulerH && p.x >= area.getX() + headerW)
     {
         drag = Drag::Ruler;
         dragStartBeat = snapE (xToBeat (p.x));
+        rulerMode = RulerMode::Scrub;
+        if (arr.loopSet && std::abs (p.x - beatToX (arr.loopStart)) <= 5.0f) rulerMode = RulerMode::LoopStart;
+        else if (arr.loopSet && std::abs (p.x - beatToX (arr.loopEnd)) <= 5.0f) rulerMode = RulerMode::LoopEnd;
+        else if (e.mods.isShiftDown()) rulerMode = RulerMode::NewLoop;
+        if (rulerMode == RulerMode::Scrub)
+        {
+            engine.playlist.setPositionBeats (dragStartBeat);
+            repaint();
+        }
+        else pushUndo();
         return;
     }
     // track header: mute LED / volume / rename
@@ -2640,7 +2651,25 @@ void PlaylistComp::mouseDrag (const MouseEvent& e)
     if (drag == Drag::Tool) { toolDrag (e); return; }
     if (drag == Drag::Ruler)
     {
-        const double b = snapE (xToBeat (p.x));
+        const double b = jmax (0.0, snapE (xToBeat (p.x)));
+        if (rulerMode == RulerMode::Scrub)
+        {
+            // scrub: the playhead follows the mouse (while playing you hear it jump there)
+            engine.playlist.setPositionBeats (b);
+            rulerDragged = std::abs (p.x - downPos.x) > 2.0f;
+            repaint();
+            return;
+        }
+        if (rulerMode == RulerMode::LoopStart || rulerMode == RulerMode::LoopEnd)
+        {
+            const double minLen = Playlist::Arrangement::minLoopBeats;
+            if (rulerMode == RulerMode::LoopStart) arr.loopStart = jlimit (0.0, arr.loopEnd - minLen, b);
+            else arr.loopEnd = jmax (arr.loopStart + minLen, b);
+            rulerDragged = true;
+            repaint();
+            return;
+        }
+        // Shift+drag: a new loop region (at least a beat)
         const double lo = jmax (0.0, jmin (dragStartBeat, b)), hi = jmax (dragStartBeat, b);
         if (std::abs (p.x - downPos.x) > 8.0f && hi - lo >= Playlist::Arrangement::minLoopBeats)
         {
@@ -2754,14 +2783,9 @@ void PlaylistComp::mouseDrag (const MouseEvent& e)
 void PlaylistComp::mouseUp (const MouseEvent&)
 {
     if (drag == Drag::Tool) toolUp();
-    if (drag == Drag::Ruler && ! rulerDragged)
-    {
-        engine.playlist.setPositionBeats (dragStartBeat);
-        repaint();
-    }
     if (drag == Drag::Marquee) { marquee = {}; repaint(); }
     else if (drag == Drag::Volume) changed();
-    else if (drag == Drag::Ruler) { if (rulerDragged || ! arr.loopSet) changed(); }
+    else if (drag == Drag::Ruler) { if (rulerMode != RulerMode::Scrub) changed(); }
     else if (drag != Drag::None)
     {
         if (pendingUndo.isNotEmpty() && arr.toXml()->toString() != pendingUndo)
@@ -2790,6 +2814,13 @@ void PlaylistComp::mouseMove (const MouseEvent& e)
     const auto area = gridArea();
     auto* c = area.contains (e.getPosition()) && e.position.x > area.getX() + headerW ? clipAt (e.position, edge) : nullptr;
     noSnap = e.mods.isAltDown();
+    // the ruler: arrows on a loop region's edge, otherwise a pointer for moving the playhead
+    if (e.position.y >= area.getY() && e.position.y < area.getY() + rulerH && e.position.x >= area.getX() + headerW)
+    {
+        const bool onEdge = arr.loopSet && (std::abs (e.position.x - beatToX (arr.loopStart)) <= 5.0f || std::abs (e.position.x - beatToX (arr.loopEnd)) <= 5.0f);
+        setMouseCursor (onEdge ? MouseCursor::LeftRightResizeCursor : MouseCursor::PointingHandCursor);
+        return;
+    }
     if (tool != PlaylistTools::Select)
     {
         const bool inLanes = area.contains (e.getPosition()) && e.position.x > area.getX() + headerW && e.position.y > area.getY() + rulerH;

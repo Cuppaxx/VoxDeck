@@ -1362,6 +1362,7 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
         e->setAttribute ("mute", buses[b].mute.load());
     }
     m->setAttribute ("monitor", monitorMode.load());
+    m->setAttribute ("monitorChosen", monitorChosen);
     {
         auto* dk = m->createNewChildElement ("Duck");
         dk->setAttribute ("on", duck.on.load());
@@ -1472,7 +1473,9 @@ bool Engine::loadFrom (const juce::XmlElement& root)
 
     if (auto* m = x->getChildByName ("Mixer"))
     {
-        monitorMode = juce::jlimit (0, 2, m->getIntAttribute ("monitor", 0));   // existing sessions keep the full chain on A1
+        // you hear your processed voice, like Discord does: the full chain unless you picked another monitor yourself
+        monitorChosen = m->getBoolAttribute ("monitorChosen", false);
+        monitorMode = monitorChosen ? juce::jlimit (0, 2, m->getIntAttribute ("monitor", 0)) : 0;
         if (auto* dk = m->getChildByName ("Duck"))
         {
             duck.on = dk->getBoolAttribute ("on", false);

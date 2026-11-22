@@ -8,6 +8,7 @@ std::unique_ptr<juce::XmlElement> SceneManager::capture() const
 {
     auto x = std::make_unique<juce::XmlElement> ("State");
     x->setAttribute ("monitor", engine.monitorMode.load());
+    x->setAttribute ("monitorChosen", engine.monitorChosen);
     x->setAttribute ("autoLevel", engine.safety.level.on.load());
     x->setAttribute ("board", getBoardFilter ? getBoardFilter() : juce::String());
     for (int s = 0; s < NumStrips; ++s)
@@ -133,7 +134,12 @@ void SceneManager::applyNow (const juce::XmlElement& s, bool fadeFaders)
         fade.to[NumStrips + id] = e->getDoubleAttribute ("gain");
     }
     fade.n = NumStrips + NumBuses;
-    engine.monitorMode = juce::jlimit (0, 2, s.getIntAttribute ("monitor", engine.monitorMode.load()));
+    // a scene only changes what you hear of yourself if that monitor was picked on purpose when it was saved
+    if (s.getBoolAttribute ("monitorChosen", false))
+    {
+        engine.monitorMode = juce::jlimit (0, 2, s.getIntAttribute ("monitor", engine.monitorMode.load()));
+        engine.monitorChosen = engine.monitorMode.load() != 0;
+    }
     engine.safety.level.on = s.getBoolAttribute ("autoLevel", engine.safety.level.on.load());
     if (auto* dk = s.getChildByName ("Duck"))
     {
@@ -245,9 +251,9 @@ void SceneManager::ensureStarters()
     };
     auto make = [&] (const char* name) { auto st = std::make_unique<juce::XmlElement> (*base); Scene s; s.id = nextId++; s.name = name; s.state = std::move (st); return s; };
 
-    {   // Gaming: hear yourself with the least delay, music and game get out of the way when you talk
+    {   // Gaming: music and game get out of the way when you talk
         auto s = make ("Gaming");
-        s.state->setAttribute ("monitor", 1);
+        s.state->setAttribute ("monitor", 0);
         s.state->setAttribute ("autoLevel", false);
         duck (*s.state, true, -8.0);
         for (auto* e : s.state->getChildWithTagNameIterator ("Strip")) if (e->getIntAttribute ("id") == StripMic) e->setAttribute ("mute", false);
@@ -265,7 +271,7 @@ void SceneManager::ensureStarters()
     }
     {   // Music session: no ducking; music apps (never the Discord strip) also go to B1 so your friends hear them
         auto s = make ("Music session");
-        s.state->setAttribute ("monitor", 1);
+        s.state->setAttribute ("monitor", 0);
         s.state->setAttribute ("autoLevel", false);
         duck (*s.state, false, -12.0);
         for (int a = 0; a < NumApps; ++a)

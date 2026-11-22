@@ -216,6 +216,7 @@ int runPresetTest (const File& logFile, const File& flDirArg)
     const auto before = snapshot (engine.micChain);
 
     engine.monitorMode = 1;
+    engine.monitorChosen = true;   // a preset only carries the monitor when the user picked one on purpose
     File saved;
     const bool savedOk = MicPresets::save (engine, "Test: Mic preset", saved, err);
     check (savedOk, "save as .voxpreset -> " + saved.getFileName() + (err.isEmpty() ? "" : "  " + err));
