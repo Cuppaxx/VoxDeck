@@ -2197,9 +2197,13 @@ bool padWavesSelfCheck (const File& f, String& info)
 
 void PadComp::pushLevel (float peak)
 {
+    // meter ballistics in dB: quick attack, slow release, so the pad breathes instead of flickering
+    const float db = Decibels::gainToDecibels (peak, -60.0f);
+    smoothDb += (db - smoothDb) * (db > smoothDb ? 0.55f : 0.10f);
+    const float norm = jlimit (0.0f, 1.0f, (smoothDb + 48.0f) / 48.0f);
     std::memmove (vis, vis + 1, sizeof (float) * 15);
-    vis[15] = peak;
-    level = peak > level ? peak : level * 0.82f;
+    vis[15] = norm;
+    level = Decibels::decibelsToGain (smoothDb);
 }
 
 void PadComp::flash()
@@ -2221,7 +2225,8 @@ void PadComp::paint (Graphics& g)
     const bool missing = ! p->file.existsAsFile();
     const float hov = Animator::get().value (*this, "anHov", isMouseOver() ? 1.0f : 0.0f, 0.25f);
     const float fl = getProperties().contains ("flash") ? Animator::get().value (*this, "flash", 0.0f, 0.10f) : 0.0f;
-    const float light = jlimit (0.0f, 1.0f, (playing ? 0.5f + 0.18f * padPulse() : 0.0f) + 0.75f * fl + 0.08f * hov);
+    const float lv = vis[15];   // smoothed level 0..1
+    const float light = jlimit (0.0f, 1.0f, (playing ? 0.42f + 0.5f * lv + 0.05f * padPulse() : 0.0f) + 0.75f * fl + 0.08f * hov);
 
     auto frame = getLocalBounds().toFloat().reduced (3.0f);
     Style::well (g, frame, 5.0f);                       // the recess
@@ -2279,26 +2284,26 @@ void PadComp::paint (Graphics& g)
     {
         if (playing)
         {
-            const int n = 16, cells = jmax (3, (int) (viz.getHeight() / 4.0f));
-            const float bw = viz.getWidth() / n, ch = viz.getHeight() / cells;
+            // 16 soft bars scrolling the smoothed level, brighter towards the newest
+            const int n = 16;
+            const float bw = viz.getWidth() / n;
+            const auto barCol = tint.brighter (1.0f).interpolatedWith (Colours::white, 0.35f);
+            // a soft underglow behind the bars, following the level
+            g.setGradientFill (ColourGradient (tint.brighter (0.6f).withAlpha (0.30f * vis[15]), viz.getCentreX(), viz.getBottom(),
+                                               tint.withAlpha (0.0f), viz.getCentreX(), viz.getY() - viz.getHeight() * 0.3f, false));
+            g.fillRect (viz);
             for (int i = 0; i < n; ++i)
             {
-                const float db = Decibels::gainToDecibels (vis[i], -48.0f);
-                const int litCells = roundToInt (jlimit (0.0f, 1.0f, (db + 48.0f) / 48.0f) * cells);
-                for (int k = 0; k < cells; ++k)
-                {
-                    auto cell = Rectangle<float> (viz.getX() + i * bw + 1.0f, viz.getBottom() - (k + 1) * ch + 0.6f, bw - 2.0f, ch - 1.2f);
-                    const auto col = k >= cells - 1 ? Theme::danger : k >= cells * 0.75f ? Theme::accent2 : tint.brighter (0.6f);
-                    g.setColour (k < litCells ? col.withAlpha (0.95f) : Colours::black.withAlpha (0.25f));
-                    g.fillRect (cell);
-                }
+                const float v = vis[i];
+                const float h = jmax (2.0f, v * viz.getHeight());
+                auto bar = Rectangle<float> (viz.getX() + i * bw + bw * 0.18f, viz.getBottom() - h, bw * 0.64f, h);
+                const float age = (float) i / (float) (n - 1);   // 0 oldest .. 1 newest
+                g.setGradientFill (ColourGradient (barCol.withAlpha (0.55f + 0.45f * age), 0.0f, bar.getY(),
+                                                   barCol.withAlpha (0.15f + 0.30f * age), 0.0f, bar.getBottom(), false));
+                g.fillRoundedRectangle (bar, jmin (1.5f, bw * 0.3f));
+                if (v > 0.8f) { g.setColour (Theme::accent2.withAlpha (0.9f * age)); g.fillRect (bar.withHeight (1.5f)); }   // hot tops go amber
             }
-            // progress sweep
-            const float x = viz.getX() + viz.getWidth() * (float) progress;
-            g.setColour (Colours::white.withAlpha (0.75f));
-            g.fillRect (x - 0.75f, viz.getY() - 2.0f, 1.5f, viz.getHeight() + 4.0f);
-        }
-        else if (! missing)
+        }        else if (! missing)
         {
             if (auto* w = PadWaves::get().find (p->file))
             {
@@ -2312,6 +2317,37 @@ void PadComp::paint (Graphics& g)
                 }
             }
         }
+    }
+
+    if (playing)
+    {
+        // progress: a lit line running around the pad's edge, clockwise from the top centre
+        auto er = pad.reduced (1.5f);
+        Path outline; outline.addRoundedRectangle (er, rad);
+        const float len = outline.getLength();
+        const float upTo = jlimit (0.0f, 1.0f, (float) progress) * len;
+        const float from = er.getWidth() * 0.5f - rad;   // JUCE's rounded rect path starts just after the top-left corner
+        Path sweep;
+        const int steps = jmax (8, (int) (upTo / 4.0f));
+        for (int i = 0; i <= steps; ++i)
+        {
+            const auto pt = outline.getPointAlongPath (std::fmod (from + (float) i / (float) steps * upTo, len));
+            if (i == 0) sweep.startNewSubPath (pt); else sweep.lineTo (pt);
+        }
+        g.setColour (tint.brighter (1.0f).withAlpha (0.35f));
+        g.strokePath (sweep, PathStrokeType (4.0f, PathStrokeType::curved, PathStrokeType::rounded));
+        g.setColour (tint.brighter (1.2f).interpolatedWith (Colours::white, 0.5f));
+        g.strokePath (sweep, PathStrokeType (1.4f, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+    if (fl > 0.02f)
+    {
+        // trigger ripple: a ring that grows from the centre and fades
+        const float t = 1.0f - fl;
+        const float rr = (0.15f + 0.85f * t) * jmax (pad.getWidth(), pad.getHeight()) * 0.6f;
+        Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (pad.toNearestInt());
+        g.setColour (tint.brighter (0.9f).withAlpha (0.55f * fl));
+        g.drawEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (pad.getCentre()), 2.0f + 3.0f * fl);
     }
 
     // volume: a quiet strip on hover / after a wheel change, with the dB value
@@ -2578,7 +2614,8 @@ void BoardComp::demoPlaying()
         if (k == 1 || k == 4 || k == 6)
         {
             pc->progress = 0.25 + 0.2 * k / 6.0;
-            for (auto& v : pc->vis) v = Decibels::decibelsToGain (-30.0f + rnd.nextFloat() * 28.0f);
+            float s = 0.5f;
+            for (auto& v : pc->vis) { s = jlimit (0.1f, 0.95f, s + (rnd.nextFloat() - 0.45f) * 0.25f); v = s; }
             pc->level = 0.5f;
         }
         if (++k > 8) break;
@@ -4220,11 +4257,12 @@ void MainComponent::timerCallback()
     }
     const bool animating = anim.busy() || drawerShown != (drawerOn ? 1.0f : 0.0f);
     if (animating) anim.tick();   // hover glows, fades: driven from this frame timer
-    const bool smooth = (playlist.isVisible() && engine.playlist.isPlaying() && anim.enabled) || animating;
+    const bool padsPlaying = board.isVisible() && anim.enabled && engine.soundboard.numPlaying() > 0;
+    const bool smooth = (playlist.isVisible() && engine.playlist.isPlaying() && anim.enabled) || animating || padsPlaying;
     const int interval = smooth ? 16 : 33;
     if (getTimerInterval() != interval) startTimer (interval);
     static int frame = 0;
-    if (smooth && (++frame & 1) != 0) { if (playlist.isVisible()) playlist.tick(); return; }   // odd frames: just the playhead / animations
+    if (smooth && (++frame & 1) != 0) { if (playlist.isVisible()) playlist.tick(); if (padsPlaying) board.tick(); return; }   // odd frames: playhead, pads, animations
 
     toolbar.tick();
     if (mixerOn)

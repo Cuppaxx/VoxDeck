@@ -234,7 +234,8 @@ public:
     void pushLevel (float peak);         // visualizer: one frame of this pad's output
     void flash();                        // backlight flash on press / start
     float level = 0.0f;                  // decayed level (rack row meter)
-    float vis[16] {};                    // pad visualizer ring, newest last
+    float vis[16] {};                    // pad visualizer: smoothed level history (0..1), newest last
+    float smoothDb = -60.0f;             // level with meter ballistics (fast attack, slow release)
 private:
     void paintRack (juce::Graphics&);
     bool rack = false, dragged = false;
