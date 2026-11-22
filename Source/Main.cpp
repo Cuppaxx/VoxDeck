@@ -466,6 +466,30 @@ public:
                     if (cos.openedOk()) { cos.setPosition (0); cos.truncate(); juce::PNGImageFormat().writeImageToStream (ci, cos); }
                     offscreen->getPlaylist().changed();
                 }
+                if (args.contains ("--tips"))
+                {
+                    // the rich tooltips, drawn side by side (they can't appear in an offscreen snapshot)
+                    auto& lf = offscreen->getLookAndFeel();
+                    juce::StringArray tips { offscreen->engine.glitchTooltip(),
+                                             "# LATENCY\n@g|You hear yourself (A1)|16.7 ms\n@a|Discord hears you (B1)|34.9 ms\n@d|Buffer (per block)|5.3 ms\n@d|Driver / interface|6.1 ms\n@d|B1 bridge|29.0 ms\n~Biggest part: the B1 bridge.\n~Click for one-click fixes.",
+                                             "A plain tooltip wraps nicely too: this one is long enough to need a second line, so it shows the word wrap at the maximum width." };
+                    int x = 10, h = 0;
+                    std::vector<juce::Rectangle<int>> rs;
+                    for (auto& t : tips) { auto b = lf.getTooltipBounds (t, { 0, 0 }, { 0, 0, 4000, 4000 }); rs.push_back (b.withPosition (x, 10)); x += b.getWidth() + 14; h = juce::jmax (h, b.getHeight()); }
+                    juce::Image img (juce::Image::ARGB, x, h + 20, true);
+                    {
+                        juce::Graphics g (img);   // (Direct2D: the drawing lands when this goes out of scope)
+                        g.fillAll (juce::Colour (0xff2a2d32));
+                        for (size_t i = 0; i < rs.size(); ++i)
+                        {
+                            juce::Graphics::ScopedSaveState ss (g);
+                            g.setOrigin (rs[i].getPosition());
+                            lf.drawTooltip (g, tips[(int) i], rs[i].getWidth(), rs[i].getHeight());
+                        }
+                    }
+                    juce::FileOutputStream tos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-tips.png"));
+                    if (tos.openedOk()) { tos.setPosition (0); tos.truncate(); juce::PNGImageFormat().writeImageToStream (img, tos); }
+                }
                 MainComponent::headlessLog.add ("ui frames: " + juce::String (offscreen->frameCount) + ", animator frames: " + juce::String (Animator::get().ticks) + (Animator::get().busy() ? " (still animating)" : " (settled)"));
                 Animator::get().shutdown();
                 auto img = offscreen->createComponentSnapshot (offscreen->getLocalBounds());
@@ -527,7 +551,7 @@ public:
             // our own frame: drawn title bar + keys, but Windows still gets real caption / button / edge hit-tests
             // (JUCE 8 maps them in WM_NCHITTEST), so dragging, Aero Snap, Win+arrows and maximise-to-work-area all work
             setUsingNativeTitleBar (false);
-            setTitleBarHeight (30);
+            setTitleBarHeight (32);
             sendLookAndFeelChange();
             tray.onClick = [this] { setVisible (false); };
             juce::Component::addAndMakeVisible (tray);

@@ -261,58 +261,83 @@ void Engine::prepareAll (double sr, int bs)
     for (auto& v : lufsBlocks) v = 0.0;
 }
 
+std::vector<Engine::GlitchRow> Engine::glitchRows()
+{
+    std::vector<GlitchRow> rows;
+    {
+        GlitchRow r;
+        r.key = "main";
+        int x = -1;
+        if (auto* d = deviceManager.getCurrentAudioDevice()) { x = d->getXRunCount(); r.device = d->getName(); }
+        r.driverNA = x < 0;
+        r.count = juce::jmax (0, x) + cbOverruns.load() + cbLate.load();
+        r.name = juce::String::fromUTF8 ("MAIN \xc2\xb7 ") + (asioActive.load() ? juce::String ("ASIO") : juce::String (devices.type.containsIgnoreCase ("Windows Audio") ? "WASAPI" : devices.type));
+        rows.push_back (r);
+    }
+    const char* keys[] = { "A1", "A2", "B1", "B2" };
+    const char* names[] = { "A1 \xc2\xb7 Headphones", "A2 \xc2\xb7 Second output", "B1 \xc2\xb7 Discord mic", "B2 \xc2\xb7 Game mic" };
+    int i = 0;
+    for (auto* o : { &outA1, &outA2, &outB1, &outB2 })
+    {
+        if (o->isOpen()) rows.push_back ({ keys[i], juce::String::fromUTF8 (names[i]), o->getName(), o->getFifo().getUnderruns(), true, false });
+        ++i;
+    }
+    if (auxIn.isOpen()) rows.push_back ({ "AUX", "AUX", devices.auxIn, auxIn.getFifo().getUnderruns(), true, false });
+    for (int a = 0; a < NumApps; ++a)
+        if (appCapture[a].isRunning()) rows.push_back ({ "APP" + juce::String (a), strips[StripApp1 + a].label, appDeviceName (a), appCapture[a].getFifo().getUnderruns(), true, false });
+    for (auto& r : rows) { auto it = glitchBase.find (r.key); r.count = juce::jmax (0, r.count - (it != glitchBase.end() ? it->second : 0)); }
+    return rows;
+}
+
+void Engine::resetGlitches()
+{
+    glitchBase.clear();
+    for (auto& r : glitchRows()) glitchBase[r.key] = r.count;
+}
+
 int Engine::glitchCount()
 {
-    int total = cbOverruns.load() + cbLate.load();
-    if (auto* d = deviceManager.getCurrentAudioDevice()) total += juce::jmax (0, d->getXRunCount());
-    for (auto* o : { &outA1, &outA2, &outB1, &outB2 }) if (o->isOpen()) total += o->getFifo().getUnderruns();
-    if (auxIn.isOpen()) total += auxIn.getFifo().getUnderruns();
-    for (auto& a : appCapture) if (a.isRunning()) total += a.getFifo().getUnderruns();
+    int total = 0;
+    for (auto& r : glitchRows()) total += r.count;
     return total;
 }
 
 juce::String Engine::glitchReport()
 {
     juce::StringArray lines;
-    lines.add ("Main callback: " + juce::String (cbOverruns.load()) + " over budget (too much processing), " + juce::String (cbLate.load()) + " late (driver / system)");
-    if (auto* d = deviceManager.getCurrentAudioDevice())
-    {
-        const int x = d->getXRunCount();
-        lines.add (d->getName() + " (main): " + (x < 0 ? juce::String ("driver doesn't report xruns") : juce::String (x) + " xruns"));
-    }
-    const char* names[] = { "A1", "A2", "B1", "B2" };
-    int i = 0;
-    for (auto* o : { &outA1, &outA2, &outB1, &outB2 })
-    {
-        if (o->isOpen()) lines.add (juce::String (names[i]) + " bridge (" + o->getName() + "): " + juce::String (o->getFifo().getUnderruns()) + " underruns");
-        ++i;
-    }
-    if (auxIn.isOpen()) lines.add ("AUX in bridge: " + juce::String (auxIn.getFifo().getUnderruns()) + " underruns");
-    for (int a = 0; a < NumApps; ++a)
-        if (appCapture[a].isRunning()) lines.add (strips[StripApp1 + a].label + " capture: " + juce::String (appCapture[a].getFifo().getUnderruns()) + " underruns");
+    for (auto& r : glitchRows()) lines.add (r.name + " (" + r.device + "): " + juce::String (r.count));
     return lines.joinIntoString ("\n");
+}
+
+juce::String Engine::glitchTooltip()
+{
+    // rich tooltip markup: "# title", "@<led>|left|right" rows, "~dim line"
+    juce::String t = "# DROPOUTS " + juce::String (glitchBase.empty() ? "since start" : "since reset") + "\n";
+    int mainCount = 0, bridgeCount = 0;
+    for (auto& r : glitchRows())
+    {
+        const char led = r.count == 0 ? 'g' : r.count <= 5 ? 'a' : 'r';
+        t << "@" << led << "|" << r.name << "|" << juce::String (r.count) << "\n";
+        if (r.key == "main" && r.driverNA) t << "~   driver xruns: n/a, VoxDeck's own timing counted\n";
+        (r.bridge ? bridgeCount : mainCount) += r.count;
+    }
+    t << "~" << (mainCount > 0 ? "Main climbing? Raise the BUFFER."
+                 : bridgeCount > 0 ? "Bridges dipping? Try BUFFER > Gaming / safe."
+                 : "All clean.");
+    return t;
 }
 
 juce::String Engine::glitchSummary()
 {
     // short per-source counters for the HARDWARE OUT panel: tells ASIO-side pops from bridge underruns
     juce::String s;
-    int dev = 0;
-    if (auto* d = deviceManager.getCurrentAudioDevice()) dev = juce::jmax (0, d->getXRunCount());
-    s << (asioActive.load() ? "ASIO " : "Main ") << (dev + cbOverruns.load() + cbLate.load());
-    const char* names[] = { "A1", "A2", "B1", "B2" };
-    int i = 0;
-    for (auto* o : { &outA1, &outA2, &outB1, &outB2 })
+    for (auto& r : glitchRows())
     {
-        if (o->isOpen()) s << "   " << names[i] << " " << o->getFifo().getUnderruns();
-        ++i;
+        if (s.isNotEmpty()) s << "   ";
+        s << (r.key == "main" ? (asioActive.load() ? "ASIO" : "Main") : r.key.startsWith ("APP") ? r.name : r.key) << " " << r.count;
     }
-    int apps = 0; bool any = false;
-    for (auto& a : appCapture) if (a.isRunning()) { apps += a.getFifo().getUnderruns(); any = true; }
-    if (any) s << "   APPS " << apps;
     return s;
 }
-
 void Engine::copyAnalysis (float* dest, int n) const
 {
     const int w = analysisWrite.load();

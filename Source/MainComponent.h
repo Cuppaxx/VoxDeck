@@ -32,6 +32,10 @@ public:
                                         juce::Button* minimiseButton, juce::Button* maximiseButton, juce::Button* closeButton,
                                         bool positionTitleBarButtonsOnLeft) override;
     void drawResizableWindowBorder (juce::Graphics&, int w, int h, const juce::BorderSize<int>&, juce::ResizableWindow&) override;
+    // tooltips + call-outs: smoked glass, rich layout (title / LED rows / dim footer)
+    void drawTooltip (juce::Graphics&, const juce::String& text, int w, int h) override;
+    juce::Rectangle<int> getTooltipBounds (const juce::String& text, juce::Point<int> screenPos, juce::Rectangle<int> parentArea) override;
+    void drawCallOutBoxBackground (juce::CallOutBox&, juce::Graphics&, const juce::Path&, juce::Image&) override;
 };
 
 // A title-bar key: minimise (1), maximise / restore (2), close (4), or "hide to tray" (8).

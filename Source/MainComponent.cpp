@@ -557,6 +557,185 @@ void VoxLookAndFeel::drawResizableWindowBorder (Graphics& g, int w, int h, const
     g.drawRect (1, 1, w - 2, h - 2, 1);
 }
 
+//==============================================================================
+// Rich tooltips in the 2009 look: smoked glass, a small-caps title, LED table rows, a dim footer.
+// Markup, one item per line:  "# TITLE"   "@<g|a|r|d>|left|right"   "~dim line"   anything else = body text (wraps).
+namespace RichTip
+{
+    struct Line { int kind = 0; char led = 'd'; String a, b; };   // 0 body, 1 title, 2 row, 3 dim
+
+    static std::vector<Line> parse (const String& text)
+    {
+        std::vector<Line> out;
+        for (auto& s : StringArray::fromLines (text))
+        {
+            Line l;
+            if (s.startsWith ("# ")) { l.kind = 1; l.a = s.substring (2); }
+            else if (s.startsWith ("@") && s.length() > 2)
+            {
+                l.kind = 2; l.led = (char) s[1];
+                auto rest = s.substring (3);
+                l.a = rest.upToFirstOccurrenceOf ("|", false, false);
+                l.b = rest.fromFirstOccurrenceOf ("|", false, false);
+            }
+            else if (s.startsWith ("~")) { l.kind = 3; l.a = s.substring (1); }
+            else l.a = s;
+            out.push_back (l);
+        }
+        return out;
+    }
+
+    static constexpr int pad = 10, maxW = 320, rowH = 18;
+    static Font bodyFont() { return Style::font (12.0f); }
+    static Font titleFont() { auto f = Style::display (11.0f); f.setExtraKerningFactor (0.12f); return f; }
+
+    static float textHeight (const String& s, const Font& f, float w)
+    {
+        AttributedString as;
+        as.append (s, f, Colours::white);
+        as.setWordWrap (AttributedString::byWord);
+        TextLayout tl; tl.createLayout (as, w);
+        return tl.getHeight();
+    }
+
+    static Point<int> measure (const String& text)
+    {
+        auto lines = parse (text);
+        float w = 0.0f;
+        for (auto& l : lines)
+        {
+            if (l.kind == 1) w = jmax (w, GlyphArrangement::getStringWidth (titleFont(), l.a.toUpperCase()));
+            else if (l.kind == 2) w = jmax (w, 16.0f + GlyphArrangement::getStringWidth (Style::font (12.0f, true), l.a) + 24.0f + GlyphArrangement::getStringWidth (Style::font (12.0f, true), l.b));
+            else w = jmax (w, jmin ((float) maxW - 2 * pad, GlyphArrangement::getStringWidth (bodyFont(), l.a)));
+        }
+        const float inner = jlimit (120.0f, (float) maxW - 2 * pad, std::ceil (w) + 2.0f);
+        float h = 0.0f;
+        for (auto& l : lines)
+            h += l.kind == 1 ? 20.0f : l.kind == 2 ? (float) rowH : textHeight (l.a, bodyFont(), inner) + 3.0f;
+        return { (int) inner + 2 * pad, (int) std::ceil (h) + 2 * pad - 2 };
+    }
+
+    static void paintPanel (Graphics& g, Rectangle<float> r)
+    {
+        // smoked glass with a 1 px bevel
+        g.setGradientFill (ColourGradient (Colour (0xf2202328), 0.0f, r.getY(), Colour (0xf20c0d10), 0.0f, r.getBottom(), false));
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (Colours::white.withAlpha (0.10f));
+        g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 3.0f, r.getRight() - 3.0f);
+        g.setColour (Colours::black);
+        g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+        g.setColour (Theme::accent.withAlpha (0.18f));
+        g.drawRoundedRectangle (r.reduced (1.5f), 2.5f, 1.0f);
+    }
+
+    static void paintContent (Graphics& g, const String& text, Rectangle<float> area)
+    {
+        auto r = area.reduced ((float) pad, (float) pad - 1.0f);
+        for (auto& l : parse (text))
+        {
+            if (l.kind == 1)
+            {
+                auto t = r.removeFromTop (20.0f);
+                g.setFont (titleFont());
+                g.setColour (Theme::accent);
+                g.drawText (l.a.toUpperCase(), t.withTrimmedBottom (4.0f), Justification::centredLeft, true);
+                g.setColour (Colours::white.withAlpha (0.08f));
+                g.drawHorizontalLine ((int) t.getBottom() - 3, t.getX(), t.getRight());
+            }
+            else if (l.kind == 2)
+            {
+                auto row = r.removeFromTop ((float) rowH);
+                const auto col = l.led == 'g' ? Theme::good : l.led == 'a' ? Theme::accent2 : l.led == 'r' ? Theme::danger : Theme::dim;
+                Style::led (g, row.removeFromLeft (12.0f).withSizeKeepingCentre (8.0f, 8.0f), col, l.led == 'd' ? 0.25f : 1.0f);
+                row.removeFromLeft (6.0f);
+                g.setFont (Style::font (12.0f, true));
+                g.setColour (l.led == 'd' ? Theme::dim : Theme::text);
+                g.drawText (l.b, row, Justification::centredRight, false);
+                g.drawText (l.a, row.withTrimmedRight (GlyphArrangement::getStringWidth (g.getCurrentFont(), l.b) + 8.0f), Justification::centredLeft, true);
+            }
+            else
+            {
+                AttributedString as;
+                as.append (l.a, bodyFont(), l.kind == 3 ? Theme::dim : Theme::text.withAlpha (0.92f));
+                as.setWordWrap (AttributedString::byWord);
+                TextLayout tl; tl.createLayout (as, r.getWidth());
+                tl.draw (g, r.removeFromTop (tl.getHeight() + 3.0f));
+            }
+        }
+    }
+}
+
+void VoxLookAndFeel::drawTooltip (Graphics& g, const String& text, int w, int h)
+{
+    // fade each new tip in (the tooltip window is reused, so key it on the text)
+    if (Animator::get().enabled)
+        for (int i = Desktop::getInstance().getNumComponents(); --i >= 0;)
+            if (auto* tw = Desktop::getInstance().getComponent (i))
+                if (tw->getWidth() == w && tw->getHeight() == h && dynamic_cast<TooltipWindow*> (tw) != nullptr
+                     && tw->getProperties()["vdTip"].toString() != text)
+                {
+                    tw->getProperties().set ("vdTip", text);
+                    Animator::get().fadeIn (*tw, 100);
+                    break;
+                }
+    auto r = Rectangle<float> (0.0f, 0.0f, (float) w, (float) h);
+    RichTip::paintPanel (g, r);
+    RichTip::paintContent (g, text, r);
+}
+
+Rectangle<int> VoxLookAndFeel::getTooltipBounds (const String& text, Point<int> screenPos, Rectangle<int> parentArea)
+{
+    const auto sz = RichTip::measure (text);
+    // below-right of the pointer, flipped / clamped so it never leaves the screen
+    int x = screenPos.x + 14, y = screenPos.y + 20;
+    if (x + sz.x > parentArea.getRight()) x = screenPos.x - sz.x - 6;
+    if (y + sz.y > parentArea.getBottom()) y = screenPos.y - sz.y - 8;
+    return Rectangle<int> (x, y, sz.x, sz.y).constrainedWithin (parentArea);
+}
+
+void VoxLookAndFeel::drawCallOutBoxBackground (CallOutBox&, Graphics& g, const Path& path, Image&)
+{
+    g.setColour (Colours::black.withAlpha (0.45f));
+    g.fillPath (path, AffineTransform::translation (0.0f, 2.0f));
+    g.setGradientFill (ColourGradient (Colour (0xf6202328), 0.0f, path.getBounds().getY(), Colour (0xf60c0d10), 0.0f, path.getBounds().getBottom(), false));
+    g.fillPath (path);
+    g.setColour (Colours::black);
+    g.strokePath (path, PathStrokeType (1.0f));
+    g.setColour (Theme::accent.withAlpha (0.25f));
+    g.strokePath (path, PathStrokeType (1.0f), AffineTransform::scale (0.995f, 0.995f, path.getBounds().getCentreX(), path.getBounds().getCentreY()));
+}
+
+namespace
+{
+    // the DROPOUTS table, pinned (click the DROPOUTS line): live counts + RESET
+    class DropoutsPanel : public Component, private Timer
+    {
+    public:
+        explicit DropoutsPanel (Engine& e) : engine (e)
+        {
+            reset.onClick = [this] { engine.resetGlitches(); update(); };
+            reset.setTooltip ("Start counting from zero again");
+            addAndMakeVisible (reset);
+            update();
+            startTimerHz (2);
+        }
+        void paint (Graphics& g) override { RichTip::paintContent (g, text, getLocalBounds().toFloat().withTrimmedBottom (34.0f)); }
+        void resized() override { reset.setBounds (getLocalBounds().reduced (RichTip::pad).removeFromBottom (24).removeFromRight (80)); }
+    private:
+        void update()
+        {
+            text = engine.glitchTooltip();
+            const auto sz = RichTip::measure (text);
+            setSize (jmax (260, sz.x), sz.y + 34);
+            repaint();
+        }
+        void timerCallback() override { update(); }
+        Engine& engine;
+        TextButton reset { "RESET" };
+        String text;
+    };
+}
+
 void MeterComp::setLevels (float l, float r)
 {
     dl = jmax (l, dl * 0.86f);
@@ -1146,7 +1325,8 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     latency.setTooltip ("Estimated delay from your mic to B1 (what Discord hears) and to A1 (what you hear), and how much the FX chain adds (lookahead).");
     for (Component* c : { (Component*) &micMute, (Component*) &stopAll, (Component*) &status, (Component*) &latency, (Component*) &spectrum, (Component*) &sound, (Component*) &drops }) addAndMakeVisible (c);
     drops.setFont (uiFont (11.0f, true));
-    drops.setTooltip ("Dropouts since start, per source. ASIO / Main = the interface itself (or the processing ran over time); A1 / B1 / B2 / APPS = the bridges to other devices. If one keeps climbing while gaming, use BUFFER > Gaming / safe.");
+    drops.addMouseListener (this, false);
+    drops.setMouseCursor (MouseCursor::PointingHandCursor);
     sound.setTooltip ("Sound settings: mic rumble filter / gate, bus tone, mono, crossfeed, limiter, sample rate, recording format");
     sound.onClick = [this] { if (onSoundSettings) onSoundSettings(); };
     latency.addMouseListener (this, false);
@@ -1238,6 +1418,7 @@ void HwOutComp::tick()
     {
         const int g = engine.glitchCount();
         drops.setText ("DROPOUTS  " + engine.glitchSummary(), dontSendNotification);
+        drops.setTooltip (engine.glitchTooltip() + "\n~Click to pin this table (with RESET).");
         drops.setColour (Label::textColourId, g > 0 ? Theme::danger : Theme::dim);
     }
     {
@@ -1249,8 +1430,16 @@ void HwOutComp::tick()
         consider ("the buffer (" + String (L.block, 1) + " ms per block)", L.block * 2.0);
         consider ("the audio driver / interface (" + String (L.driver, 1) + " ms)", L.driver);
         if (engine.monitorMode.load() == 0) consider ("plugin lookahead: " + L.worstPlugin + " (" + String (L.worstPluginMs, 1) + " ms)", L.worstPluginMs);
-        latency.setTooltip ("You hear yourself " + String (a1, 1) + " ms late on A1; Discord gets you " + String (L.micToB1, 1) + " ms late."
-                            + "\nBiggest part: " + big + "\nClick for one-click fixes.");
+        auto led = [] (double ms) { return ms < 10 ? 'g' : ms < 20 ? 'g' : ms < 30 ? 'a' : 'r'; };
+        String t = "# LATENCY\n";
+        t << "@" << led (a1) << "|You hear yourself (A1)|" << String (a1, 1) << " ms\n";
+        t << "@" << led (L.micToB1) << "|Discord hears you (B1)|" << String (L.micToB1, 1) << " ms\n";
+        t << "@d|Buffer (per block)|" << String (L.block, 1) << " ms\n";
+        t << "@d|Driver / interface|" << String (L.driver, 1) << " ms\n";
+        if (L.bridgeB1 > 0.05) t << "@d|B1 bridge|" << String (L.bridgeB1, 1) << " ms\n";
+        if (L.worstPluginMs > 0.05) t << "@d|Plugin lookahead (" << L.worstPlugin << ")|" << String (L.worstPluginMs, 1) << " ms\n";
+        t << "~Biggest part: " << big << ".\n~Click for one-click fixes.";
+        latency.setTooltip (t);
         latency.setMouseCursor (MouseCursor::PointingHandCursor);
     }
     latency.setText ("Mic > B1 " + String (L.micToB1, 1) + " ms   Mic > A1 " + String (L.micToA1, 1) + " ms   FX " + String (L.fxChain, 1) + " ms", dontSendNotification);
@@ -1259,6 +1448,11 @@ void HwOutComp::tick()
 
 void HwOutComp::mouseDown (const MouseEvent& e)
 {
+    if (e.eventComponent == &drops)
+    {
+        CallOutBox::launchAsynchronously (std::make_unique<DropoutsPanel> (engine), drops.getScreenBounds(), nullptr);
+        return;
+    }
     if (e.eventComponent != &latency) return;
     const auto L = engine.latency();
     PopupMenu m;

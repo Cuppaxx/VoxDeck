@@ -32,15 +32,27 @@ void LcdDisplay::paint (Graphics& g)
 
 void LogoButton::paintButton (Graphics& g, bool over, bool down)
 {
-    auto r = getLocalBounds().toFloat();
-    const float glowAmt = Animator::get().value (*this, "anHov", over ? 1.0f : 0.0f, 0.2f);
-    auto emblem = r.removeFromLeft (r.getHeight()).reduced (1.0f);
-    if (down) emblem = emblem.reduced (1.0f);
-    Style::logoEmblem (g, emblem, 0.5f * glowAmt);
-    if (r.getWidth() > 40.0f)   // narrow toolbar: emblem only
-        Style::logoWordmark (g, r.withTrimmedLeft (5.0f).withSizeKeepingCentre (r.getWidth() - 5.0f, r.getHeight() * 0.62f));
+    // the app menu key (FL's top-left menu). Branding lives once, in the title bar.
+    auto r = getLocalBounds().toFloat().reduced (1.5f, 4.0f);
+    const float hov = Animator::get().value (*this, "anHov", over ? 1.0f : 0.0f, 0.2f);
+    g.setColour (Colours::black.withAlpha (0.92f));
+    g.fillRoundedRectangle (r, 2.5f);
+    auto face = r.reduced (1.0f);
+    auto top = Colour (0xff474c54).brighter (0.1f * hov), bot = Colour (0xff23262b);
+    if (down) std::swap (top, bot);
+    g.setGradientFill (ColourGradient (top, 0.0f, face.getY(), bot, 0.0f, face.getBottom(), false));
+    g.fillRoundedRectangle (face, 2.0f);
+    g.setColour (Colours::white.withAlpha (down ? 0.04f : 0.16f));
+    g.drawHorizontalLine ((int) face.getY(), face.getX() + 2.0f, face.getRight() - 2.0f);
+    // three lit bars
+    auto gl = face.withSizeKeepingCentre (14.0f, 11.0f).translated (0.0f, down ? 1.0f : 0.0f);
+    for (int i = 0; i < 3; ++i)
+    {
+        auto bar = Rectangle<float> (gl.getX(), gl.getY() + i * 4.5f, gl.getWidth(), 2.0f);
+        g.setColour (Theme::accent.withAlpha (0.25f + 0.25f * hov)); g.fillRect (bar.expanded (0.0f, 1.0f));
+        g.setColour (Theme::accent.brighter (0.3f)); g.fillRect (bar);
+    }
 }
-
 void LcdDisplay::mouseDown (const MouseEvent& e) { lastY = e.y; dragged = false; }
 
 void LcdDisplay::mouseDrag (const MouseEvent& e)
@@ -60,7 +72,7 @@ void LcdDisplay::mouseUp (const MouseEvent&) { if (! dragged && onClick) onClick
 //==============================================================================
 ToolbarComp::ToolbarComp (Engine& e) : engine (e)
 {
-    menuBtn.setTooltip ("VoxDeck menu: import FL project, settings, about, shortcuts");
+    menuBtn.setTooltip ("# MENU\nImport FL project, audio devices, Sound settings, intro / animation options, About.");
     menuBtn.onClick = [this] { if (onMenu) onMenu(); };
     addAndMakeVisible (menuBtn);
 
@@ -245,7 +257,7 @@ void ToolbarComp::tick()
         if (mb != ramMb) { ramMb = mb; repaint (cpuArea); }
         const int x = engine.glitchCount();
         if (x != xruns) { xruns = x; repaint (cpuArea); }
-        cpuTip = "Dropouts since start:\n" + engine.glitchReport();
+        cpuTip = "# PERFORMANCE\n@" + String::charToString (cpuShown < 0.5f ? 'g' : cpuShown < 0.8f ? 'a' : 'r') + "|Audio CPU|" + String (roundToInt (cpuShown * 100.0f)) + " %\n@d|Memory (VoxDeck)|" + String (ramMb) + " MB\n@" + String::charToString (xruns == 0 ? 'g' : xruns <= 5 ? 'a' : 'r') + "|Dropouts|" + String (xruns) + "\n~Click DROPOUTS in HARDWARE OUT for the per-source table.";
     }
 }
 
@@ -292,7 +304,7 @@ void ToolbarComp::resized()
 {
     auto r = getLocalBounds().reduced (16, 5);
     const bool narrow = getWidth() < 1300;
-    menuBtn.setBounds (r.removeFromLeft (narrow ? 38 : 150)); r.removeFromLeft (8);
+    menuBtn.setBounds (r.removeFromLeft (40)); r.removeFromLeft (8);
     play.setBounds (r.removeFromLeft (38));
     stop.setBounds (r.removeFromLeft (38));
     rec.setBounds (r.removeFromLeft (38)); r.removeFromLeft (8);

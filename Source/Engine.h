@@ -176,6 +176,10 @@ public:
     // dropouts so far: the main device's xruns plus every bridge's underruns (toolbar XRUN readout, stress test)
     int glitchCount();
     juce::String glitchReport();
+    struct GlitchRow { juce::String key, name, device; int count = 0; bool bridge = false, driverNA = false; };
+    std::vector<GlitchRow> glitchRows();       // per source, counted since start or the last reset
+    void resetGlitches();
+    juce::String glitchTooltip();             // rich tooltip markup (see RichTip in MainComponent.cpp)
     int mainOutputLatency() const;      // device-reported, samples
     int mainInputLatency() const;
 
@@ -198,6 +202,7 @@ private:
     // metronome click state
     int arrangementBeatsPerBar = 4;
     juce::int64 lastCbTicks = 0;
+    std::map<juce::String, int> glitchBase;   // message thread: counts at the last reset
     double lastSpb = 24000.0, countInPos = 0.0; int countInDoneBeats = 0; bool countInRunning = false;
     void renderMetronome (double beatsBefore, double beatsAfter, int n);
     // LUFS (BS.1770 K-weighting) state
