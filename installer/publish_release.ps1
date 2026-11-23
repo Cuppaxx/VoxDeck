@@ -5,7 +5,9 @@
 # build, pushes main, then creates the GitHub release v<version> with the setup attached (GitHub adds its SHA-256,
 # which VoxDeck checks before installing).
 param([string]$Notes = '', [string]$NotesFile = '', [switch]$DryRun)
-$ErrorActionPreference = 'Stop'
+# 'Continue': Windows PowerShell 5 turns any stderr line from git / gh into an error under 'Stop'; failures are
+# checked with $LASTEXITCODE and thrown explicitly
+$ErrorActionPreference = 'Continue'
 $inst = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $inst
 $gh = 'C:\Program Files\GitHub CLI\gh.exe'
@@ -28,7 +30,8 @@ Write-Host "Releasing VoxDeck $version ($tag)"
 Push-Location $root
 try {
     if (git status --porcelain --untracked-files=no) { throw "Commit your changes first (git status isn't clean)" }
-    if (& $gh release view $tag 2>$null) { throw "$tag is already released - bump VERSION in CMakeLists.txt + VoxDeckVersion.rc" }
+    $null = & $gh release view $tag 2>&1
+    if ($LASTEXITCODE -eq 0) { throw "$tag is already released - bump VERSION in CMakeLists.txt + VoxDeckVersion.rc" }
 
     # 3. the installer from this build
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $inst 'make_installer.ps1') -Exe $exe
@@ -40,14 +43,15 @@ try {
     if ($DryRun) { Write-Host 'Dry run: not pushing or releasing'; return }
 
     # 4. push the code, then the release (the tag is made on the pushed commit)
-    git push origin HEAD:main
+    git push origin HEAD:main 2>&1 | Out-Host
     if ($LASTEXITCODE) { throw 'git push failed' }
     $notesPath = Join-Path $env:TEMP "voxdeck-notes-$version.md"
     if ($NotesFile) { Copy-Item $NotesFile $notesPath -Force }
     else { if (-not $Notes) { $Notes = (git log -1 --format=%s) }; Set-Content $notesPath $Notes -Encoding UTF8 }
-    & $gh release create $tag $setup --target (git rev-parse HEAD) --title "VoxDeck $version" --notes-file $notesPath
+    & $gh release create $tag $setup --target (git rev-parse HEAD) --title "VoxDeck $version" --notes-file $notesPath 2>&1 | Out-Host
     if ($LASTEXITCODE) { throw 'gh release create failed' }
-    $digest = (& $gh release view $tag --json assets --jq '.assets[] | select(.name==\"VoxDeck-Setup.exe\") | .digest')
+    $assets = (& $gh release view $tag --json assets | ConvertFrom-Json).assets
+    $digest = ($assets | Where-Object { $_.name -eq 'VoxDeck-Setup.exe' }).digest
     Write-Host "Published $tag. GitHub's digest: $digest"
     if ($digest -and $digest -ne "sha256:$hash") { Write-Warning "GitHub's checksum doesn't match the local file!" }
 }
