@@ -66,7 +66,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 
     if (extractOnly) return 0;
 
-    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + dir + L"\\install.ps1\"";
+    // "--update": VoxDeck's UPDATE NOW started us - install without questions and start VoxDeck again
+    const bool update = cmdLine.find(L"--update") != std::wstring::npos;
+    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + dir + L"\\install.ps1\"" + (update ? L" -Update" : L"");
     STARTUPINFOW si = { sizeof(si) }; si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi = {};
     DWORD code = 1;

@@ -6,6 +6,18 @@ every sound from your FL project.
 
 *VoxDeck: a mixer + DAW for your voice on Discord. A Voicemeeter + FL-style alternative.* Developed by Cuppax.
 
+## Download and updates
+
+Get **VoxDeck-Setup.exe** from the [latest release](https://github.com/Cuppaxx/VoxDeck/releases/latest) and run it
+(per-user install, no admin; Windows may say "Windows protected your PC" because it isn't code-signed: More info > Run anyway).
+
+VoxDeck checks this repo's releases a little after it starts (at most every 6 hours; Menu > Check for updates on startup
+turns it off). When there's a newer version, **Menu > Update to VoxDeck x.y.z** shows the notes; **UPDATE NOW** downloads
+the setup, checks its SHA-256 against GitHub's, installs it and restarts VoxDeck. Settings, sounds and presets stay.
+
+Publishing a release (maintainer): bump `VERSION` in `CMakeLists.txt` (both) and `Source/VoxDeckVersion.rc`, run
+`build.bat`, commit, then `powershell -ExecutionPolicy Bypass -File installer\publish_release.ps1 -Notes "- what changed"`.
+
 ## Run it
 
 Double-click `VoxDeck.exe`. On first launch it:

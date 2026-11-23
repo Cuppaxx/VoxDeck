@@ -2012,6 +2012,18 @@ public:
         auto* content = new ClipSettingsComp (o, clipId);
         if (auto* c = content->clip()) setName ("Channel settings - " + c->name);
         setContentOwned (content, true);
+        // Space must reach play / pause (FL style) instead of pressing whichever button was clicked last: the knobs
+        // and buttons don't keep the keyboard; only the name box does, so typing a name with spaces still works
+        std::function<void (Component&)> noFocus = [&noFocus] (Component& c)
+        {
+            for (auto* ch : c.getChildren())
+            {
+                if (dynamic_cast<TextEditor*> (ch) == nullptr) { ch->setWantsKeyboardFocus (false); ch->setMouseClickGrabsKeyboardFocus (false); }
+                noFocus (*ch);
+            }
+        };
+        noFocus (*content);
+        content->setWantsKeyboardFocus (true);
         setResizable (false, false);
         getProperties().set ("clip", clipId);
         centreAroundComponent (&o, getWidth(), getHeight());
@@ -2026,6 +2038,11 @@ public:
     bool keyPressed (const KeyPress& k) override
     {
         if (k == KeyPress::escapeKey) { closeButtonPressed(); return true; }
+        if (k == KeyPress::spaceKey && dynamic_cast<TextEditor*> (Component::getCurrentlyFocusedComponent()) == nullptr)
+        {
+            if (owner.onTogglePlay) owner.onTogglePlay();
+            return true;
+        }
         return DocumentWindow::keyPressed (k);
     }
     WindowControlKind findControlAtPoint (Point<float> p) const override { if (auto k = Style::frameKeyAt (*this, p)) return *k; return DocumentWindow::findControlAtPoint (p); }

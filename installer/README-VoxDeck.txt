@@ -73,6 +73,18 @@ MORE
 - Menu > Storage: what VoxDeck uses on disk; clean-up goes to the Recycle Bin.
   Recordings are FLAC by default (about 3 MB a minute for your mic).
 
+UPDATES
+- VoxDeck looks for a new version on GitHub (github.com/Cuppaxx/VoxDeck) a little
+  after it starts. When there is one: Menu > Update to VoxDeck x.y.z > UPDATE NOW.
+  Your settings, sounds and presets stay. Menu > Check for updates on startup
+  turns the check off.
+
+GAME / CHROME MIC (Steam Streaming Microphone)
+- If your voice sounds slow and deep there: Windows Sound settings > Recording >
+  Steam Streaming Microphone > Properties > Advanced > pick "2 channel, 48000 Hz".
+  Its two sides must match (Playback > Speakers (Steam Streaming Microphone) is
+  2 channel, 48000 Hz). Restart the game / Chrome after changing it.
+
 LOWEST DELAY
 - HARDWARE OUT > DRIVER: your interface's ASIO driver, BUFFER 256 (or
   BUFFER > Find the lowest safe buffer). Crackles while gaming: Gaming / safe.

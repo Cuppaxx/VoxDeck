@@ -424,6 +424,9 @@ public:
     int frameCount = 0;   // UI frames drawn (tests)
     static inline std::function<void (const juce::String&)> loadStep;   // the intro splash shows these while we load
     void showAbout();
+    void showUpdates();          // Menu > Check for updates (GitHub Releases)
+    void startUpdateCheck();     // the quiet check after startup
+    juce::String updateFound;    // newer version GitHub has, "" = none seen
     void setSkin (int skin);   // 0 Studio, 1 Classic: live, everything repaints
     // Feedback for something that just happened. Goes through Tips (Toasts); essential = errors from what you just did, always shown.
     void toast (const juce::String& text, int kind = 0, double seconds = 2.6, bool essential = false);

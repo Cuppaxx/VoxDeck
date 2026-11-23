@@ -161,7 +161,7 @@ public:
     float analysisRing[analysisSize] {};          // mono B1 for the spectrum view (benign races are fine here)
     std::atomic<int> analysisWrite { 0 };
     void copyAnalysis (float* dest, int n) const; // newest n samples
-    bool showIntro = true, reduceAnimations = false, minimiseToTray = false, introTick = false, funSounds = true;   // UI prefs, saved in the session's UI element
+    bool showIntro = true, reduceAnimations = false, minimiseToTray = false, introTick = false, funSounds = true, updateCheck = true;   // UI prefs, saved in the session's UI element
     Hotkeys hotkeys;
     Hotkey micMuteKey, stopAllKey;
     Hotkey pttKey, ptmKey, panicKey;        // push-to-talk / push-to-mute (held, global) and panic

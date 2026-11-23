@@ -222,6 +222,8 @@ public:
     void setTool (int tool);
     int getTool() const { return tool; }
     std::function<void (const juce::String&)> onHint;              // toolbar hint bar
+    std::function<void()> onTogglePlay;                            // Space in a floating window (Channel settings): play / pause
+    juce::DocumentWindow* clipSettingsWindow() const { return clipWin.get(); }   // tests
     // workspace header keys: hide this panel / show-hide the channel rack beside it
     std::function<void()> onHide, onToggleRack;
     void setRackShown (bool);

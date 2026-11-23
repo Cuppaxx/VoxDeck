@@ -1,0 +1,259 @@
+<title>VoxDeck Spec Sheet</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap">
+<style>
+/* Layout: a hardware spec sheet. A rack-panel header, then panels laid out like a product data sheet: readouts first, then charts, then the comparison matrix. */
+:root{
+  --panel:#1b1e22; --bg:#111316; --rail:#262a30; --line:#343a42;
+  --fg:#e4e7eb; --dim:#9aa3ad; --faint:#6c757f;
+  --lcd:#ffb347; --lcd-bg:#1d1509; --steel:#7fb2d9;
+  --good:#6fcf8e; --bad:#e8826f; --even:#c9b77a;
+  --display:"Barlow Semi Condensed","Bahnschrift","Tahoma",sans-serif;
+  --body:"Barlow","Tahoma","Segoe UI",sans-serif;
+  --mono:"Share Tech Mono","Consolas",monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.55;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 56px}
+.wrap{max-width:1080px;margin:0 auto;display:grid;gap:22px}
+h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance;letter-spacing:.01em}
+.label{font-family:var(--display);font-weight:600;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+.panel{background:linear-gradient(180deg,#20242a,var(--panel));border:1px solid var(--line);border-radius:4px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 1px 0 rgba(0,0,0,.6);padding:20px 22px;min-width:0}
+.panel>h2{font-size:21px;font-weight:700;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.panel>h2 .label{font-size:11px}
+p{margin:0;max-width:68ch;color:var(--dim)}
+/* header */
+.rack{position:relative;background:linear-gradient(180deg,#2b3036,#1c1f23);border:1px solid #3d444d;border-radius:4px;padding:26px 54px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 2px 0 #000;display:grid;gap:14px}
+.rack .screw{position:absolute;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#8d959e,#3b4148);box-shadow:0 1px 1px #000}
+.rack .screw::after{content:"";position:absolute;left:2px;right:2px;top:5px;height:2px;background:#22262b;transform:rotate(35deg)}
+.s1{left:18px;top:18px}.s2{right:18px;top:18px}.s3{left:18px;bottom:18px}.s4{right:18px;bottom:18px}
+.rack h1{font-size:clamp(30px,6vw,50px);font-weight:700;line-height:1.02}
+.rack h1 span{color:var(--lcd)}
+.rack .sub{color:var(--dim);max-width:70ch}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--dim)}
+.tag{display:inline-flex;align-items:center;gap:6px;font-family:var(--display);font-weight:600;font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+  padding:2px 8px;border-radius:2px;border:1px solid var(--line);white-space:nowrap}
+.tag.m{color:var(--lcd);border-color:#5a4220;background:var(--lcd-bg)}
+.tag.p{color:var(--steel);border-color:#2c4458;background:#0f1a24}
+.tag.n{color:var(--faint)}
+/* readouts */
+.readouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.lcd{background:var(--lcd-bg);border:1px solid #3a2a12;border-radius:3px;padding:12px 14px;box-shadow:inset 0 2px 6px rgba(0,0,0,.7);display:grid;gap:4px;min-width:0}
+.lcd .v{font-family:var(--mono);font-size:34px;line-height:1;color:var(--lcd);text-shadow:0 0 8px rgba(255,179,71,.35);font-variant-numeric:tabular-nums}
+.lcd .v small{font-size:16px;margin-left:4px}
+.lcd .k{font-family:var(--display);font-weight:600;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#c99a55}
+.lcd .d{font-size:12.5px;color:#a88b62;line-height:1.4}
+.rig{margin-top:14px;font-size:13px;color:var(--faint)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:22px}
+/* charts */
+svg text{font-family:var(--body)}
+.chart{width:100%;height:auto;display:block}
+.note{font-size:13px;color:var(--faint);margin-top:10px;max-width:none}
+/* tables */
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{font-family:var(--display);font-weight:600;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);border-bottom:1px solid #4a525c}
+td:first-child{color:var(--fg);font-weight:600;white-space:nowrap}
+td{color:var(--dim)}
+.cmp td:nth-child(2),.cmp td:nth-child(3){width:38%}
+.w{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:1px}
+.w.g{background:var(--good)}.w.b{background:var(--bad)}.w.e{background:var(--even)}
+.num{font-family:var(--mono);color:var(--lcd)}
+.flow{font-size:12px}
+ul.tight{margin:0;padding-left:18px;color:var(--dim);display:grid;gap:6px}
+footer{font-size:12.5px;color:var(--faint);display:grid;gap:6px}
+@media (max-width:520px){.rack{padding:24px 26px}.panel{padding:16px}}
+</style>
+
+<div class="wrap">
+
+<header class="rack">
+  <i class="screw s1"></i><i class="screw s2"></i><i class="screw s3"></i><i class="screw s4"></i>
+  <div class="label">Technical data sheet · v1.1 release build · 22 Nov 2026</div>
+  <h1>Vox<span>Deck</span> vs Voicemeeter Potato</h1>
+  <p class="sub">One app in place of Voicemeeter Potato plus FL Studio for live voice on Discord. Numbers come from VoxDeck's own diagnostics on the developer's PC. Voicemeeter figures come from VB-Audio's published documentation and were not measured side by side.</p>
+  <div class="legend">
+    <span class="tag m">Measured</span><span>logged by VoxDeck on this PC</span>
+    <span class="tag p">Published</span><span>from VB-Audio's manual and site</span>
+    <span class="tag n">Not measured</span><span>no side-by-side test yet</span>
+  </div>
+</header>
+
+<section class="panel">
+  <h2>Live readouts <span class="tag m">Measured</span></h2>
+  <div class="readouts">
+    <div class="lcd"><span class="k">Mic → headphones</span><span class="v">16.7<small>ms</small></span><span class="d">Input to A1 output, with the zero-latency monitor path on</span></div>
+    <div class="lcd"><span class="k">Mic → Discord</span><span class="v">46.6<small>ms</small></span><span class="d">Input to B1 (VB-CABLE), including the bridge to the cable</span></div>
+    <div class="lcd"><span class="k">FX chain latency</span><span class="v">0.0<small>ms</small></span><span class="d">13-slot FL mic chain with LOW LAT on (no plugin lookahead)</span></div>
+    <div class="lcd"><span class="k">Dropouts</span><span class="v">0</span><span class="d">On all 7 streams: main, B1, B2, AUX and the 3 app strips</span></div>
+    <div class="lcd"><span class="k">CPU</span><span class="v">4–6<small>%</small></span><span class="d">Whole app, with the mic chain and 3 app captures running</span></div>
+    <div class="lcd"><span class="k">Memory</span><span class="v">355–381<small>MB</small></span><span class="d">Private bytes, with the plugins and the 444-pad soundboard loaded</span></div>
+  </div>
+  <p class="rig">Rig: PreSonus AudioBox USB 96 on its ASIO driver · 256-sample buffer at 48 kHz (5.33 ms) · 32-bit float engine · Windows 10 22H2 · MMCSS "Pro Audio" thread priority.</p>
+</section>
+
+<div class="two">
+  <section class="panel">
+    <h2>Where the milliseconds go <span class="tag m">Measured</span></h2>
+    <svg class="chart" viewBox="0 0 520 210" role="img" aria-label="Latency breakdown. Mic to headphones: 5.3 ms buffer plus 11.4 ms driver, total 16.7 ms. Mic to Discord: 5.3 buffer, 11.4 driver, 29.0 cable bridge, 0.9 other, total 46.6 ms.">
+      <!-- scale: 0..50 ms over x=120..500 (7.6 px per ms) -->
+      <g stroke="#343a42" stroke-width="1">
+        <line x1="120" y1="20" x2="120" y2="150"/><line x1="196" y1="20" x2="196" y2="150"/><line x1="272" y1="20" x2="272" y2="150"/><line x1="348" y1="20" x2="348" y2="150"/><line x1="424" y1="20" x2="424" y2="150"/><line x1="500" y1="20" x2="500" y2="150"/>
+      </g>
+      <g fill="#6c757f" font-size="11" text-anchor="middle">
+        <text x="120" y="166">0</text><text x="196" y="166">10</text><text x="272" y="166">20</text><text x="348" y="166">30</text><text x="424" y="166">40</text><text x="500" y="166">50 ms</text>
+      </g>
+      <g font-size="12.5" fill="#e4e7eb"><text x="0" y="58">Mic → A1</text><text x="0" y="120">Mic → B1</text></g>
+      <g font-size="11" fill="#9aa3ad"><text x="0" y="73">headphones</text><text x="0" y="135">Discord</text></g>
+      <!-- A1: 5.33 + 11.375 -->
+      <rect x="120" y="42" width="40.5" height="26" fill="#ffb347"/>
+      <rect x="160.5" y="42" width="86.5" height="26" fill="#7fb2d9"/>
+      <text x="253" y="60" font-size="12.5" fill="#ffb347" font-family="Share Tech Mono,monospace">16.7</text>
+      <!-- B1: 5.33 + 11.375 + 29.0 + 0.9 -->
+      <rect x="120" y="104" width="40.5" height="26" fill="#ffb347"/>
+      <rect x="160.5" y="104" width="86.5" height="26" fill="#7fb2d9"/>
+      <rect x="247" y="104" width="220.4" height="26" fill="#55616e"/>
+      <rect x="467.4" y="104" width="6.8" height="26" fill="#9aa3ad"/>
+      <text x="480" y="122" font-size="12.5" fill="#ffb347" font-family="Share Tech Mono,monospace">46.6</text>
+      <text x="357" y="121" font-size="11" fill="#e4e7eb" text-anchor="middle">cable bridge 29.0</text>
+      <g font-size="11" fill="#9aa3ad">
+        <rect x="120" y="186" width="10" height="10" fill="#ffb347"/><text x="135" y="195">buffer 5.3</text>
+        <rect x="212" y="186" width="10" height="10" fill="#7fb2d9"/><text x="227" y="195">driver 11.4</text>
+        <rect x="310" y="186" width="10" height="10" fill="#55616e"/><text x="325" y="195">CABLE bridge</text>
+        <rect x="418" y="186" width="10" height="10" fill="#9aa3ad"/><text x="433" y="195">other 0.9</text>
+      </g>
+    </svg>
+    <p class="note">The driver share is what the AudioBox ASIO driver reports for its own input and output path. The B1 bridge is a safety margin for VB-CABLE's separate clock. That keeps Discord free of clicks at the cost of about 29 ms. Discord adds its own network and codec delay on top of either path.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Callback timing <span class="tag m">Measured</span></h2>
+    <svg class="chart" viewBox="0 0 520 210" role="img" aria-label="Audio callback spacing: minimum 4.59 ms, average 5.33 ms, 99th percentile 6.03 ms, maximum 6.42 ms, against an ideal of 5.33 ms. Zero missed blocks.">
+      <!-- scale: 4..7 ms over x=40..500 (153.3 px per ms) -->
+      <rect x="40" y="70" width="460" height="40" fill="#1d1509" stroke="#3a2a12"/>
+      <rect x="130.5" y="80" width="243.4" height="20" fill="#7fb2d9" opacity=".35"/>
+      <line x1="244" y1="56" x2="244" y2="124" stroke="#ffb347" stroke-width="2"/>
+      <text x="244" y="48" font-size="12" fill="#ffb347" text-anchor="middle">ideal 5.33 ms (one buffer)</text>
+      <g fill="#e4e7eb"><circle cx="130.5" cy="90" r="5"/><circle cx="244.8" cy="90" r="5"/><circle cx="351.7" cy="90" r="5"/><circle cx="373.9" cy="90" r="5"/></g>
+      <g font-size="11" fill="#9aa3ad" text-anchor="middle">
+        <text x="130.5" y="138">min 4.59</text><text x="244.8" y="152">avg 5.33</text><text x="345" y="138">p99 6.03</text><text x="392" y="152">max 6.42</text>
+      </g>
+      <g font-size="11" fill="#6c757f" text-anchor="middle"><text x="40" y="184">4 ms</text><text x="193.3" y="184">5</text><text x="346.7" y="184">6</text><text x="500" y="184">7 ms</text></g>
+      <g stroke="#343a42"><line x1="40" y1="170" x2="500" y2="170"/><line x1="40" y1="166" x2="40" y2="174"/><line x1="193.3" y1="166" x2="193.3" y2="174"/><line x1="346.7" y1="166" x2="346.7" y2="174"/><line x1="500" y1="166" x2="500" y2="174"/></g>
+    </svg>
+    <p class="note">This is the time between audio callbacks. The average sits exactly on one 256-sample buffer, and even the slowest gap (6.42 ms) leaves the driver headroom before a buffer runs dry. Missed blocks: 0. Over-budget callbacks: 0.</p>
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Feature matrix</h2>
+  <div class="scroll">
+  <table class="cmp">
+    <thead><tr><th>Area</th><th>Voicemeeter Potato <span class="tag p">Published</span></th><th>VoxDeck</th></tr></thead>
+    <tbody>
+      <tr><td><span class="w g"></span>Plugin hosting</td><td>No plugin host of its own. A separate host connects through Potato's virtual insert ASIO driver, pre-fader on up to 34 channels.</td><td>VST2 and VST3 load inside the app. 32-bit plugins run through a bridge process. FL Studio mic chains import with each VST's exact saved state.</td></tr>
+      <tr><td><span class="w g"></span>Built-in effects</td><td>2 internal send/return FX (reverb, delay). Strip comp/gate. Bus master parametric EQ, 6 cells per channel.</td><td>12 VX processors: EQ, Comp, Gate, De-Ess, Limit, Verb, Echo, Saturate, Voice, Tune, Denoise (RNNoise), Vocode.</td></tr>
+      <tr><td><span class="w g"></span>Mic presets</td><td>None.</td><td>30 mics × 3 variants (Natural, Broadcast, Noisy room). A 10-second calibration sets them to your voice and room, and Compare A/Bs them at matched loudness.</td></tr>
+      <tr><td><span class="w g"></span>Soundboard</td><td>None. There's a cassette player/recorder on one strip.</td><td>444 pads with global hotkeys, Toggle/Restart/Overlap/Hold, per-pad volume and LUFS normalize.</td></tr>
+      <tr><td><span class="w g"></span>DAW workspace</td><td>None.</td><td>Playlist, Channel Rack and the Play Area sampler (pitch, reverse, stutter, crush, keyboard play).</td></tr>
+      <tr><td><span class="w g"></span>Per-app audio</td><td>Route each app to a virtual input by hand in Windows.</td><td>Per-app capture through Windows process loopback, plus an app volume mixer.</td></tr>
+      <tr><td><span class="w g"></span>Recording</td><td>Cassette recorder.</td><td>Multi-source takes on the Playlist, FLAC by default, a RAM-only "Clip that" replay buffer, and runaway and low-disk protection.</td></tr>
+      <tr><td><span class="w g"></span>Setup</td><td>Manual. The user manual is the guide.</td><td>A first-run wizard for any interface (channels picked by name) and a 14-stop guided tour.</td></tr>
+      <tr><td><span class="w e"></span>Control</td><td>Macro buttons, MIDI mapping, Remote API.</td><td>MIDI learn, a Stream Deck plugin, a local WebSocket API (loopback only).</td></tr>
+      <tr><td><span class="w e"></span>Mix-minus</td><td>Possible with the 8×8 matrix.</td><td>Built in: B1 for the Discord mic, B2 for the game/Chrome mic, each with its own trim.</td></tr>
+      <tr><td><span class="w b"></span>Buses</td><td>8 (A1–A5, B1–B3), full 8×8 matrix.</td><td>4 (A1, A2, B1, B2).</td></tr>
+      <tr><td><span class="w b"></span>Hardware strips</td><td>8 strips (5 physical, 3 virtual).</td><td>The mic strip plus 3 app strips, soundboard, Playlist and Play Area.</td></tr>
+      <tr><td><span class="w b"></span>Virtual devices</td><td>Its own signed Windows drivers (VAIO, AUX, VAIO3).</td><td>None of its own. It uses VB-CABLE or Voicemeeter's devices.</td></tr>
+      <tr><td><span class="w b"></span>Network audio</td><td>VBAN.</td><td>Not supported.</td></tr>
+      <tr><td><span class="w e"></span>Sample rates</td><td>32 to 192 kHz DSP, set by the A1 output.</td><td>Follows the device. Tested at 48 kHz.</td></tr>
+      <tr><td><span class="w e"></span>Latency</td><td>Depends on its buffer settings. Not published as one figure.</td><td>Measured: 16.7 ms to headphones, 46.6 ms to Discord. <span class="tag n">Not measured side by side</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note"><span class="w g"></span>VoxDeck ahead <span class="w e" style="margin-left:14px"></span>about even <span class="w b" style="margin-left:14px"></span>Voicemeeter ahead. Voicemeeter Potato details: VB-Audio's Potato page and user manual.</p>
+</section>
+
+<div class="two">
+  <section class="panel">
+    <h2>Signal flow <span class="label">as configured</span></h2>
+    <div class="scroll">
+    <svg class="chart flow" viewBox="0 0 500 270" role="img" aria-label="Signal flow: the AudioBox mic input goes through the FX chain to A1 headphones, B1 VB-CABLE for Discord, and B2 Steam Streaming Microphone for games. The Desktop, Discord and Spotify app strips and the soundboard feed the buses with mix-minus.">
+      <g font-size="12" fill="#e4e7eb">
+        <rect x="6" y="20" width="118" height="40" rx="2" fill="#262a30" stroke="#4a525c"/><text x="65" y="44" text-anchor="middle">AudioBox mic</text>
+        <rect x="156" y="20" width="118" height="40" rx="2" fill="#1d1509" stroke="#5a4220"/><text x="215" y="38" text-anchor="middle" fill="#ffb347">FX chain</text><text x="215" y="53" text-anchor="middle" font-size="10.5" fill="#a88b62">13 slots · 0 ms</text>
+        <rect x="6" y="100" width="118" height="34" rx="2" fill="#262a30" stroke="#4a525c"/><text x="65" y="121" text-anchor="middle">Desktop</text>
+        <rect x="6" y="142" width="118" height="34" rx="2" fill="#262a30" stroke="#4a525c"/><text x="65" y="163" text-anchor="middle">Discord</text>
+        <rect x="6" y="184" width="118" height="34" rx="2" fill="#262a30" stroke="#4a525c"/><text x="65" y="205" text-anchor="middle">Spotify</text>
+        <rect x="156" y="184" width="118" height="34" rx="2" fill="#262a30" stroke="#4a525c"/><text x="215" y="205" text-anchor="middle">Soundboard</text>
+        <rect x="346" y="20" width="148" height="40" rx="2" fill="#0f1a24" stroke="#2c4458"/><text x="420" y="38" text-anchor="middle">A1 · headphones</text><text x="420" y="53" text-anchor="middle" font-size="10.5" fill="#7fb2d9">AudioBox out</text>
+        <rect x="346" y="100" width="148" height="40" rx="2" fill="#0f1a24" stroke="#2c4458"/><text x="420" y="118" text-anchor="middle">B1 · Discord mic</text><text x="420" y="133" text-anchor="middle" font-size="10.5" fill="#7fb2d9">VB-CABLE</text>
+        <rect x="346" y="178" width="148" height="40" rx="2" fill="#0f1a24" stroke="#2c4458"/><text x="420" y="196" text-anchor="middle">B2 · game mic</text><text x="420" y="211" text-anchor="middle" font-size="10.5" fill="#7fb2d9">Steam mic · −30 dB trim</text>
+      </g>
+      <g fill="none" stroke-width="1.6">
+        <path d="M124 40 H156" stroke="#ffb347"/>
+        <path d="M274 40 H346" stroke="#ffb347"/>
+        <path d="M274 46 C310 46 310 120 346 120" stroke="#ffb347"/>
+        <path d="M274 52 C300 52 300 198 346 198" stroke="#ffb347"/>
+        <path d="M124 117 C240 117 250 60 346 50" stroke="#7fb2d9" opacity=".7"/>
+        <path d="M124 159 C240 159 250 62 346 54" stroke="#7fb2d9" opacity=".7"/>
+        <path d="M124 201 C150 201 150 236 200 236 C320 236 300 214 346 210" stroke="#7fb2d9" opacity=".7"/>
+        <path d="M274 201 C310 201 310 130 346 128" stroke="#c9b77a"/>
+        <path d="M274 205 C300 205 320 58 346 57" stroke="#c9b77a"/>
+      </g>
+      <text x="6" y="262" font-size="11" fill="#9aa3ad">Mix-minus: Discord's audio never reaches B1, so people on the call don't hear themselves. Spotify reaches B2 only, so a game hears it while Discord doesn't.</text>
+    </svg>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Disk and memory footprint <span class="tag m">Measured</span></h2>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Recording format</th><th>Mic (mono)</th><th>Stereo</th></tr></thead>
+      <tbody>
+        <tr><td>FLAC 24-bit (default)</td><td><span class="num">3.1</span> MB/min</td><td><span class="num">8.2</span> MB/min</td></tr>
+        <tr><td>WAV 24-bit</td><td><span class="num">8.2</span> MB/min</td><td><span class="num">16.5</span> MB/min</td></tr>
+        <tr><td>OGG Vorbis</td><td><span class="num">0.3</span> MB/min</td><td><span class="num">0.7</span> MB/min</td></tr>
+        <tr><td>Old default: 32-bit float WAV stereo</td><td>—</td><td><span class="num">23.0</span> MB/min</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <ul class="tight" style="margin-top:14px">
+      <li>"Clip that" replay buffer uses RAM only: <span class="num">11.7</span> MB for 30 s, <span class="num">22.7</span> MB for 60 s, <span class="num">44.7</span> MB for 120 s.</li>
+      <li>Session file with the full FL chain: <span class="num">143</span> KB, down from <span class="num">3,978</span> KB. Plugin state is now compressed and deduplicated.</li>
+      <li>Idle disk writes: the session saves only when something changes, plus a status heartbeat under 1 KB once a minute.</li>
+      <li>Settings folder total: <span class="num">2.76</span> MB. Backups, crash dumps and logs are capped.</li>
+    </ul>
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Stability testing <span class="tag m">Measured</span></h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Test</th><th>What it does</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Stress test</td><td>Heavy load on WASAPI and simulated ASIO at 256 samples</td><td><span class="num">0</span> dropouts, <span class="num">0</span> clicks</td></tr>
+      <tr><td>UI fuzz, release</td><td>10 minutes of random clicks, drags, menus and edits</td><td><span class="num">5,438</span> actions, no crash, memory −13 MB</td></tr>
+      <tr><td>UI fuzz, debug</td><td>5 minutes with every internal assertion checked</td><td><span class="num">0</span> assertions, no crash dumps</td></tr>
+      <tr><td>Menu test</td><td>Opens and closes every menu and submenu</td><td><span class="num">600</span> steps, <span class="num">0</span> dumps</td></tr>
+      <tr><td>Built-in effects</td><td>Automated checks on the VX processors</td><td><span class="num">159/159</span> pass</td></tr>
+      <tr><td>Mic presets</td><td>Frequency response, loudness, true peak, no gate chopping</td><td><span class="num">98/98</span> pass</td></tr>
+      <tr><td>External control</td><td>MIDI learn, Stream Deck and local API actions</td><td><span class="num">116/116</span> pass</td></tr>
+      <tr><td>Feature soaks</td><td>3 minutes per feature, watching memory</td><td>All under +21 MB</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note">All of these ran offline. Not yet checked on real hardware: unplugging and replugging the interface, an Apollo or other many-channel interface, MIDI controllers and the Stream Deck app, and how push-to-talk and ducking feel on a live call.</p>
+</section>
+
+<footer>
+  <div>Sources: VoxDeck status log and test reports, 22 Nov 2026. Voicemeeter Potato: <a href="https://vb-audio.com/Voicemeeter/potato.htm" style="color:var(--steel)">vb-audio.com/Voicemeeter/potato.htm</a> and the Potato user manual.</div>
+  <div>VoxDeck · Developed by Cuppax. Voicemeeter is a product of VB-Audio Software, which does not endorse this comparison.</div>
+</footer>
+
+</div>

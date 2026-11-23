@@ -8,6 +8,7 @@
 #include "VoiceFx.h"
 #include "AppPicker.h"
 #include "ControlUi.h"
+#include "Updater.h"
 
 using namespace juce;
 
@@ -3689,6 +3690,7 @@ MainComponent::MainComponent()
     playlist.onHide = [this] { setPlaylistShown (false); };
     playlist.onToggleRack = [this] { setRackShown (! rackOn); };
     playlist.onHint = [this] (const String& s) { toolbar.setHint (s); };
+    playlist.onTogglePlay = [this] { if (engine.playlist.isPlaying()) stopTransport(); else togglePlay(); };
     board.onShowPlaylist = [this] { setPlaylistShown (true); };
     board.onHide = [this] { setRackShown (false); };
     board.onSwapSide = [this] { setRackPos (rackPos == RackRight ? RackLeft : rackPos == RackLeft ? RackRight : rackPos == RackBelow ? RackAbove : RackBelow); };
@@ -3734,6 +3736,7 @@ MainComponent::MainComponent()
     }
     else if (! problems.isEmpty() && ! wizardShowing)
         MessageManager::callAsync ([this, problems] { showReport ("Audio device problems", problems); });
+    startUpdateCheck();
 }
 
 // The setup wizard was written against stubs; these connect it to the real engine (any interface, per-app capture).
@@ -4280,7 +4283,9 @@ void MainComponent::showMenu()
     m.addItem (43, "Storage...  (disk space, clean up)");
     m.addItem (7, "Reduce animations", true, engine.reduceAnimations);
     m.addItem (11, "Minimise to tray", true, engine.minimiseToTray);
+    m.addItem (45, "Check for updates on startup", Updater::repo().isNotEmpty(), engine.updateCheck);
     m.addSeparator();
+    m.addItem (44, updateFound.isNotEmpty() ? "Update to VoxDeck " + updateFound + "..." : String ("Check for updates..."), Updater::repo().isNotEmpty());
     m.addItem (8, "About VoxDeck...");
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&toolbar.menuBtn), [this] (int r)
     {
@@ -4291,6 +4296,8 @@ void MainComponent::showMenu()
         else if (r == 6) { engine.showIntro = ! engine.showIntro; saveUiState(); engine.markDirty(); }
         else if (r == 7) { engine.reduceAnimations = ! engine.reduceAnimations; Animator::get().enabled = ! engine.reduceAnimations; saveUiState(); engine.markDirty(); repaint(); }
         else if (r == 8) showAbout();
+        else if (r == 44) showUpdates();
+        else if (r == 45) { engine.updateCheck = ! engine.updateCheck; saveUiState(); engine.markDirty(); }
         else if (r == 21 || r == 22) setSkin (r - 21);
         else if (r == 14) panic();
         else if (r == 18) openTipsSettings();
@@ -5236,6 +5243,37 @@ void MainComponent::setSkin (int s)
     toolbar.setHint (Theme::classic() ? "Classic look" : "Studio look");
 }
 
+void MainComponent::showUpdates()
+{
+    if (headless) return;
+    DialogWindow::LaunchOptions o;
+    auto sp = Component::SafePointer<MainComponent> (this);
+    o.content.setOwned (new UpdateComp ([sp] { if (sp != nullptr) sp->engine.save(); }));
+    o.dialogTitle = "VoxDeck updates";
+    o.dialogBackgroundColour = Theme::bg;
+    o.useNativeTitleBar = false;
+    o.resizable = false;
+    o.componentToCentreAround = this;
+    o.launchAsync();
+}
+
+void MainComponent::startUpdateCheck()
+{
+    // a quiet look at GitHub a little after startup (at most every 6 h); only says something when there IS an update
+    if (headless || ! engine.updateCheck || Updater::repo().isEmpty()) return;
+    auto sp = Component::SafePointer<MainComponent> (this);
+    Timer::callAfterDelay (25000, [sp]
+    {
+        if (sp == nullptr || headless || ! sp->engine.updateCheck) return;
+        Updater::checkInBackground ([sp] (const Updater::Release& r)
+        {
+            if (sp == nullptr || ! r.ok || ! (r.version > Updater::current())) return;
+            sp->updateFound = r.version.toString();
+            sp->toast ("VoxDeck " + sp->updateFound + " is out: Menu > Update to VoxDeck " + sp->updateFound, 0, 8.0);
+        });
+    });
+}
+
 void MainComponent::showAbout()
 {
     DialogWindow::LaunchOptions o;
@@ -5276,6 +5314,7 @@ void MainComponent::saveUiState()
     x->setAttribute ("funSounds", engine.funSounds);
     x->setAttribute ("reduceAnim", engine.reduceAnimations);
     x->setAttribute ("minToTray", engine.minimiseToTray);
+    x->setAttribute ("updateCheck", engine.updateCheck);
     x->setAttribute ("recSrc", engine.recordSource.load());
     x->setAttribute ("metroSound", engine.metro.sound.load());
     x->setAttribute ("metroVol", (double) engine.metro.volumeDb.load());
@@ -5342,6 +5381,7 @@ void MainComponent::loadUiState()
     engine.funSounds = x->getBoolAttribute ("funSounds", true);
         engine.reduceAnimations = x->getBoolAttribute ("reduceAnim", false);
         engine.minimiseToTray = x->getBoolAttribute ("minToTray", false);
+        engine.updateCheck = x->getBoolAttribute ("updateCheck", true);
         engine.recordSource = jlimit (0, 4, x->getIntAttribute ("recSrc", 0));
         engine.metro.sound = jlimit (0, Metronome::NumSounds - 1, x->getIntAttribute ("metroSound", 0));
         engine.metro.volumeDb = (float) jlimit (-30.0, 6.0, x->getDoubleAttribute ("metroVol", -6.0));

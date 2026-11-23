@@ -1,5 +1,6 @@
 # VoxDeck installer (per-user, no admin needed)
-param([string]$TestRoot = '')
+param([string]$TestRoot = '', [switch]$Update)
+# -Update: started by VoxDeck's own UPDATE NOW (the user already said yes there): no questions, VoxDeck starts again after
 $Desktop = [Environment]::GetFolderPath('Desktop'); $Programs = [Environment]::GetFolderPath('Programs')
 $UninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VoxDeck'
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\VoxDeck'
@@ -19,7 +20,7 @@ function Ask($text, $title = 'VoxDeck Setup', $buttons = 'OK', $icon = 'Informat
 }
 
 try {
-    if ((Ask "Install VoxDeck?`n`nMixer + mic FX chain + soundboard in one app (replaces Voicemeeter / FL for live voice).`n`nInstalls to: $dest" 'VoxDeck Setup' 'OKCancel' 'Question') -ne 'OK') { exit 0 }
+    if (-not $Update -and (Ask "Install VoxDeck?`n`nMixer + mic FX chain + soundboard in one app (replaces Voicemeeter / FL for live voice).`n`nInstalls to: $dest" 'VoxDeck Setup' 'OKCancel' 'Question') -ne 'OK') { exit 0 }
 
     # close a running copy so the exe can be replaced
     Get-Process VoxDeck -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" } | ForEach-Object {
@@ -32,6 +33,9 @@ try {
     foreach ($f in 'VoxDeck.exe', 'VoxDeckBridge32.exe', 'VoxDeckBridge64.exe', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll', 'onnxruntime-LICENSE.txt', 'onnxruntime-ThirdPartyNotices.txt', 'README-VoxDeck.txt', 'VoxDeck-Setup-Guide.html', 'VoxDeck-source.zip', 'uninstall.ps1') {
         Copy-Item (Join-Path $here $f) (Join-Path $dest $f) -Force
     }
+
+    $version = (Get-Item (Join-Path $dest 'VoxDeck.exe')).VersionInfo.ProductVersion
+    if (-not $version) { $version = '1.0.0' }
 
     # shortcuts
     $ws = New-Object -ComObject WScript.Shell
@@ -57,7 +61,7 @@ try {
     $key = $UninstKey
     New-Item -Path $key -Force | Out-Null
     $props = @{
-        DisplayName = 'VoxDeck'; DisplayVersion = '1.2.0'; Publisher = 'Cuppax'
+        DisplayName = 'VoxDeck'; DisplayVersion = $version; Publisher = 'Cuppax'
         InstallLocation = $dest; DisplayIcon = (Join-Path $dest 'VoxDeck.exe')
         UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $dest 'uninstall.ps1')`""
     }
@@ -65,6 +69,12 @@ try {
     Set-ItemProperty -Path $key -Name NoModify -Value 1 -Type DWord
     Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord
     Set-ItemProperty -Path $key -Name EstimatedSize -Value ([int]((Get-ChildItem $dest | Measure-Object Length -Sum).Sum / 1KB)) -Type DWord
+
+    if ($Update) {
+        # an update: VoxDeck asked for it and closed itself - just start the new one (no wizard, no dialogs)
+        if ($TestRoot) { Add-Content (Join-Path $TestRoot 'dialogs.txt') "update: start $version" } else { Start-Process (Join-Path $dest 'VoxDeck.exe') -WorkingDirectory $dest }
+        exit 0
+    }
 
     # what audio devices does this PC have?
     $render = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render' -ErrorAction SilentlyContinue |

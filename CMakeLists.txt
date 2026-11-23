@@ -16,7 +16,7 @@ function(voxdeck_add_bridge target)
         COMPANY_NAME "VoxDeck"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-256.png"
         ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-32.png"
-        VERSION 1.2.0)
+        VERSION 1.2.1)
     juce_generate_juce_header(${target})
     target_sources(${target} PRIVATE Source/BridgeHelper.cpp)
     target_include_directories(${target} PRIVATE Source libs/vst2compat libs/FST)
@@ -48,7 +48,7 @@ juce_add_gui_app(VoxDeck
     COMPANY_NAME "VoxDeck"
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-256.png"
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-32.png"
-    VERSION 1.2.0)
+    VERSION 1.2.1)
 
 juce_generate_juce_header(VoxDeck)
 
@@ -137,7 +137,9 @@ target_sources(VoxDeck PRIVATE
     Source/PluginManager.cpp
     Source/Stems.cpp
     Source/StemsUi.cpp
-    Source/StemsTest.cpp)
+    Source/StemsTest.cpp
+    Source/Updater.cpp
+    Source/UpdaterTest.cpp)
 
 target_include_directories(VoxDeck PRIVATE Source libs/vst2compat libs/FST)
 
@@ -181,10 +183,12 @@ target_compile_definitions(VoxDeck PRIVATE
     JUCE_USE_CURL=0
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:VoxDeck,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:VoxDeck,JUCE_VERSION>"
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    VOXDECK_UPDATE_REPO="Cuppaxx/VoxDeck")   # Menu > Check for updates reads this repo's GitHub Releases
 
 target_link_libraries(VoxDeck PRIVATE
     juce::juce_audio_utils
+    juce::juce_cryptography
     juce::juce_audio_processors
     juce::juce_audio_formats
     juce::juce_audio_devices

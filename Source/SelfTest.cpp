@@ -447,6 +447,48 @@ static int runPlaylistToolsTest (const File& logFile)
         pl.setTool (Select);
         pl.mouseDown (ev ({ 5.0f, 5.0f }, { 5.0f, 5.0f }, rightBtn, false));   // nothing left open
         pl.mouseUp (ev ({ 5.0f, 5.0f }, { 5.0f, 5.0f }, ModifierKeys(), false));
+
+        // Channel settings open: Space still plays / pauses, and doesn't press a button in the window
+        {
+            int toggles = 0;
+            pl.onTogglePlay = [&toggles] { ++toggles; };
+            auto* cl = a.addFile (wav, 1, 0.0, fm);
+            pl.changed();
+            pl.openClipSettings (cl != nullptr ? cl->id : -1);
+            auto* w = pl.clipSettingsWindow();
+            check (w != nullptr, "Channel settings opens");
+            if (w != nullptr)
+            {
+                int grabbers = 0, editors = 0;
+                Array<bool> before;
+                std::function<void (Component&)> walk = [&] (Component& c)
+                {
+                    for (auto* ch : c.getChildren())
+                    {
+                        if (dynamic_cast<TextEditor*> (ch) != nullptr) ++editors;
+                        else if ((dynamic_cast<Button*> (ch) != nullptr || dynamic_cast<Slider*> (ch) != nullptr || dynamic_cast<ComboBox*> (ch) != nullptr)
+                                 && (ch->getWantsKeyboardFocus() || ch->getMouseClickGrabsKeyboardFocus()))
+                        {   // the controls that would react to Space themselves (press, nudge, open)
+                            ++grabbers;
+                            out ("        keeps the keyboard: " + String (typeid (*ch).name()) + " '" + ch->getName() + "' parent " + String (typeid (*ch->getParentComponent()).name()));
+                        }
+                        if (auto* b = dynamic_cast<Button*> (ch)) before.add (b->getToggleState());
+                        walk (*ch);
+                    }
+                };
+                walk (*w->getContentComponent());
+                check (grabbers == 0, "no button / knob / list in Channel settings keeps the keyboard (" + String (grabbers) + " do)");
+                check (editors >= 1, "...the name box still does, so names can have spaces");
+                const auto st0 = cl->reverse, nm0 = cl->normalize, mu0 = cl->mute;
+                w->keyPressed (KeyPress (KeyPress::spaceKey));
+                check (toggles == 1, "Space in Channel settings: play");
+                w->keyPressed (KeyPress (KeyPress::spaceKey));
+                check (toggles == 2, "Space again: pause");
+                auto* c2 = a.find (cl->id);
+                check (c2 != nullptr && c2->reverse == st0 && c2->normalize == nm0 && c2->mute == mu0, "...and no clip setting changed");
+            }
+            pl.onTogglePlay = nullptr;
+        }
         a.clips.clear();
         engine.playlist.sync (a);
     }
@@ -659,6 +701,7 @@ static int runRackDropTest (const File& logFile)
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "rack-drop") return runRackDropTest (logFile);
+    if (flpPath == "update" || flpPath == "update-live") { extern int runUpdaterSelfTest (bool, const File&); return runUpdaterSelfTest (flpPath == "update-live", logFile); }
     if (flpPath == "monitor-default") return runMonitorDefaultTest (logFile, logFile.getSiblingFile ("user-session-copy.xml"));
     if (flpPath == "quickfx") return runQuickFxTest (logFile);   // QuickFxTest.cpp: QUICK FX through the mixer
     if (flpPath == "fifo-splice") return runFifoSpliceTest (logFile);

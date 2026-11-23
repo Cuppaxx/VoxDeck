@@ -456,7 +456,7 @@ class VoxDeckApp : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return "VoxDeck"; }
-    const juce::String getApplicationVersion() override { return "1.2.0"; }
+    const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }   // CMakeLists.txt VERSION
     bool moreThanOneInstanceAllowed() override
     {
         // test modes run headless next to a normal running copy
