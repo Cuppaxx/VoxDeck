@@ -315,7 +315,10 @@ void SecondaryOutput::audioDeviceIOCallbackWithContext (const float* const*, int
     float* r = numOut > 1 ? out[1] : nullptr;
     if (r == nullptr)
     {
-        fifo.pull (l, fifo.scratch (n), n, rate);   // grows once, then never allocates
+        // a 1-channel device: both sides summed (only the left was written before, so a voice panned right vanished)
+        float* rs = fifo.scratch (n);   // grows once, then never allocates
+        fifo.pull (l, rs, n, rate);
+        for (int i = 0; i < n; ++i) l[i] = 0.5f * (l[i] + rs[i]);
     }
     else
     {
