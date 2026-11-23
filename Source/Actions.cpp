@@ -124,6 +124,22 @@ namespace Actions
                              [&e] (double v) { e.duck.depthDb = (float) v; }));
         out.push_back (toggle ("mic.lowlat", "LOW LAT (mic chain)", "Mic", [&e] { return e.micChain.isLowLatency() ? 1.0 : 0.0; },
                                [&e] (double v) { if (e.micChain.isLowLatency() != (v >= 0.5)) e.micChain.setLowLatency (v >= 0.5); }));
+        // ---- QUICK FX: one toggle + one AMOUNT per effect, and ALL OFF
+        for (int f = 0; f < QuickFx::NumEffects; ++f)
+        {
+            const String id = String ("mic.quick.") + QuickFx::key (f);
+            const String nm = "Quick FX: " + QuickFx::label (f);
+            out.push_back (toggle (id, nm, "Quick FX", [&e, f] { return e.quick.on[f].load() ? 1.0 : 0.0; },
+                                   [&e, f] (double v) { e.quick.setOn (f, v >= 0.5); }));
+            // AMOUNT in the units the panel shows: semitones for PITCH, % for the rest (PAN: -100 left .. 100 right)
+            const double scale = f == QuickFx::Pitch ? 1.0 : 100.0;
+            out.push_back (cont (id + ".amount", nm + (f == QuickFx::Pitch ? " (semitones)" : f == QuickFx::Pan ? " position" : " amount"), "Quick FX",
+                                 QuickFx::minAmount (f) * scale, QuickFx::maxAmount (f) * scale, f == QuickFx::Pitch ? "st" : "%",
+                                 [&e, f, scale] { return (double) e.quick.amount[f].load() * scale; },
+                                 [&e, f, scale] (double v) { e.quick.setAmount (f, (float) (v / scale)); }));
+        }
+        out.push_back (trig ("mic.quick.alloff", "Quick FX: all off", "Quick FX", [&e] (double v) { if (v >= 0.5) e.quick.allOff(); },
+                             [&e] { return e.quick.any() ? 1.0 : 0.0; }));
         // ---- safety + soundboard
         out.push_back (trig ("panic", "Panic (stop everything, mute mic)", "Safety", [&e] (double v) { if (v >= 0.5) { if (e.onPanic) e.onPanic(); else e.panic(); } }));
         out.push_back (trig ("pads.stopall", "Stop all sounds", "Pads", [&e] (double v) { if (v >= 0.5) e.soundboard.stopAll(); },

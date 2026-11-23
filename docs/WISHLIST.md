@@ -10,6 +10,7 @@ Last reviewed: 2026-11-22 (after merging all eight branches into main)
 | Live autotune / pitch correction | ✅ | **VX Tune** (bundled suite: key / scale / retune / humanize, pitch roll + tuner); Auto-Tune Pro VST3, or Evo through the 32-bit bridge. |
 | Formant shifting / advanced voice changing | ✅ | **VX Voice** (pitch + formant XY pad), **VX Vocode**, plus the VOICE presets and Play Area pitch. |
 | Radio / telephone / robot presets | ✅ | MIC strip → VOICE: Studio / Radio / Phone / Robot / Demon / Chipmunk. |
+| One-tap live voice effects (echo, reverb, pitch, pan, "behind you") | ✅ | **QUICK FX** key in HARDWARE OUT: five toggles with one AMOUNT each, ALL OFF, global hotkeys, MIDI / Stream Deck actions (`mic.quick.*`), in scenes; stereo to B1. `--selftest quickfx`. |
 | Vintage microphone presets | 🟡 | **Mic starter presets** cover 30 real mics (Natural / Broadcast / Noisy room) with calibration; *vintage* character presets (ribbon, crystal) are still an idea. |
 | Soundboard with keyboard mapping | ✅ | Per-pad global hotkeys (work in-game), Ctrl+wheel volume, Alt+click half volume. |
 | Hold-to-play and toggle-to-play | ✅ | Pad modes: Toggle / Restart / Overlap / Hold. |

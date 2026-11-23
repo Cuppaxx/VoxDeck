@@ -109,6 +109,9 @@ target_sources(VoxDeck PRIVATE
     Source/MicSafety.cpp
     Source/ExtrasUi.cpp
     Source/ExtrasTest.cpp
+    Source/QuickFx.cpp
+    Source/QuickFxUi.cpp
+    Source/QuickFxTest.cpp
     Source/Actions.cpp
     Source/MidiControl.cpp
     Source/RemoteApi.cpp

@@ -17,6 +17,7 @@
 #include "Actions.h"
 #include "MidiControl.h"
 #include "RemoteApi.h"
+#include "QuickFx.h"
 #include <atomic>
 
 // APP strips capture what an app plays into its own (otherwise unused) playback device, Voicemeeter-style.
@@ -206,7 +207,11 @@ public:
     std::atomic<int> monitorMode { 0 };   // headphones (A1): 0 the full processed chain (default), 1 zero-latency, 2 dry
     bool monitorChosen = false;
     std::atomic<float> micHearDb { 0.0f };   // your voice in your headphones only (the mic's A1 send), -24..+24 dB; Discord unaffected
-    float micHearPrev = 1.0f;                // audio thread: last block's linear value (ramped)           // the user picked 1 / 2 themselves (Mic menu); otherwise always the full chain
+    float micHearPrev = 1.0f;                // audio thread: last block's linear value (ramped)
+    // QUICK FX (QuickFx.h): echo / reverb / pitch / pan / behind on the MIC strip, after the FX chain and before the fader.
+    // Saved in <Mixer>, part of scenes, never touched by mic presets.
+    QuickFx::Settings quick;
+    QuickFx::Processor quickMic { quick }, quickMon { quick };   // the strip itself; the zero-latency monitor (monitorMode 1)
     // Measure real latency: 1 = emit a click on A1 next block, 2 = listening for it on the raw input
     std::atomic<int> rtPhase { 0 };
     std::atomic<juce::int64> rtResult { -1 };   // samples from click out to click in (-2 = not heard)
@@ -283,6 +288,7 @@ private:
     friend int runSelfTest (const juce::String&, const juce::File&);   // drives the mixer offline
     friend bool runExtrasSelfTest (Engine&, const std::function<void (const juce::String&)>&);   // ExtrasTest.cpp
     friend int runMonitorDefaultTest (const juce::File&, const juce::File&);   // SelfTest.cpp: YOU IN HEADPHONES level
+    friend int runQuickFxTest (const juce::File&);                              // QuickFxTest.cpp: QUICK FX through the mixer
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                            const juce::AudioIODeviceCallbackContext&) override;
     void audioDeviceAboutToStart (juce::AudioIODevice*) override;

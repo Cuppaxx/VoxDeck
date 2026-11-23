@@ -45,6 +45,14 @@
       </select>
     </div>
     <div class="hint" data-for="ptt">Hold to talk switches VoxDeck's push-to-talk mode on the first time you press the key: the mic stays closed until a PTT key is held. Turn it off again with the Push-to-talk mode key in VoxDeck (Learn MIDI / Settings) or by restarting VoxDeck.</div>
+    <div class="row" data-for="quickfx">
+      <label>Effect</label>
+      <select id="fxSel">
+        <option value="echo">ECHO</option><option value="reverb">REVERB</option><option value="pitch">PITCH</option>
+        <option value="pan">PAN</option><option value="behind">BEHIND</option><option value="alloff">ALL OFF</option>
+      </select>
+    </div>
+    <div class="hint" data-for="quickfx">Switches that QUICK FX on your voice on / off (its AMOUNT is set in VoxDeck's QUICK FX panel). ALL OFF switches every one off.</div>
     <div class="row" data-for="panic">
       <label>Safety</label>
       <label class="check"><input type="checkbox" id="panicHold"> Hold the key for 1 second</label>

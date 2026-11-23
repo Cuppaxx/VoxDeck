@@ -328,6 +328,26 @@ Splits a song into **drums, bass, other and vocals** (plus an **instrumental** =
 - **TAP** sets the tempo from your taps. **METRO** clicks on every beat while the playlist plays, on A1 only (Discord never hears it).
 - **B1 spectrum + loudness** (HARDWARE OUT panel): a VFD-style analyser of what Discord hears, plus short-term **LUFS** (K-weighted, 3 s) and momentary loudness. Aim for around -16 LUFS for voice chat.
 
+## QUICK FX (one-tap effects on your voice)
+
+The **QUICK FX** key in HARDWARE OUT (next to CLIP and SCENES) opens five big keys you can switch on mid-call, each with one AMOUNT:
+
+| Key | What it does | AMOUNT |
+|---|---|---|
+| **ECHO** | a 300 ms echo | how loud the repeats are and how many (feedback 20-65 %) |
+| **REVERB** | reverb, from a small room to a big hall | RT60 about 0.4 s .. 3.9 s |
+| **PITCH** | pitch shift, -12 .. +12 semitones (quick picks -12 / -5 / +5 / +12) | semitones. Adds 12 ms of delay (22 ms for -2 st and lower) |
+| **PAN** | moves your voice left / right (quick picks L / C / R) | -100 % left .. +100 % right (constant-power: the hard side is +3 dB) |
+| **BEHIND** | sounds like you're behind the listener / further away: duller highs, rear-ear notches, a little room that differs left / right, a bit quieter | near .. far |
+
+- They run on the MIC strip right after the mic FX chain and before the MIC fader, so **everyone** hears them: Discord (B1), the game mic (B2), recordings, CLIP THAT, and you in your headphones.
+- Switching an effect, or moving its AMOUNT, never clicks (40 ms crossfades); ECHO and REVERB tails ring out after you switch them off. With everything off, the mic signal is untouched (bit-identical).
+- **Stereo:** PAN and BEHIND are stereo all the way to B1 (VB-CABLE is 2-channel). Friends hear you move / come from behind when their Discord and headphones are stereo; on a mono speaker you just sound a little quieter / duller.
+- **ALL OFF** switches them all off. Each key (and ALL OFF) can have a **global hotkey** that works in games (KEY next to it). They're in the action list too: MIDI learn (right-click a key), the local API and the Stream Deck plugin (**Quick FX** action) can switch them (`mic.quick.echo` ... `mic.quick.behind`, `mic.quick.<fx>.amount`, `mic.quick.alloff`).
+- A small amber **QFX** light on the MIC strip shows when any is on (click it for the panel).
+- Saved with the session and part of **scenes**. Mic presets never change them.
+- `VoxDeck.exe --selftest quickfx <log>` measures all of it through the real mixer (timing, decay, RT60, pitch accuracy, pan levels, behind's spectrum and mono sum, no clicks, CPU).
+
 ## Sound settings
 
 Open them with **SOUND** in the HARDWARE OUT panel or from the main menu. Everything starts off, so nothing changes until you switch it on. Changes are live and saved in the session.

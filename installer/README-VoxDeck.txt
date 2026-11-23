@@ -37,6 +37,8 @@ MIC EFFECTS
 - + VOXDECK FX: VoxDeck's own EQ, compressor, gate, de-esser, limiter,
   denoise, saturation, reverb, echo, voice (pitch/formant), tune and vocoder.
 - Mic starter presets for 30 mic models, with CALIBRATE (10 s) and COMPARE.
+- QUICK FX (HARDWARE OUT): one tap for ECHO, REVERB, PITCH, PAN or BEHIND on
+  your voice, live; everyone hears it. Each can have a hotkey; ALL OFF too.
 - + ADD PLUGIN: finds your VST/VST3 plugins. 32-bit ones run through
   VoxDeckBridge32.exe automatically.
 - IMPORT FL PROJECT / PRESETS: your FL chain and sounds. FL's own plugins come

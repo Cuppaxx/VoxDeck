@@ -937,6 +937,9 @@ StripComp::StripComp (Engine& e, int i, std::function<void (int)> onSelectFx, De
         voice.setColour (TextButton::buttonOnColourId, Theme::accent2);
         voice.onClick = [this] { showVoiceMenu(); };
         addAndMakeVisible (voice);
+        quickLight = std::make_unique<QuickFxLight> (engine);   // QUICK FX on: a small amber QFX light next to the name
+        addChildComponent (*quickLight);
+        quickLight->tick();
     }
     if (isAppStrip (idx))
     {
@@ -1147,6 +1150,7 @@ void StripComp::refresh()
         const bool von = vf != nullptr && vs->enabled.load();
         voice.setToggleState (von, dontSendNotification);
         voice.setButtonText (von ? VoiceFx::presetNames()[vf->currentPreset()].toUpperCase() : String ("VOICE"));
+        if (quickLight != nullptr) quickLight->tick();
     }
     if (idx == StripSounds) fx.setButtonText ("FX  " + String (engine.soundsChain.size()));
     repaint();
@@ -1158,6 +1162,7 @@ void StripComp::tick()
     meter.setLevels (m.l.exchange (0.0f), m.r.exchange (0.0f));
     if (mute.getToggleState() != engine.strips[idx].mute.load())
         mute.setToggleState (engine.strips[idx].mute.load(), dontSendNotification);
+    if (quickLight != nullptr) quickLight->tick();
 }
 
 static Rectangle<float> panelRect (Component& c) { return c.getLocalBounds().toFloat().reduced (3.5f, 3.0f).withTrimmedBottom (3.0f); }
@@ -1185,6 +1190,7 @@ void StripComp::resized()
     const bool compact = getHeight() < 270;
     const int bh = compact ? 22 : 24;
     title.setBounds (r.removeFromTop (18));
+    if (quickLight != nullptr) quickLight->setBounds (title.getBounds().removeFromRight (38).withSizeKeepingCentre (38, 15));
     source.setBounds (r.removeFromTop (17).expanded (3, 0));
     r.removeFromTop (6);
     if (fx.isVisible())
@@ -1419,6 +1425,10 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     scenesBtn.setTooltip ("# SCENES\nSave the mixer as a scene (faders, bus keys, mutes, monitor, duck, voice preset...) and recall it with one click or a hotkey.");
     scenesBtn.onClick = [this] { if (onScenes) onScenes (scenesBtn); };
     addAndMakeVisible (clipBtn); addAndMakeVisible (scenesBtn);
+    quickBtn.setColour (TextButton::buttonOnColourId, Theme::accent2);
+    quickBtn.setTooltip ("# QUICK FX\nOne-tap effects on your voice: ECHO, REVERB, PITCH, PAN, BEHIND (someone behind you / far away).\n~Lit while any is on. Click to open; each one can have a global hotkey.");
+    quickBtn.onClick = [this] { quickBtn.setToggleState (engine.quick.any(), dontSendNotification); QuickFxPanel::open (engine, quickBtn); };
+    addAndMakeVisible (quickBtn);
     ControlUi::tag (micMute, "mic.mute");
     ControlUi::tag (stopAll, "pads.stopall");
     ControlUi::tag (duck, "duck.on");
@@ -1540,6 +1550,13 @@ void HwOutComp::tick()
             String sn = "SCENES";
             if (auto* sc = engine.scenes.find (engine.scenes.currentId)) sn = sc->name.toUpperCase().substring (0, 11);
             if (scenesBtn.getButtonText() != sn) scenesBtn.setButtonText (sn);
+            // QUICK FX: lit while any effect is on; names the effect when it's just one
+            const int qn = engine.quick.count();
+            if (quickBtn.getToggleState() != (qn > 0)) quickBtn.setToggleState (qn > 0, dontSendNotification);
+            String qt = "QUICK FX";
+            if (qn == 1) { for (int f = 0; f < QuickFx::NumEffects; ++f) if (engine.quick.on[f].load()) qt << ": " << QuickFx::label (f); }
+            else if (qn > 1) qt << ": " << qn << " ON";
+            if (quickBtn.getButtonText() != qt) quickBtn.setButtonText (qt);
         }
         const bool dOn = engine.duck.on.load();
         if (duck.getToggleState() != dOn) duck.setToggleState (dOn, dontSendNotification);
@@ -1649,8 +1666,11 @@ void HwOutComp::resized()
         r.removeFromTop (4);
         auto row2 = r.removeFromTop (jmin (26, r.getHeight()));
         const bool room = row2.getHeight() >= 20;
-        clipBtn.setVisible (room); scenesBtn.setVisible (room);
-        clipBtn.setBounds (row2.removeFromLeft (row2.getWidth() * 2 / 5 - 3));
+        clipBtn.setVisible (room); scenesBtn.setVisible (room); quickBtn.setVisible (room);
+        const int w3 = (row2.getWidth() - 12) / 3;
+        clipBtn.setBounds (row2.removeFromLeft (w3));
+        row2.removeFromLeft (6);
+        quickBtn.setBounds (row2.removeFromLeft (w3));
         row2.removeFromLeft (6);
         scenesBtn.setBounds (row2);
     }
@@ -5678,7 +5698,8 @@ namespace
             { "GLOBAL HOTKEYS  (work in games)", { { key (e.micMuteKey), "Mic mute" }, { key (e.stopAllKey), "Stop all sounds" },
                                                    { key (e.pttKey), "Push-to-talk (hold)" }, { key (e.ptmKey), "Push-to-mute (hold)" },
                                                    { key (e.panicKey), "Panic" }, { key (e.clip.key), "Clip That: save the last seconds" },
-                                                   { "SCENES key", "Recall a scene (set the key per scene)" } } },
+                                                   { "SCENES key", "Recall a scene (set the key per scene)" },
+                                                   { "QUICK FX keys", "Echo / reverb / pitch / pan / behind on-off (set in the QUICK FX panel)" } } },
             { "PLAYLIST", { { "Ctrl+B", "Duplicate selection" }, { "Del", "Delete" }, { "Ctrl+Z / Ctrl+Y", "Undo / redo" },
                             { "Ctrl+A", "Select all" }, { "Ctrl+wheel", "Zoom" }, { "Alt+wheel", "Track height" },
                             { "Shift+drag edge", "Fade" }, { "Alt+drag", "No snap" }, { "Ctrl+drag", "Copy" } } },
@@ -5952,6 +5973,7 @@ void MainComponent::extrasRefresh()
 {
     board.updateNormBar (true);
     if (hwOut) hwOut->tick();
+    for (auto* s : strips) s->tick();   // the MIC strip's QUICK FX light
     miniMixer.tick();
     repaint();
 }

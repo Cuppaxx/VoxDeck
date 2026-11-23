@@ -899,6 +899,15 @@ public:
                     if (extras) mc.extrasDemo();   // NORMALIZE bar on, a coach chip, a "Clipped" toast, the MIC key pulsing, scenes + CLIP THAT set up
                 });
             }
+            if (cmd.contains ("--quickfx-demo"))   // QUICK FX: three effects on (the key lit, the MIC strip's QFX light); the panel -> <name>-quickfx-panel.png
+                juce::Timer::callAfterDelay (6600, [this]
+                {
+                    auto& q = offscreen->engine.quick;
+                    q.setAmount (QuickFx::Pitch, 5.0f); q.setOn (QuickFx::Pitch, true);
+                    q.setOn (QuickFx::Echo, true);
+                    q.setAmount (QuickFx::Behind, 0.7f); q.setOn (QuickFx::Behind, true);
+                    q.keys[QuickFx::Echo] = Hotkey::parse ("117:1:0:0");   // Ctrl+F6, only in this throwaway session
+                });
             if (cmd.contains ("--play-area"))
                 juce::Timer::callAfterDelay (6000, [this]
                 {
@@ -959,6 +968,13 @@ public:
                         juce::FileOutputStream pos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-stems-" + juce::String (s) + ".png"));
                         if (pos.openedOk()) { pos.setPosition (0); pos.truncate(); juce::PNGImageFormat().writeImageToStream (pi, pos); }
                     }
+                if (args.contains ("--quickfx-demo"))
+                {
+                    offscreen->extrasRefresh();   // the QUICK FX key + the MIC strip's QFX light (the frame timer barely runs offscreen)
+                    auto qi = QuickFxPanel::render (offscreen->engine, offscreen->getLookAndFeel());
+                    juce::FileOutputStream qos (snapshotFile.getSiblingFile (snapshotFile.getFileNameWithoutExtension() + "-quickfx-panel.png"));
+                    if (qos.openedOk()) { qos.setPosition (0); qos.truncate(); juce::PNGImageFormat().writeImageToStream (qi, qos); }
+                }
                 if (args.contains ("--extras-demo"))
                     for (int w = 0; w < 2; ++w)
                     {

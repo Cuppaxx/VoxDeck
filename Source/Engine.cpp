@@ -323,6 +323,8 @@ void Engine::prepareAll (double sr, int bs)
     lab.prepare (sr, bs);
     playlist.prepare (sr, bs);
     micPrep.prepare (sr);
+    quickMic.prepare (sr, kMaxBlock);   // any block the callback can get (it may be bigger than the device's nominal size)
+    quickMon.prepare (sr, kMaxBlock);
     metro.prepare (sr);
     for (auto& s : busSound) s.prepare (sr);
     for (int ch = 0; ch < 2; ++ch)
@@ -773,6 +775,10 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
         if (micFxBypass.load()) { if (mon != 0) for (int c = 0; c < 2; ++c) micMon.copyFrom (c, 0, b, c, 0, n); }
         else if (mon != 0) micChain.process (b, n, micMon, mon);   // A1 monitor tapped before the lookahead (or dry)
         else micChain.process (b, n);
+        // QUICK FX: after the chain, before the fader - so B1 / B2, REC, CLIP THAT and A1 (full-chain monitor) all get it.
+        // Untouched (bit-identical) while every effect is off and its tail has gone.
+        quickMic.process (b, n);
+        if (mon == 1) quickMon.process (micMon, n);   // the zero-latency monitor hears them too (the dry monitor stays dry)
         safety.feedMic (rawPeak, juce::jmax (b.getMagnitude (0, 0, n), b.getMagnitude (1, 0, n)), n, sr,
                         strips[StripMic].mute.load() || buses[BusB1].mute.load() || micGated.load());
         lab.captureMic (b, n);   // rolling 60 s buffer for "grab" / "rec mic" in the Play Area
@@ -1039,6 +1045,9 @@ void Engine::rebuildHotkeys()
     hotkeys.add (panicKey, [this] { if (onPanic) onPanic(); else panic(); });
     hotkeys.add (clip.key, [this] { clipNow(); });
     for (auto& sc : scenes.scenes) { const int id = sc.id; hotkeys.add (sc.key, [this, id] { scenes.recall (id); }); }
+    for (int f = 0; f < QuickFx::NumEffects; ++f)   // QUICK FX toggles (global, like mic mute)
+        hotkeys.add (quick.keys[f], [this, f] { quick.toggle (f); markDirty(); actions.markUi (Actions::Registry::DirtyMixer); if (onHotkeyAction) onHotkeyAction(); });
+    hotkeys.add (quick.allOffKey, [this] { quick.allOff(); markDirty(); actions.markUi (Actions::Registry::DirtyMixer); if (onHotkeyAction) onHotkeyAction(); });
     updateMicGate();
 }
 
@@ -1054,6 +1063,8 @@ void Engine::stealHotkey (const Hotkey& k)
     for (auto& p : soundboard.pads) if (p.hotkey == k) p.hotkey = {};
     for (auto* h : { &micMuteKey, &stopAllKey, &pttKey, &ptmKey, &panicKey, &clip.key }) if (*h == k) *h = {};
     for (auto& sc : scenes.scenes) if (sc.key == k) sc.key = {};
+    for (auto& q : quick.keys) if (q == k) q = {};
+    if (quick.allOffKey == k) quick.allOffKey = {};
 }
 
 void Engine::panic()
@@ -1368,6 +1379,7 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
     m->setAttribute ("monitor", monitorMode.load());
     m->setAttribute ("monitorChosen", monitorChosen);
     m->setAttribute ("micHearDb", (double) micHearDb.load());
+    m->addChildElement (quick.toXml (true).release());   // QUICK FX: on / amount / hotkeys
     {
         auto* dk = m->createNewChildElement ("Duck");
         dk->setAttribute ("on", duck.on.load());
@@ -1482,6 +1494,8 @@ bool Engine::loadFrom (const juce::XmlElement& root)
         monitorChosen = m->getBoolAttribute ("monitorChosen", false);
         monitorMode = monitorChosen ? juce::jlimit (0, 2, m->getIntAttribute ("monitor", 0)) : 0;
         micHearDb = (float) juce::jlimit (-24.0, 24.0, m->getDoubleAttribute ("micHearDb", 0.0));
+        if (auto* q = m->getChildByName ("QuickFx")) quick.fromXml (q, true);
+        else quick.allOff();   // older sessions / imports: no QUICK FX
         if (auto* dk = m->getChildByName ("Duck"))
         {
             duck.on = dk->getBoolAttribute ("on", false);
@@ -1556,6 +1570,8 @@ Engine::Latency Engine::latency()
     double fx = 0;
     for (int i = 0; i < micChain.size(); ++i)
         if (auto s = micChain.get (i)) if (s->enabled.load() && s->proc != nullptr) fx += s->proc->getLatencySamples();
+    const double quickLat = quickMic.pitchLatencySamples();   // QUICK FX PITCH (12 / 22 ms) while it's on
+    fx += quickLat;
     double inLat = mainInputLatency(), outLat = mainOutputLatency();
     // drivers that report nothing (or nonsense): assume about a buffer each way and say it's an estimate
     L.estimated = deviceManager.getCurrentAudioDevice() != nullptr && latencyLooksOdd ((int) inLat, (int) outLat, sr);
@@ -1566,7 +1582,7 @@ Engine::Latency Engine::latency()
     L.micToB1 = (asioActive.load() ? bridged (BusB1) : direct) * 1000.0 / sr;
     {
         // the A1 monitor may skip the lookahead (zero-latency FX) or the whole chain (dry)
-        const double fxA1 = monitorMode.load() != 0 ? 0.0 : fx;
+        const double fxA1 = monitorMode.load() == 0 ? fx : monitorMode.load() == 1 ? quickLat : 0.0;
         const double directA1 = inLat + bs + outLat + fxA1;
         const int t = fifoTarget (BusA1);
         L.micToA1 = (asioActive.load() ? directA1 : (t > 0 ? inLat + bs + t + bs + fxA1 : directA1)) * 1000.0 / sr;
@@ -1581,5 +1597,6 @@ Engine::Latency Engine::latency()
             const double ms = s->proc->getLatencySamples() * 1000.0 / sr;
             if (ms > L.worstPluginMs) { L.worstPluginMs = ms; L.worstPlugin = s->name; }
         }
+    if (quickLat * 1000.0 / sr > L.worstPluginMs) { L.worstPluginMs = quickLat * 1000.0 / sr; L.worstPlugin = "QUICK FX: PITCH"; }
     return L;
 }

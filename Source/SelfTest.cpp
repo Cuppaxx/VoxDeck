@@ -518,6 +518,7 @@ static int runFifoSpliceTest (const File& logFile)
     return okAll ? 0 : 1;
 }
 int runStemsSelfTest (const String& which, const File& logFile);   // StemsTest.cpp
+int runQuickFxTest (const File& logFile);                          // QuickFxTest.cpp
 
 // VoxDeck.exe --selftest monitor-default <log> [<session.xml to load a copy of>]
 // You hear your processed voice: a session saved with the zero-latency monitor (not picked on purpose) loads on the
@@ -588,6 +589,7 @@ int runMonitorDefaultTest (const File& logFile, const File& sessionCopy)
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "monitor-default") return runMonitorDefaultTest (logFile, logFile.getSiblingFile ("user-session-copy.xml"));
+    if (flpPath == "quickfx") return runQuickFxTest (logFile);   // QuickFxTest.cpp: QUICK FX through the mixer
     if (flpPath == "fifo-splice") return runFifoSpliceTest (logFile);
     if (flpPath == "playlist-stream") return runPlaylistStreamTest (logFile);
     if (flpPath == "playlist-tools") return runPlaylistToolsTest (logFile);
