@@ -2891,17 +2891,36 @@ void BoardComp::setRackView (bool r)
 
 void BoardComp::addFiles (const StringArray& paths)
 {
+    // A sound that already has a channel isn't added again: dragging a rack row, a playlist clip or a browser
+    // entry back onto the rack used to make a second (third...) copy of the same pad. The existing one lights up.
+    StringArray already;
+    File lastExisting;
+    int added = 0;
     for (auto& path : paths)
     {
         File f (path);
         if (! engine.soundboard.formats.findFormatForFileExtension (f.getFileExtension())) continue;
+        if (auto* existing = engine.soundboard.findByFile (f))
+        {
+            already.addIfNotAlreadyThere (existing->name);
+            lastExisting = existing->file;
+            continue;
+        }
         Pad p;
         p.name = f.getFileNameWithoutExtension();
         p.file = f;
         p.group = group.getSelectedId() > 3 ? group.getText() : String();
         engine.soundboard.addPad (p);
+        ++added;
     }
     rebuild();
+    lastSkipped = already;
+    if (! already.isEmpty())
+    {
+        setHighlightFile (lastExisting);
+        const String names = already.size() == 1 ? already[0] : String (already.size()) + " sounds";
+        if (ControlUi::toast) ControlUi::toast ((added > 0 ? "Added " + String (added) + ", skipped " : String ("Already in the rack: ")) + names, 0);
+    }
 }
 
 void BoardComp::filesDropped (const StringArray& files, int, int) { addFiles (files); }

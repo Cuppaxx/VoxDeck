@@ -307,7 +307,8 @@ public:
     void padMenu (int uid);
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
     void filesDropped (const juce::StringArray&, int, int) override;
-    void addFiles (const juce::StringArray&);
+    void addFiles (const juce::StringArray&);   // skips sounds that already have a pad (and lights that pad up)
+    juce::StringArray lastSkipped;              // names skipped by the last addFiles (tests)
     // drops from the browser, playlist clips and the Play Area's drag handle
     bool isInterestedInDragSource (const SourceDetails&) override;
     void itemDragEnter (const SourceDetails&) override { dropHot = true; repaint(); }

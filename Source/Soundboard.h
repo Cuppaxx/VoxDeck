@@ -69,6 +69,7 @@ public:
     int nextUid = 1;
     Pad* find (int uid);
     Pad* findByKey (const juce::String& key);
+    Pad* findByFile (const juce::File& f);   // the pad that plays this file (same path, any case), or nullptr
     void addPad (Pad p);
     void removePad (int uid);
 

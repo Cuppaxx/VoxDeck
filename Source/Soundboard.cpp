@@ -75,6 +75,15 @@ Pad* Soundboard::findByKey (const juce::String& key)
     return nullptr;
 }
 
+Pad* Soundboard::findByFile (const juce::File& f)
+{
+    if (f == juce::File()) return nullptr;
+    const auto want = f.getFullPathName().replaceCharacter ('/', '\\');
+    for (auto& p : pads)
+        if (p.file != juce::File() && p.file.getFullPathName().replaceCharacter ('/', '\\').equalsIgnoreCase (want)) return &p;
+    return nullptr;
+}
+
 static juce::String newPadKey (const std::vector<Pad>& pads)
 {
     for (;;)

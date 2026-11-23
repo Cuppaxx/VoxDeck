@@ -586,8 +586,79 @@ int runMonitorDefaultTest (const File& logFile, const File& sessionCopy)
     return fails == 0 ? 0 : 1;
 }
 
+// VoxDeck.exe --selftest rack-drop <log>
+// Dropping a sound that is already a pad onto the channel rack must not make another pad - by every route a
+// drop arrives: an in-app drag ("file:" from the browser / Play Area, "clip:" from the playlist), a Windows file
+// drop, the browser's / playlist's "Add to the Channel Rack", a different-case path, and the same file twice in
+// one drop. New sounds still get added. A real BoardComp, no audio devices.
+static int runRackDropTest (const File& logFile)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    auto dir = logFile.getParentDirectory().getChildFile ("rack-drop-test");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    auto makeWav = [&] (const String& name) -> File
+    {
+        auto f = dir.getChildFile (name);
+        std::unique_ptr<OutputStream> os (f.createOutputStream().release());
+        std::unique_ptr<AudioFormatWriter> w (WavAudioFormat().createWriterFor (os.get(), 48000.0, 1, 16, {}, 0));
+        if (w == nullptr) return {};
+        os.release();
+        AudioBuffer<float> b (1, 4800);
+        for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, 0.2f * (float) std::sin (i * 0.07));
+        w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        return f;
+    };
+    const auto a = makeWav ("Air Horn.wav"), b = makeWav ("Bruh.wav"), c = makeWav ("Vine Boom.wav");
+    if (! a.existsAsFile() || ! b.existsAsFile() || ! c.existsAsFile()) { out ("could not write the test files"); return 1; }
+    {
+        Engine engine;
+        auto& sb = engine.soundboard;
+        sb.pads.clear();
+        BoardComp board (engine);
+        board.setSize (900, 500);
+        auto count = [&] (const File& f) { int n = 0; for (auto& p : sb.pads) if (p.file == f) ++n; return n; };
+        auto dropDesc = [&] (const String& desc)
+        {
+            DragAndDropTarget::SourceDetails d (var (desc), nullptr, { 50, 50 });
+            board.itemDropped (d);
+        };
+
+        board.addFiles ({ a.getFullPathName(), b.getFullPathName() });
+        check (sb.pads.size() == 2 && count (a) == 1 && count (b) == 1, "two new sounds -> two pads (have " + String ((int) sb.pads.size()) + ")");
+
+        dropDesc ("file:" + a.getFullPathName());
+        check (count (a) == 1, "drag a sound that's already a pad onto the rack: still one pad");
+        check (board.lastSkipped.contains ("Air Horn"), "...and it says it's already there");
+        dropDesc ("clip:7|" + b.getFullPathName());
+        check (count (b) == 1, "drag a playlist clip of an existing pad onto the rack: still one pad");
+        board.filesDropped ({ a.getFullPathName() }, 10, 10);
+        check (count (a) == 1, "Windows file drop of an existing sound: still one pad");
+        board.addFiles ({ a.getFullPathName().toUpperCase() });
+        check (sb.pads.size() == 2, "same file, different capitals: still no copy");
+        board.addFiles ({ a.getFullPathName().replaceCharacter ('\\', '/') });
+        check (sb.pads.size() == 2, "same file with forward slashes: still no copy");
+
+        board.addFiles ({ c.getFullPathName(), c.getFullPathName(), a.getFullPathName() });
+        check (count (c) == 1 && count (a) == 1 && sb.pads.size() == 3, "one drop with a new sound twice + an old one: the new one added once, nothing else");
+        check (board.lastSkipped.size() == 2, "...the repeat and the old one are reported as skipped");
+
+        dropDesc ("file:" + c.getFullPathName());
+        dropDesc ("file:" + c.getFullPathName());
+        dropDesc ("file:" + c.getFullPathName());
+        check (sb.pads.size() == 3, "drag the same sound in three times: still 3 pads");
+    }
+    dir.deleteRecursively();
+    out (fails == 0 ? "RACK DROP: ALL OK" : "RACK DROP: FAIL");
+    return fails == 0 ? 0 : 1;
+}
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
+    if (flpPath == "rack-drop") return runRackDropTest (logFile);
     if (flpPath == "monitor-default") return runMonitorDefaultTest (logFile, logFile.getSiblingFile ("user-session-copy.xml"));
     if (flpPath == "quickfx") return runQuickFxTest (logFile);   // QuickFxTest.cpp: QUICK FX through the mixer
     if (flpPath == "fifo-splice") return runFifoSpliceTest (logFile);
