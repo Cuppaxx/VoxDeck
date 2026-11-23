@@ -35,7 +35,7 @@ $src = Join-Path $env:TEMP 'voxdeck-src'
 Remove-Item $src -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $src | Out-Null
 Copy-Item (Join-Path $root 'Source') (Join-Path $src 'Source') -Recurse
-foreach ($f in 'CMakeLists.txt', 'build.bat', 'README.md') { if (Test-Path (Join-Path $root $f)) { Copy-Item (Join-Path $root $f) $src } }
+foreach ($f in 'CMakeLists.txt', 'build.bat', 'README.md', 'LICENSE') { if (Test-Path (Join-Path $root $f)) { Copy-Item (Join-Path $root $f) $src } }
 New-Item -ItemType Directory -Force (Join-Path $src 'libs') | Out-Null
 Copy-Item (Join-Path $root 'libs\FST') (Join-Path $src 'libs\FST') -Recurse
 Copy-Item (Join-Path $root 'libs\vst2compat') (Join-Path $src 'libs\vst2compat') -Recurse
@@ -45,7 +45,10 @@ if (Test-Path (Join-Path $root 'libs\onnxruntime')) { Copy-Item (Join-Path $root
 # what the build needs besides the code: icons, the easter egg, the mic starter presets, the Stream Deck plugin, docs
 foreach ($d in 'Resources', 'docs', 'integrations') { if (Test-Path (Join-Path $root $d)) { Copy-Item (Join-Path $root $d) (Join-Path $src $d) -Recurse } }
 @"
-VoxDeck - (c) Cuppax. Licences of what's inside:
+VoxDeck - (c) Cuppax. VoxDeck itself is free software under the GNU Affero General Public License v3 (LICENSE).
+Source: https://github.com/Cuppaxx/VoxDeck
+
+Licences of what's inside:
 
 - JUCE 8 (Raw Material Software): AGPLv3 or the commercial JUCE 8 licence. Not bundled here:
   git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git libs/JUCE

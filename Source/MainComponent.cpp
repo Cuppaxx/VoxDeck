@@ -4618,7 +4618,8 @@ namespace
                               "ASIO support through the Steinberg ASIO SDK.\n\n"
                               "Thanks to everyone who tested early builds live on Discord.\n");
             else if (i == 1)
-                text.setText ("VoxDeck - (c) Cuppax. All rights reserved for VoxDeck's own code and artwork.\n\n"
+                text.setText ("VoxDeck - (c) Cuppax. Free software under the GNU Affero General Public License v3.\n"
+                              "  Source code and licence: https://github.com/Cuppaxx/VoxDeck (LICENSE)\n\n"
                               "Third-party components\n\n"
                               "JUCE 8 (Raw Material Software)\n"
                               "  Used under the AGPLv3 or the JUCE 8 licence. https://juce.com/legal/juce-8-licence/\n\n"

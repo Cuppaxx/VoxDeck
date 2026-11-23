@@ -6,6 +6,7 @@
   <a href="https://github.com/Cuppaxx/VoxDeck/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Cuppaxx/VoxDeck?style=for-the-badge&label=download&color=2bb5a3&labelColor=1f2227"></a>
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-3a4252?style=for-the-badge&logo=windows&logoColor=white&labelColor=1f2227">
   <img alt="C++17 / JUCE 8" src="https://img.shields.io/badge/C%2B%2B17-JUCE%208-c96a3d?style=for-the-badge&logo=cplusplus&logoColor=white&labelColor=1f2227">
+  <a href="LICENSE"><img alt="License: AGPL v3" src="https://img.shields.io/badge/license-AGPL--3.0-6b5b95?style=for-the-badge&labelColor=1f2227"></a>
   <img alt="VST2 / VST3 / ASIO" src="https://img.shields.io/badge/VST2%20%C2%B7%20VST3%20%C2%B7%20ASIO-f2a33a?style=for-the-badge&labelColor=1f2227">
 </p>
 
@@ -162,7 +163,7 @@ powershell -ExecutionPolicy Bypass -File installer\publish_release.ps1 -Notes "-
 
 <img src="docs/media/about.png" alt="VoxDeck About box" width="320" align="right">
 
-Designed and developed by **Cuppax**.
+Designed and developed by **Cuppax**. VoxDeck is free software under the [GNU Affero General Public License v3](LICENSE): you can use, study, change and share it. If you share a modified version, including running it as a service, you must share its source under the same licence.
 
 Built with [JUCE](https://juce.com) (AGPLv3 / commercial). It also uses:
 - the Steinberg ASIO SDK (GPLv3 / Steinberg licence);

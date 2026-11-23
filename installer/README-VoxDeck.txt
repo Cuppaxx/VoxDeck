@@ -96,7 +96,8 @@ TIPS
   it isn't code-signed: More info > Run anyway.
 - Uninstall: Windows Settings > Apps > VoxDeck.
 
-VoxDeck is built with JUCE (AGPLv3), the FST VST2 headers (GPLv3), the
+VoxDeck is free software under the GNU AGPL v3
+(https://github.com/Cuppaxx/VoxDeck). It is built with JUCE (AGPLv3), the FST VST2 headers (GPLv3), the
 Steinberg ASIO SDK (GPLv3) and RNNoise (BSD). Its source code is included next
 to the program as VoxDeck-source.zip (see LICENSES.txt inside).
 The stem separator runs on Microsoft ONNX Runtime 1.30.0 (MIT: onnxruntime.dll,
