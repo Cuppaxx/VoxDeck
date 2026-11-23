@@ -7,6 +7,7 @@
 #include "FlUi.h"
 #include "MicPresets.h"
 #include "ExtrasUi.h"
+#include "QuickFxUi.h"
 #include "ControlUi.h"
 #include "SetupWizard.h"
 
@@ -104,6 +105,7 @@ private:
     juce::TextButton mute { "MUTE" }, fx { "FX" }, voice { "VOICE" };
     // MIC only: YOU IN HEADPHONES level (the A1 copy of your voice): a small bar that fills from 0 dB, drawn here
     struct HearBar : juce::Slider { void paint (juce::Graphics&) override; } hear;
+    std::unique_ptr<QuickFxLight> quickLight;   // MIC only: lit while any QUICK FX is on
     juce::TextButton route[NumBuses];
 };
 
@@ -161,7 +163,7 @@ private:
     void showDriverMenu();
     void showBufferMenu();
     SourceButton a1, a2, driver, buffer;
-    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" }, duck { "DUCK" }, apps { "APPS" }, clipBtn { "CLIP" }, scenesBtn { "SCENES" };
+    juce::TextButton micMute { "MIC MUTE" }, stopAll { "STOP ALL" }, sound { "SOUND" }, duck { "DUCK" }, apps { "APPS" }, clipBtn { "CLIP" }, scenesBtn { "SCENES" }, quickBtn { "QUICK FX" };
     bool micPulse = false; juce::uint32 clipFlashUntil = 0;
 public:
     std::function<void()> onSoundSettings;

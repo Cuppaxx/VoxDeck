@@ -1,7 +1,7 @@
 # VoxDeck for Stream Deck
 
 Keys for the [Elgato Stream Deck](https://www.elgato.com/stream-deck) that control VoxDeck: **Play pad** (pick from your sounds, lights up while it plays),
-**Stop all sounds**, **Mic mute** (live green / muted red, follows VoxDeck), **Push-to-talk** (hold), **Toggle bus route** (e.g. game -> B1), **Scene recall**, **Panic**.
+**Stop all sounds**, **Mic mute** (live green / muted red, follows VoxDeck), **Push-to-talk** (hold), **Toggle bus route** (e.g. game -> B1), **Scene recall**, **Quick FX** (echo / reverb / pitch / pan / behind on-off, or all off), **Panic**.
 
 It is plain JavaScript (the Stream Deck SDK's HTML flavour, no build step) and talks to VoxDeck over a local WebSocket that only listens on `127.0.0.1`.
 Needs Stream Deck software 6.4 or newer on Windows 10+.
@@ -39,6 +39,7 @@ The token stops other programs and web pages from controlling VoxDeck. Anybody w
 | Push-to-talk | hold to talk. The first press switches VoxDeck's PTT mode on (mic closed unless a PTT key is held). Or choose *Hold to mute* | lit while held |
 | Toggle bus route | sends a strip to a bus (or takes it off) | amber = routed |
 | Scene recall | recalls a scene (needs a VoxDeck build with scenes) | |
+| Quick FX | switches one QUICK FX on your voice on / off (pick ECHO, REVERB, PITCH, PAN, BEHIND), or ALL OFF | lit = that effect is on (ALL OFF: any is on) |
 | Panic | stops every sound, mutes the mic. Optionally "hold 1 second" | |
 
 When VoxDeck isn't running (or remote control is off) keys flash the alert triangle when pressed, and the plugin keeps retrying in the background.

@@ -55,6 +55,7 @@ std::unique_ptr<juce::XmlElement> SceneManager::capture() const
         m->setAttribute ("slots", flags);
         m->setAttribute ("slotNames", names.joinIntoString ("|"));
     }
+    x->addChildElement (engine.quick.toXml (false).release());   // QUICK FX: which are on, and their amounts
     return x;
 }
 
@@ -180,6 +181,7 @@ void SceneManager::applyNow (const juce::XmlElement& s, bool fadeFaders)
             }
         if (engine.micChain.onChange) engine.micChain.onChange();
     }
+    if (auto* q = s.getChildByName ("QuickFx")) engine.quick.fromXml (q, false);   // scenes saved before QUICK FX leave it alone
     if (setBoardFilter) setBoardFilter (s.getStringAttribute ("board"));
 
     if (fadeFaders && fadeMs > 0.0)
@@ -235,6 +237,8 @@ void SceneManager::ensureStarters()
     startersMade = true;
     if (! scenes.empty()) return;
     const auto base = capture();
+    if (auto* q = base->getChildByName ("QuickFx"))   // the starters are plain voice: no QUICK FX
+        for (int f = 0; f < QuickFx::NumEffects; ++f) q->setAttribute (QuickFx::key (f), false);
     auto setRoute = [] (juce::XmlElement& st, int strip, int bus, bool on)
     {
         for (auto* e : st.getChildWithTagNameIterator ("Strip"))

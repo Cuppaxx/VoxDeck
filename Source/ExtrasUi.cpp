@@ -297,7 +297,7 @@ ScenesPanel::ScenesPanel (Engine& e, std::function<void()> ch) : engine (e), cha
     hint.setFont (Style::font (11.0f));
     hint.setColour (Label::textColourId, Theme::dim);
     hint.setJustificationType (Justification::topLeft);
-    hint.setText ("A scene remembers the strip faders and bus keys, mutes, bus faders, monitor mode, AUTO-DUCK, the mic voice preset / chain on-off, AUTO-LEVEL and the soundboard group. "
+    hint.setText ("A scene remembers the strip faders and bus keys, mutes, bus faders, monitor mode, AUTO-DUCK, the mic voice preset / chain on-off, QUICK FX, AUTO-LEVEL and the soundboard group. "
                   "Recalling crossfades the faders.", dontSendNotification);
     addAndMakeVisible (hint);
     rebuild();

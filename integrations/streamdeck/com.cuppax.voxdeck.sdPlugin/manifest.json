@@ -3,7 +3,7 @@
   "Name": "VoxDeck",
   "Version": "1.0.0.0",
   "Author": "Cuppax",
-  "Description": "Control VoxDeck from your Stream Deck: play sound pads, mute your mic, push-to-talk, route strips to buses, recall scenes, and panic.",
+  "Description": "Control VoxDeck from your Stream Deck: play sound pads, mute your mic, push-to-talk, route strips to buses, recall scenes, switch QUICK FX, and panic.",
   "Category": "VoxDeck",
   "CategoryIcon": "images/category",
   "Icon": "images/plugin",
@@ -76,6 +76,18 @@
       "Tooltip": "Recalls a VoxDeck scene (needs a VoxDeck version with scenes).",
       "Controllers": [ "Keypad" ],
       "States": [ { "Image": "images/keys/scene", "TitleAlignment": "bottom", "FontSize": 11, "FontStyle": "Bold" } ]
+    },
+    {
+      "Name": "Quick FX",
+      "UUID": "com.cuppax.voxdeck.quickfx",
+      "Icon": "images/actions/route",
+      "Tooltip": "Switches a QUICK FX on your voice on / off (echo, reverb, pitch, pan, behind), or all of them off. Lit while it is on.",
+      "Controllers": [ "Keypad" ],
+      "DisableAutomaticStates": true,
+      "States": [
+        { "Image": "images/keys/route-off", "TitleAlignment": "middle", "FontSize": 12, "FontStyle": "Bold" },
+        { "Image": "images/keys/route-on", "TitleAlignment": "middle", "FontSize": 12, "FontStyle": "Bold" }
+      ]
     },
     {
       "Name": "Panic",

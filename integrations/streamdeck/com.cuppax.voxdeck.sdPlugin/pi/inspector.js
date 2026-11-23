@@ -39,6 +39,7 @@ function applySettings() {
   if (settings.bus) $('busSel').value = settings.bus;
   $('pttMode').value = settings.mode || 'talk';
   $('panicHold').checked = !!settings.hold;
+  $('fxSel').value = settings.fx || 'echo';
   fillSelect($('padSel'), padOptions, settings.padId);
   fillSelect($('sceneSel'), sceneOptions, settings.sceneId);
 }
@@ -93,5 +94,6 @@ $('stripSel').onchange = () => { settings.strip = $('stripSel').value; saveSetti
 $('busSel').onchange = () => { settings.bus = $('busSel').value; saveSettings(); };
 $('pttMode').onchange = () => { settings.mode = $('pttMode').value; saveSettings(); };
 $('panicHold').onchange = () => { settings.hold = $('panicHold').checked; saveSettings(); };
+$('fxSel').onchange = () => { settings.fx = $('fxSel').value; saveSettings(); };
 // route keys need a value even if the user never touches the pickers
-setTimeout(() => { if (action === 'route' && (!settings.strip || !settings.bus)) { settings.strip = settings.strip || $('stripSel').value; settings.bus = settings.bus || $('busSel').value; saveSettings(); } }, 600);
+setTimeout(() => { if (action === 'route' && (!settings.strip || !settings.bus)) { settings.strip = settings.strip || $('stripSel').value; settings.bus = settings.bus || $('busSel').value; saveSettings(); } if (action === 'quickfx' && !settings.fx) { settings.fx = $('fxSel').value; saveSettings(); } }, 600);

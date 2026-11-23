@@ -88,6 +88,7 @@ private:
     Smooth len[lines], wetS, dryS;
     Svf hp; SvfState hpSt[2]; float lastHp = -1.0f;
     float ls[lines] {}, lc[lines] {};   // per-line LFO phasors (sin, cos), rotated each sample
+    float gkPrev[lines] {}; bool gkFresh = true;   // last block's loop gains: a DECAY change glides across the block (no zipper)
     float lastSizeKey = -1.0f;
 
     static constexpr float baseMs[lines] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.3f, 59.9f, 67.1f, 73.1f };
@@ -119,6 +120,7 @@ private:
         for (auto& c : ap) for (auto& a : c) a.d.clear();
         std::fill (std::begin (lp), std::end (lp), 0.0f);
         hpSt[0].reset(); hpSt[1].reset();
+        gkFresh = true;
     }
 
     void process (float* const* ch, int numCh, int n) override
@@ -156,6 +158,9 @@ private:
             if (mag < 0.5f) { ls[k] = std::sin (k * 0.9f); lc[k] = std::cos (k * 0.9f); }
             else { ls[k] /= mag; lc[k] /= mag; }
         }
+        if (gkFresh) { std::copy (gk, gk + lines, gkPrev); gkFresh = false; }
+        float gkStep[lines];
+        for (int k = 0; k < lines; ++k) gkStep[k] = (gk[k] - gkPrev[k]) / (float) jmax (1, n);
         float wetPk = 0.0f;
         for (int i = 0; i < n; ++i)
         {
@@ -172,7 +177,8 @@ private:
                 lc[k] = lc[k] * rcos[k] - s0 * rs[k];
                 float v = fdn[k].linear (jmax (1.0f, L + depth * ls[k]));
                 lp[k] = v + (lp[k] - v) * dampC;
-                v = lp[k] * gk[k];
+                gkPrev[k] += gkStep[k];
+                v = lp[k] * gkPrev[k];
                 o[k] = v; sum += v;
             }
             const float hh = sum * (2.0f / lines);   // Householder reflection: energy-preserving mix
@@ -192,6 +198,7 @@ private:
             if (numCh > 1) { ch[0][i] = xl * d + yl * wv; ch[1][i] = xr * d + yr * wv; }
             else ch[0][i] = xl * d + 0.5f * (yl + yr) * wv;
         }
+        std::copy (gk, gk + lines, gkPrev);
         if (wetPk > wetLevel.load()) wetLevel.store (wetPk);
     }
 };
@@ -249,6 +256,7 @@ private:
     Svf hp, lp; SvfState hpSt[2], lpSt[2]; float lastHp = -1, lastLp = -1;
     float duckEnv = 0.0f;
     double wowPh = 0.0;
+    float fPrev = -1.0f;   // last block's feedback: a FEEDBACK change glides across the block (no zipper)
 
     void prepare() override
     {
@@ -260,7 +268,7 @@ private:
         lastHp = lastLp = -1;
         onReset();
     }
-    void onReset() override { for (auto& d : dl) d.clear(); for (auto& s : hpSt) s.reset(); for (auto& s : lpSt) s.reset(); duckEnv = 0.0f; }
+    void onReset() override { for (auto& d : dl) d.clear(); for (auto& s : hpSt) s.reset(); for (auto& s : lpSt) s.reset(); duckEnv = 0.0f; fPrev = -1.0f; }
 
     void process (float* const* ch, int numCh, int n) override
     {
@@ -272,7 +280,10 @@ private:
         const float maxD = (float) dl[0].mask - 8.0f;
         dt[0].target = jlimit (2.0f, maxD, base * (1.0f - sp));
         dt[1].target = jlimit (2.0f, maxD, base * (1.0f + sp));
-        const float f = jmin (0.98f, fb->load() * 0.01f * 1.02f);
+        const float fTarget = jmin (0.98f, fb->load() * 0.01f * 1.02f);
+        if (fPrev < 0.0f) fPrev = fTarget;
+        const float fStep = (fTarget - fPrev) / (float) jmax (1, n);
+        float f = fPrev;
         const float dr = drive->load() * 0.01f;
         const float k = 1.0f + dr * 4.0f;
         const float wowDepth = wow->load() * 0.01f * (float) (sampleRate * 0.0025);
@@ -285,6 +296,7 @@ private:
         for (int i = 0; i < n; ++i)
         {
             const float xl = ch[0][i], xr = numCh > 1 ? ch[1][i] : xl;
+            f += fStep;
             wowPh += wowInc; if (wowPh > MathConstants<double>::twoPi) wowPh -= MathConstants<double>::twoPi;
             const float wv = wowDepth * (float) (std::sin (wowPh) + 0.3 * std::sin (wowPh * 3.7 + 1.0));
             const float d0 = dt[0].next() + wv, d1 = dt[1].next() + wv;
@@ -310,6 +322,7 @@ private:
             if (numCh > 1) { ch[0][i] = xl * d + ol * w; ch[1][i] = xr * d + orr * w; }
             else ch[0][i] = xl * d + 0.5f * (ol + orr) * w;
         }
+        fPrev = fTarget;
         if (wetPk > wetLevel.load()) wetLevel.store (wetPk);
     }
 };

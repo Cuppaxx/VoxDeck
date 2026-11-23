@@ -8,7 +8,7 @@
 class Engine;
 
 // SCENES / PROFILES: a named snapshot of how the mixer is set up - all strip bus keys and faders, mutes, bus faders,
-// the monitor mode, AUTO-DUCK, the mic voice preset / chain on-off state, AUTO-LEVEL, and which group the soundboard shows.
+// the monitor mode, AUTO-DUCK, the mic voice preset / chain on-off state, QUICK FX (on / amount), AUTO-LEVEL, and which group the soundboard shows.
 // Recalling one crossfades the faders (no clicks), applies the rest, and can have its own global hotkey.
 // Stored in session.xml (<Scenes>), so it travels with a .voxdeck export.
 struct Scene

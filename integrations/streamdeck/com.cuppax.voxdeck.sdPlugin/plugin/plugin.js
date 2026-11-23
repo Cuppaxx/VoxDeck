@@ -1,10 +1,11 @@
 /* VoxDeck Stream Deck plugin (Elgato SDK, HTML flavour: plain JavaScript, no build step).
  * Talks to VoxDeck's local control API (WebSocket on 127.0.0.1) - see ../shared/voxdeck-api.js.
  *
- * Actions (manifest UUID suffix):  pad, stopall, micmute, ptt, route, scene, panic
+ * Actions (manifest UUID suffix):  pad, stopall, micmute, ptt, route, scene, quickfx, panic
  * Settings per key (set in the property inspector):
  *   pad:   { padId }                    route: { strip, bus }          scene: { sceneId }
  *   ptt:   { mode: 'talk' | 'mute' }    panic: { hold: true | false }
+ *   quickfx: { fx: 'echo' | 'reverb' | 'pitch' | 'pan' | 'behind' | 'alloff' }
  * Global settings (shared by all keys):  { port, token }
  */
 'use strict';
@@ -65,6 +66,7 @@ function actionIdFor(k) {
     case 'ptt': return s.mode === 'mute' ? 'mic.ptm' : 'mic.ptt';
     case 'route': return s.strip && s.bus ? 'strip.' + s.strip + '.route.' + s.bus : null;
     case 'scene': return s.sceneId || null;
+    case 'quickfx': return s.fx === 'alloff' ? 'mic.quick.alloff' : 'mic.quick.' + (s.fx || 'echo');
     case 'panic': return 'panic';
   }
   return null;
@@ -82,6 +84,7 @@ function refreshKey(ctx) {
   const a = k.action.slice(UUID.length), id = actionIdFor(k);
   if (a === 'pad') setTitle(ctx, k.settings.padName || '');
   if (a === 'scene') setTitle(ctx, k.settings.sceneName || '');
+  if (a === 'quickfx') setTitle(ctx, (k.settings.fx === 'alloff' ? 'FX OFF' : (k.settings.fx || 'echo').toUpperCase()));
   if (id && id in vd.cache) setState(ctx, stateFor(a, vd.cache[id]));
 }
 
@@ -91,6 +94,7 @@ function stateFor(a, v) {
   if (a === 'ptt') return on ? 1 : 0;          // 1 = talking
   if (a === 'route') return on ? 1 : 0;
   if (a === 'pad') return on ? 1 : 0;          // 1 = playing
+  if (a === 'quickfx') return on ? 1 : 0;      // 1 = that effect is on (ALL OFF: any is on)
   return 0;
 }
 
