@@ -57,7 +57,7 @@ try {
     $key = $UninstKey
     New-Item -Path $key -Force | Out-Null
     $props = @{
-        DisplayName = 'VoxDeck'; DisplayVersion = '1.1.0'; Publisher = 'Cuppax'
+        DisplayName = 'VoxDeck'; DisplayVersion = '1.2.0'; Publisher = 'Cuppax'
         InstallLocation = $dest; DisplayIcon = (Join-Path $dest 'VoxDeck.exe')
         UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $dest 'uninstall.ps1')`""
     }

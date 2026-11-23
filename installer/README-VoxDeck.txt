@@ -42,6 +42,26 @@ MIC EFFECTS
 - IMPORT FL PROJECT / PRESETS: your FL chain and sounds. FL's own plugins come
   in as "needs FL Studio" slots that keep their settings.
 
+PLAYLIST (ARRANGE, F5)
+- Drag songs or sounds onto the tracks. Click or drag the ruler to move the
+  playhead; Shift+drag the ruler to loop a part (double-click: loop the song).
+- Tools (top of the playlist): Select E, Pencil P, Paint B, Slice C, Delete D,
+  Mute T, Slip S, Zoom Z. Ctrl+Z undoes any of them.
+- Hide / swap / stack the playlist and the channel rack with the small keys in
+  their headers.
+- MASHUP: select 2 clips, right-click > Mashup these 2. It finds each song's BPM
+  (or type your own), stretches both to one tempo and lines up the beats.
+- STEMS: right-click a clip or a song in the browser > Separate stems. Splits it
+  into drums, bass, other and vocals on your PC (an AI model, downloaded once
+  after you agree; the first split takes a moment and a lot of RAM).
+
+HEARING YOURSELF
+- Your headphones hear your mic through the whole effect chain, like Discord.
+- The YOU bar on the MIC strip sets how loud YOU hear yourself; Discord and the
+  game don't change.
+- Plugins that add delay (lookahead) also add that delay to what you hear. LOW
+  LAT switches lookahead off where a plugin allows it.
+
 MORE
 - CLIP (Ctrl+Shift+C): saves the last 30/60/120 s of you + your friends.
 - SCENES: whole-mixer snapshots. DUCK: music gets quieter while you talk.

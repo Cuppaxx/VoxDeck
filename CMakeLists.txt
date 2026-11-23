@@ -16,7 +16,7 @@ function(voxdeck_add_bridge target)
         COMPANY_NAME "VoxDeck"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-256.png"
         ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-32.png"
-        VERSION 1.1.0)
+        VERSION 1.2.0)
     juce_generate_juce_header(${target})
     target_sources(${target} PRIVATE Source/BridgeHelper.cpp)
     target_include_directories(${target} PRIVATE Source libs/vst2compat libs/FST)
@@ -48,7 +48,7 @@ juce_add_gui_app(VoxDeck
     COMPANY_NAME "VoxDeck"
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-256.png"
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-32.png"
-    VERSION 1.1.0)
+    VERSION 1.2.0)
 
 juce_generate_juce_header(VoxDeck)
 
