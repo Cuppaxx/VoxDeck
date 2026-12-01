@@ -28,14 +28,16 @@
   <img src="docs/media/showcase.png" alt="VoxDeck with the VX EQ, VX Comp and QUICK FX windows open" width="100%">
 </p>
 
+<p align="center"><sub>Screenshots show a demo session: the spectrum, loudness and latency numbers are sample values, not measurements.</sub></p>
+
 ## Why VoxDeck
 
 Running Voicemeeter and FL Studio side by side just to sound good on Discord means two apps fighting over your devices, two sets of latency and a lot of RAM. VoxDeck does both jobs in one window:
 
 - **Route like Voicemeeter.** Hardware and virtual inputs, four buses (**A1 / A2** = what you hear, **B1** = your Discord mic, **B2** = a clean mic for games and the browser), click-to-route keys, mute, and per-app capture with no virtual device needed.
-- **Sound like your FL chain.** VoxDeck imports your FL Studio project: the same VST / VST3 plugins with their exact settings, the same mixer levels, and every sample as a soundboard pad.
-- **Play like a DAW.** A playlist, channel rack, Play Area keyboard, recording, CLIP THAT (save the last 60 s), stem separation and a mashup tool.
-- **Stay live-safe.** Plugins are scanned out of process, crashes come back in safe mode, and there's no mono folding, no surprise downloads and no pops while you game.
+- **Sound like your FL chain.** VoxDeck imports your FL Studio project: the VST / VST3 plugins on your mixer inserts with their saved settings, the mixer levels, and your sample channels as soundboard pads. FL's own plugins can't run outside FL, so they [come in as placeholders](docs/fl-native-plugins.md).
+- **Play like a DAW.** A playlist, channel rack, Play Area keyboard, recording, CLIP THAT (save the last 30, 60 or 120 s), stem separation and a mashup tool.
+- **Stay live-safe.** Plugins are scanned out of process. If VoxDeck crashes while loading, the next start holds your plugins back so you can switch them on one at a time. Nothing is downloaded without your OK. If you hear pops while gaming, *Gaming / safe* trades some delay for a bigger buffer.
 
 ## Features
 
@@ -64,7 +66,7 @@ Running Voicemeeter and FL Studio side by side just to sound good on Discord mea
 
 ### VX effects: built in, no plugins needed
 
-Twelve effects made for live voice, each with live displays, factory presets and A/B compare. All are zero-latency except Denoise, Voice and Tune.
+Twelve effects made for live voice, each with live displays, factory presets and A/B compare. Most add no latency. The exceptions: Denoise (30 ms), Voice and Tune (22 ms, or 12 ms in low-latency mode), and Limit and Saturate when you switch on lookahead / true peak or oversampling.
 
 <table>
   <tr>
@@ -85,7 +87,7 @@ Twelve effects made for live voice, each with live displays, factory presets and
   </tr>
 </table>
 
-Also included: **VX Denoise** (RNNoise), **VX De-Ess**, **VX Limit** (true peak) and **VX Echo**. There are **mic starter presets** for 30 popular mics, each with a 10-second calibration that sets the chain to your voice.
+Also included: **VX Denoise** (RNNoise), **VX De-Ess**, **VX Limit** (true peak) and **VX Echo**. There are **mic starter presets** for 26 mics and mic families plus 4 generic types (90 presets), with a 10-second calibration that sets the chain to your voice.
 
 ### And more
 
@@ -93,7 +95,7 @@ Also included: **VX Denoise** (RNNoise), **VX De-Ess**, **VX Limit** (true peak)
 
 - **QUICK FX:** one-tap echo, reverb, pitch, pan and "behind you" on your voice, each on its own hotkey.
 - **Scenes:** save the whole mixer and recall it with a crossfade (Gaming, Streaming, Music session...).
-- **CLIP THAT:** a hotkey saves the last 60 seconds of what Discord heard.
+- **CLIP THAT:** a hotkey saves the last 30, 60 or 120 seconds of you and your friends (B1 + your Discord strip).
 - **Recording:** the mic (with FX), sounds, both, or everything Discord hears, plus a metronome with count-in.
 - **Stem separator:** split a song into drums, bass, other and vocals with HT-Demucs, on your own PC. The model is downloaded only when you agree.
 - **App volumes:** the Windows volume mixer in a panel, with per-app pins.
@@ -109,8 +111,8 @@ Also included: **VX Denoise** (RNNoise), **VX De-Ess**, **VX Limit** (true peak)
 
 1. **Download** [`VoxDeck-Setup.exe`](https://github.com/Cuppaxx/VoxDeck/releases/latest) and run it. It installs per user and needs no admin.
    VoxDeck isn't code-signed yet, so Windows may say *"Windows protected your PC"*. Click **More info > Run anyway**.
-2. **Install [VB-CABLE](https://vb-audio.com/Cable/)** (free) if you don't have it. It becomes your Discord mic. The setup wizard can open the download for you.
-3. **Start VoxDeck.** The wizard picks your mic, your headphones (A1) and **B1 = CABLE Input**. If you use FL Studio, it also imports your newest FL project: mic chain, sounds chain and samples.
+2. **Install [VB-CABLE](https://vb-audio.com/Cable/)** (free) if you don't have it. It becomes your Discord mic. The setup wizard can download and install it for you, only if you agree.
+3. **Start VoxDeck.** The wizard picks your mic, your headphones (A1) and **B1 = CABLE Input**. It can also import an FL Studio project (mic chain, sounds chain and samples): it looks for an `FL SETTINGS*.flp`, or you pick any .flp.
 4. **In Discord** (or OBS, or anything else), set the microphone to **CABLE Output (VB-Audio Virtual Cable)**.
 5. *Optional:* for a clean game or browser mic, set **B2** to *Speakers (Steam Streaming Microphone)* and pick *Microphone (Steam Streaming Microphone)* in the game. Set both sides to 2 channels, 48000 Hz in Windows Sound settings.
 
