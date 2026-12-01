@@ -42,6 +42,10 @@ namespace Updater
     // this copy runs from a source checkout (CMakeLists.txt next to it): it's updated by building, not by setup
     bool isDeveloperCopy();
 
+    // setups already installed (this version or older) and half-finished downloads in %TEMP%\VoxDeck-update are
+    // deleted (about 46 MB each). Returns how many files went. `dir` empty = the real folder (tests pass their own).
+    int cleanOldDownloads (const juce::File& dir = {});
+
     // the check on startup, at most every few hours, on a background thread; calls back on the message thread
     void checkInBackground (std::function<void (const Release&)> onResult, int timeoutMs = 8000);
 }

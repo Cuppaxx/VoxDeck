@@ -416,6 +416,9 @@ public:
     void resized() override;
 
     void importFlp (bool askForFile);
+    // a browser file / pad / playlist clip dragged out of the window becomes a real file drag (Discord, Explorer...)
+    bool shouldDropFilesWhenDraggedExternally (const juce::DragAndDropTarget::SourceDetails&, juce::StringArray& files, bool& canMoveFiles) override;
+    static juce::File fileForDragDescription (const juce::String& desc, Soundboard&);
     void openSettings (int tab = 0);   // 0 audio devices & hotkeys, 1 MIDI & remote control
     juce::Image renderControlSettings();   // snapshots
     Engine engine;

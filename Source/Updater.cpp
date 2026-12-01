@@ -154,6 +154,22 @@ bool launchInstaller (const File& setupExe, String& err)
     return true;
 }
 
+int cleanOldDownloads (const File& dirIn)
+{
+    const auto dir = dirIn == File() ? updateDir() : dirIn;
+    if (! dir.isDirectory()) return 0;
+    int gone = 0;
+    for (const auto& e : RangedDirectoryIterator (dir, false, "VoxDeck-Setup-*", File::findFiles))
+    {
+        const auto f = e.getFile();
+        const bool partial = f.hasFileExtension (".part") && f.getLastModificationTime() < Time::getCurrentTime() - RelativeTime::hours (1);
+        const auto v = Version::parse (f.getFileNameWithoutExtension().fromFirstOccurrenceOf ("VoxDeck-Setup-", false, false));
+        const bool installed = f.hasFileExtension (".exe") && v.isValid() && ! (v > current());
+        if ((partial || installed) && f.deleteFile()) ++gone;
+    }
+    return gone;
+}
+
 bool isDeveloperCopy()
 {
     return File::getSpecialLocation (File::currentExecutableFile).getParentDirectory().getChildFile ("CMakeLists.txt").existsAsFile();

@@ -11,6 +11,8 @@
 #include "SelfTest.h"
 #include "Engine.h"
 #include "MainComponent.h"
+#include "CropUi.h"
+#include "Updater.h"
 std::size_t processPrivateBytes();   // ProcStats.cpp
 
 using namespace juce;
@@ -633,6 +635,147 @@ int runMonitorDefaultTest (const File& logFile, const File& sessionCopy)
 // drop arrives: an in-app drag ("file:" from the browser / Play Area, "clip:" from the playlist), a Windows file
 // drop, the browser's / playlist's "Add to the Channel Rack", a different-case path, and the same file twice in
 // one drop. New sounds still get added. A real BoardComp, no audio devices.
+// --selftest crop <log>: the crop writer, click-to-stop previews, drag-out file lookup, update-download cleanup.
+// Everything happens in a folder next to the log; no audio device is opened.
+static int runCropTest (const File& logFile)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    auto dir = logFile.getParentDirectory().getChildFile ("crop-test");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const double sr = 48000.0;
+    // L: 440 Hz, R: 660 Hz, 3 s at 0.5; the crop is compared sample by sample against this
+    auto sig = [&] (int c, int64 i) { return 0.5f * (float) std::sin (2.0 * MathConstants<double>::pi * (c == 0 ? 440.0 : 660.0) * (double) i / sr); };
+    auto writeSrc = [&] (const File& f, int channels, int format)
+    {
+        AudioBuffer<float> b (channels, (int) (3.0 * sr));
+        for (int c = 0; c < channels; ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, sig (c, i));
+        std::unique_ptr<OutputStream> os (f.createOutputStream().release());
+        auto w = Playlist::createWriter (os, sr, channels, format);
+        if (w == nullptr) return false;
+        return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    };
+    AudioFormatManager fm;
+    fm.registerBasicFormats();
+    const auto wav = dir.getChildFile ("Clip 2026-11-26 12-00-00.wav"), flac = dir.getChildFile ("Mic grab 2026-11-26.flac"), ogg = dir.getChildFile ("Apps grab.ogg");
+    check (writeSrc (wav, 2, Playlist::RecWav24) && writeSrc (flac, 1, Playlist::RecFlac24) && writeSrc (ogg, 2, Playlist::RecOgg), "test recordings written (WAV 24 stereo, FLAC mono, OGG)");
+
+    out ("Crop: format and name");
+    check (CropUi::formatFor (wav, fm, Playlist::RecOgg) == Playlist::RecWav24, "a 24-bit WAV is cropped to a 24-bit WAV");
+    check (CropUi::formatFor (flac, fm, Playlist::RecWav16) == Playlist::RecFlac24, "FLAC stays FLAC");
+    check (CropUi::formatFor (ogg, fm, Playlist::RecWav16) == Playlist::RecOgg, "OGG stays OGG");
+    check (CropUi::formatFor (dir.getChildFile ("song.mp3"), fm, Playlist::RecFlac24) == Playlist::RecFlac24, "an mp3 is written in the recording format (VoxDeck can't write mp3)");
+    const auto name1 = CropUi::cropName (wav, Playlist::RecWav24);
+    check (name1.getFileName() == "Clip 2026-11-26 12-00-00 (crop).wav", "name: " + name1.getFileName());
+
+    out ("Crop: what gets written");
+    {
+        const auto err = CropUi::writeCrop (fm, wav, 0.5, 2.0, name1, Playlist::RecWav24);
+        check (err.isEmpty(), "0.5 s .. 2.0 s of the WAV written" + (err.isEmpty() ? String() : ": " + err));
+        std::unique_ptr<AudioFormatReader> r (fm.createReaderFor (name1));
+        check (r != nullptr && r->numChannels == 2 && std::abs (r->lengthInSamples - (int64) (1.5 * sr)) <= 1, "stereo, 1.5 s long (" + (r ? String (r->lengthInSamples) : String ("unreadable")) + " samples)");
+        if (r != nullptr)
+        {
+            AudioBuffer<float> b (2, (int) r->lengthInSamples);
+            r->read (&b, 0, b.getNumSamples(), 0, true, true);
+            float maxErr = 0.0f;
+            for (int c = 0; c < 2; ++c) for (int i = 480; i < b.getNumSamples() - 480; ++i) maxErr = jmax (maxErr, std::abs (b.getSample (c, i) - sig (c, i + (int64) (0.5 * sr))));
+            check (maxErr < 1.0e-4f, "the middle is the original, sample for sample (max diff " + String (maxErr, 6) + ")");
+            check (std::abs (b.getSample (0, 0)) < 1.0e-4f && std::abs (b.getSample (1, b.getNumSamples() - 1)) < 1.0e-4f, "first and last samples are faded to silence (no click)");
+            const float at120 = std::abs (b.getSample (0, 120)), want120 = std::abs (sig (0, 120 + (int64) (0.5 * sr))) * 120.0f / 240.0f;
+            check (std::abs (at120 - want120) < 2.0e-3f, "a 5 ms fade-in: half level 2.5 ms in");
+        }
+        const auto name2 = CropUi::cropName (wav, Playlist::RecWav24);
+        check (name2 != name1 && name2.getParentDirectory() == wav.getParentDirectory(), "a second crop doesn't overwrite the first (" + name2.getFileName() + ")");
+        check (CropUi::cropName (name1, Playlist::RecWav24).getFileName().startsWith ("Clip 2026-11-26 12-00-00 (crop)") && ! CropUi::cropName (name1, Playlist::RecWav24).getFileName().contains ("(crop) (crop)"), "cropping a crop doesn't stack \"(crop) (crop)\"");
+    }
+    {
+        const auto dst = CropUi::cropName (flac, Playlist::RecFlac24);
+        const auto err = CropUi::writeCrop (fm, flac, 1.0, 1.25, dst, Playlist::RecFlac24);
+        std::unique_ptr<AudioFormatReader> r (fm.createReaderFor (dst));
+        check (err.isEmpty() && r != nullptr && r->numChannels == 1 && std::abs (r->lengthInSamples - 12000) <= 1, "mono FLAC: 0.25 s, still mono (" + (r ? String (r->numChannels) + " ch, " + String (r->lengthInSamples) : String ("unreadable")) + ")");
+    }
+    {
+        const auto dst = CropUi::cropName (ogg, Playlist::RecOgg);
+        const auto err = CropUi::writeCrop (fm, ogg, 0.0, 1.0, dst, Playlist::RecOgg);
+        std::unique_ptr<AudioFormatReader> r (fm.createReaderFor (dst));
+        check (err.isEmpty() && r != nullptr && std::abs ((double) r->lengthInSamples / r->sampleRate - 1.0) < 0.05, "OGG: about 1 s");
+    }
+    check (CropUi::writeCrop (fm, wav, 1.0, 1.01, dir.getChildFile ("tiny.wav"), Playlist::RecWav24).isNotEmpty() && ! dir.getChildFile ("tiny.wav").exists(), "a 10 ms selection is refused, nothing written");
+    check (CropUi::writeCrop (fm, dir.getChildFile ("missing.wav"), 0.0, 1.0, dir.getChildFile ("x.wav"), Playlist::RecWav24).isNotEmpty(), "a missing file says so");
+    check (CropUi::writeCrop (fm, wav, 2.5, 9.0, dir.getChildFile ("tail.wav"), Playlist::RecWav24).isEmpty(), "an end past the file is clamped to its end");
+
+    out ("Replace original");
+    {
+        // cropping song.mp3 writes a FLAC: a song.flac that's already there must survive
+        const auto taken = dir.getChildFile ("song.flac"), crop = dir.getChildFile ("song (crop).flac");
+        taken.replaceWithText ("someone else's file");
+        crop.replaceWithText ("the crop");
+        check (! CropUi::moveIntoPlace (crop, taken), "a name another file has isn't taken over");
+        check (taken.loadFileAsString() == "someone else's file" && crop.loadFileAsString() == "the crop", "...and both files are untouched");
+        taken.deleteFile();
+        check (CropUi::moveIntoPlace (crop, taken) && taken.loadFileAsString() == "the crop" && ! crop.exists(), "a free name is");
+        check (CropUi::canReplace (dir), "a hard disk has a Recycle Bin");
+        check (! CropUi::canReplace (File ("\\\\localhost\\share\\song.mp3")), "a network folder doesn't");
+    }
+
+    out ("Preview: click again to stop");
+    {
+        Engine engine;
+        auto& sb = engine.soundboard;
+        sb.togglePreview (wav);
+        check (sb.previewing() == wav, "first click: previewing");
+        sb.togglePreview (wav);
+        check (sb.previewing() == File(), "second click on the same file: stopped");
+        sb.togglePreview (wav);
+        sb.togglePreview (flac);
+        check (sb.previewing() == flac, "a click on another file switches to it");
+        sb.stopPreview();
+        sb.preview (wav, 1.0, 2.0);
+        check (sb.previewing() == wav && sb.previewPosition() >= 0.0 && sb.previewPosition() < 0.5, "a range preview starts at its own 0");
+        sb.stopPreview();
+        check (sb.previewPosition() < 0.0, "stopped: no position");
+
+        out ("Drag out of the window");
+        check (MainComponent::fileForDragDescription ("file:" + wav.getFullPathName(), sb) == wav, "a browser file drags out as itself");
+        check (MainComponent::fileForDragDescription ("clip:7|" + flac.getFullPathName(), sb) == flac, "a playlist clip drags out as its file");
+        check (MainComponent::fileForDragDescription ("file:" + dir.getChildFile ("gone.wav").getFullPathName(), sb) == File(), "a missing file doesn't start an external drag");
+        Pad p; p.name = "Test pad"; p.file = ogg;
+        sb.addPad (p);
+        const int uid = sb.pads.empty() ? -1 : sb.pads.back().uid;
+        check (MainComponent::fileForDragDescription ("pad:" + String (uid), sb) == ogg, "a pad drags out as its sound file");
+        check (MainComponent::fileForDragDescription ("rack:3", sb) == File(), "anything else stays an internal drag");
+
+        out ("Crop window");
+        VoxLookAndFeel lnf;
+        auto img = CropUi::render (engine, wav, 0.5, 2.0, lnf);
+        PNGImageFormat png;
+        FileOutputStream os (logFile.getSiblingFile (logFile.getFileNameWithoutExtension() + "-crop.png"));
+        if (os.openedOk()) { os.setPosition (0); os.truncate(); png.writeImageToStream (img, os); }
+        check (img.getWidth() >= 700 && img.getHeight() >= 300, "drawn (" + String (img.getWidth()) + "x" + String (img.getHeight()) + ")");
+    }
+
+    out ("Update downloads");
+    {
+        const auto ud = dir.getChildFile ("update");
+        ud.createDirectory();
+        const auto cur = Updater::current().toString();
+        auto mk = [&] (const String& n) { auto f = ud.getChildFile (n); f.replaceWithText ("x"); return f; };
+        const auto old = mk ("VoxDeck-Setup-1.0.0.exe"), same = mk ("VoxDeck-Setup-" + cur + ".exe"), newer = mk ("VoxDeck-Setup-99.0.0.exe"),
+                   freshPart = mk ("VoxDeck-Setup-99.0.0.part"), stalePart = mk ("VoxDeck-Setup-98.0.0.part"), other = mk ("notes.txt");
+        stalePart.setLastModificationTime (Time::getCurrentTime() - RelativeTime::hours (3));
+        const int n = Updater::cleanOldDownloads (ud);
+        check (n == 3 && ! old.exists() && ! same.exists() && ! stalePart.exists(), "installed setups (older and this " + cur + ") and a stale .part deleted (" + String (n) + ")");
+        check (newer.exists() && freshPart.exists() && other.exists(), "a newer setup, a download in progress and other files stay");
+    }
+    dir.deleteRecursively();
+    out (fails == 0 ? "CROP: ALL OK" : "CROP: FAIL");
+    return fails == 0 ? 0 : 1;
+}
+
 static int runRackDropTest (const File& logFile)
 {
     StringArray log;
@@ -701,6 +844,8 @@ static int runRackDropTest (const File& logFile)
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "rack-drop") return runRackDropTest (logFile);
+    if (flpPath == "crop") return runCropTest (logFile);   // crop writer, click-to-stop previews, drag-out, update cleanup
+    if (flpPath == "hotkeys") { extern int runHotkeySelfTest (const File&); return runHotkeySelfTest (logFile); }   // HotkeyTest.cpp: simulated keyboard
     if (flpPath == "update" || flpPath == "update-live") { extern int runUpdaterSelfTest (bool, const File&); return runUpdaterSelfTest (flpPath == "update-live", logFile); }
     if (flpPath == "monitor-default") return runMonitorDefaultTest (logFile, logFile.getSiblingFile ("user-session-copy.xml"));
     if (flpPath == "quickfx") return runQuickFxTest (logFile);   // QuickFxTest.cpp: QUICK FX through the mixer

@@ -139,6 +139,8 @@ The fader curve is an approximation of FL's taper (80% = 0 dB, 100% = +5.6 dB). 
   - A small bar and the dB value show on the pad.
 - **Alt + click** plays a pad at half volume, for a quick quieter take.
 - **Hotkeys are global**: they work while a game or Discord has focus.
+  - Assigning a key: Esc cancels. A key that's already held (or that Windows thinks is stuck) is ignored until you let it go.
+  - With NumLock off, or Shift held, the numpad sends arrows, End, Page Down... VoxDeck warns you when that kind of key gets assigned.
 - Search box, group filter ("Playing", "With hotkeys", "Missing"), pad size slider, STOP ALL.
 - Drag audio files onto the board to add them.
 - Settings also has hotkeys for **Mic mute** and **Stop all sounds**.
@@ -265,6 +267,12 @@ ASIO uses the Steinberg ASIO SDK 2.3.4 (`libs/asiosdk`, headers only). It is dua
   - SAVE AS PAD, and Play Area edits.
 - The Browser's **Recordings** folder lists them newest first with a tag (MIC, APPS, PAD, EDIT, SOUNDS, MIX, B1, PLAY). It also includes the older Play Area saves in Documents\VoxDeck\Lab.
 - Open folders refresh by themselves. Right-click a file or folder for **Show in Explorer**.
+- **Click** a file to preview it (only you hear it). **Click it again**, or press **Space**, to stop. Space stops a preview before it touches the playlist.
+- **Drag a file out of VoxDeck** onto Discord, a browser upload, Explorer or the desktop: it's copied there (the recording stays in Recordings). Pads and playlist clips drag out as their sound files too.
+- **Crop:** right-click a file > *Crop...*. Drag the handles (or across the wave), double-click for everything, **PLAY** or Space to hear just the selection.
+  - **SAVE AS NEW** writes `<name> (crop)` next to the original, in the same format (mp3 / m4a are written in your recording format).
+  - **REPLACE ORIGINAL** swaps the crop in and moves the original to the Recycle Bin. It's off for a file a pad or the playlist uses, and on network, USB and CD drives (they have no Recycle Bin). If the new name is already taken (cropping `song.mp3` to FLAC next to a `song.flac`), the crop keeps its `(crop)` name.
+  - Each cut gets a 5 ms fade, so it doesn't click.
 - **REC:** right-click it to pick what it records: Mic (with FX) / Sounds / Mic + Sounds / Everything Discord hears (B1) / Play Area performance.
   - It blinks while armed. While recording, the SONG POS display turns into a red **REC m:ss** clock.
 - **Metronome:** sample-accurate clicks on A1 only, with an accented downbeat. Right-click METRO to set:

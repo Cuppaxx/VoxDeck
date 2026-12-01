@@ -39,8 +39,11 @@ public:
     void trigger (int uid, float gainMul = 1.0f);   // gainMul: e.g. 0.5 for an Alt+click "quiet" play
     void release (int uid);  // for Hold mode
     void setLiveGain (int uid); // pad volume/pan changed: apply it to copies already playing
-    void preview (const juce::File&);   // browser preview: plays on its own bus (A1 only)
+    // browser preview: plays on its own bus (A1 only). startSec / endSec (> start) play just that part (the crop window).
+    void preview (const juce::File&, double startSec = 0.0, double endSec = -1.0);
+    void togglePreview (const juce::File&);   // the file that's already previewing stops; any other file starts
     void stopPreview();
+    double previewPosition() const;           // seconds into what's previewing (from startSec), -1 if nothing is
     void previewSound (juce::AudioBuffer<float> sound, double rate);   // a short in-memory sound on the preview bus (interface sounds)
     juce::File previewing() const;          // the file being previewed right now (empty if none)
     float previewLevel() const;              // its output peak since the last call

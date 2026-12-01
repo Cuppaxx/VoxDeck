@@ -3704,6 +3704,7 @@ MainComponent::MainComponent()
     Playlist::recordingsFolder();   // make sure it exists so it shows in the browser from the start
 
     engine.onHotkeyAction = [this] { for (auto* s : strips) s->refresh(); };
+    engine.hotkeys.onCaptured = [this] (const Hotkey& k) { const auto w = k.navigationWarning(); if (w.isNotEmpty()) toast (w, 2, 9.0, true); };
     engine.soundboard.onChange = [this] { engine.markDirty(); engine.rebuildHotkeys(); strips[StripSounds]->refresh(); browser.refreshProject(); };
     auto chainChanged = [this] { engine.markDirty(); strips[StripMic]->refresh(); strips[StripSounds]->refresh(); };
     engine.micChain.onChange = chainChanged;
@@ -4223,10 +4224,30 @@ void MainComponent::setBpm (double b)
     engine.playlist.setPositionBeats (pos);
 }
 
+File MainComponent::fileForDragDescription (const String& s, Soundboard& sb)
+{
+    File f;
+    if (s.startsWith ("file:")) f = File (s.fromFirstOccurrenceOf ("file:", false, false));
+    else if (s.startsWith ("clip:")) f = File (s.fromFirstOccurrenceOf ("|", false, false));   // "clip:<id>|<path>"
+    else if (s.startsWith ("pad:")) { if (auto* p = sb.find (s.fromFirstOccurrenceOf ("pad:", false, false).getIntValue())) f = p->file; }
+    return f.existsAsFile() ? f : File();
+}
+
+bool MainComponent::shouldDropFilesWhenDraggedExternally (const DragAndDropTarget::SourceDetails& d, StringArray& files, bool& canMoveFiles)
+{
+    const auto f = fileForDragDescription (d.description.toString(), engine.soundboard);
+    if (f == File()) return false;
+    files.add (f.getFullPathName());
+    canMoveFiles = false;   // always a copy: the recording stays in Recordings
+    return true;
+}
+
 bool MainComponent::keyPressed (const KeyPress& k)
 {
     if (engine.midi.isLearning() && k == KeyPress::escapeKey) { engine.midi.cancelLearn(); toast ("MIDI learn cancelled", 0); return true; }
     if (dynamic_cast<TextEditor*> (Component::getCurrentlyFocusedComponent()) != nullptr) return false;
+    // Space stops a browser preview first (the transport is left alone), then plays / stops the playlist as usual
+    if (k == KeyPress::spaceKey && engine.soundboard.previewing() != File()) { engine.soundboard.stopPreview(); return true; }
     if (k == KeyPress::spaceKey) { if (engine.playlist.isPlaying()) stopTransport(); else togglePlay(); return true; }
     if (k.getKeyCode() == KeyPress::F8Key && k.getModifiers().isAltDown()) { setPanel (ToolbarComp::PanelBrowser, ! browserOn); return true; }
     if (k == KeyPress::F5Key) { setMode (ToolbarComp::ModeArrange); return true; }
@@ -5261,7 +5282,9 @@ void MainComponent::showUpdates()
 void MainComponent::startUpdateCheck()
 {
     // a quiet look at GitHub a little after startup (at most every 6 h); only says something when there IS an update
-    if (headless || ! engine.updateCheck || Updater::repo().isEmpty()) return;
+    if (headless) return;
+    Thread::launch ([] { Updater::cleanOldDownloads(); });   // the setup of an update that's now installed: ~46 MB in %TEMP%
+    if (! engine.updateCheck || Updater::repo().isEmpty()) return;
     auto sp = Component::SafePointer<MainComponent> (this);
     Timer::callAfterDelay (25000, [sp]
     {
@@ -5753,7 +5776,7 @@ namespace
         return {
             { "WORKSPACE", { { "F9", "MIX - the full mixer" }, { "F6", "BOARD - pads / channel rack" }, { "F5", "ARRANGE - playlist" },
                              { "F8", "FX - both insert chains" }, { "F7", "Play Area drawer" }, { "Alt+F8", "Browser on / off" } } },
-            { "TRANSPORT", { { "Space", "Play / stop the playlist" }, { "Ctrl+S", "Save now" } } },
+            { "TRANSPORT", { { "Space", "Stop a preview, or play / stop the playlist" }, { "Ctrl+S", "Save now" } } },
             { "SAFETY", { { "F12", "PANIC: stop every sound, mute the mic" }, { "Pause", "PANIC (same)" } } },
             { "GLOBAL HOTKEYS  (work in games)", { { key (e.micMuteKey), "Mic mute" }, { key (e.stopAllKey), "Stop all sounds" },
                                                    { key (e.pttKey), "Push-to-talk (hold)" }, { key (e.ptmKey), "Push-to-mute (hold)" },

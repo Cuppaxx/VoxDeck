@@ -2,6 +2,7 @@
 #include "Anim.h"
 #include "MashupUi.h"
 #include "StemsUi.h"
+#include "CropUi.h"
 
 using namespace juce;
 
@@ -451,26 +452,29 @@ namespace
         void paintItem (Graphics& g, int w, int h) override { paintRow (g, w, h, file.getFileNameWithoutExtension(), false, false, isSelected(), Colours::transparentBlack, badge, animFor (this, file)); }
         void itemClicked (const MouseEvent& e) override
         {
-            if (! e.mods.isPopupMenu()) { engine.soundboard.preview (file); return; }
+            if (! e.mods.isPopupMenu()) { engine.soundboard.togglePreview (file); return; }   // a second click stops it
             if (file == File()) return;
+            const bool playing = engine.soundboard.previewing() == file;
             PopupMenu m;
-            m.addItem (1, "Preview (only you hear it)");
+            m.addItem (1, playing ? "Stop preview" : "Preview (only you hear it)");
+            m.addItem (5, "Crop...");             // CropUi.cpp
             m.addItem (2, "Add to the Channel Rack", onAdd != nullptr);
             m.addItem (4, "Separate stems...");   // StemsUi.cpp
             m.addSeparator();
             m.addItem (3, "Show in Explorer");
             m.showMenuAsync ({}, [this] (int r)
             {
-                if (r == 1) engine.soundboard.preview (file);
+                if (r == 1) engine.soundboard.togglePreview (file);
                 else if (r == 2 && onAdd) onAdd (file);
                 else if (r == 3) file.revealToUser();
                 else if (r == 4 && getOwnerView() != nullptr) StemsUi::separateFile (*getOwnerView(), engine, file);
+                else if (r == 5 && getOwnerView() != nullptr) CropUi::open (*getOwnerView(), engine, file);
             });
         }
         String badge;
         void itemDoubleClicked (const MouseEvent&) override { if (onAdd) onAdd (file); }
         var getDragSourceDescription() override { return "file:" + file.getFullPathName(); }
-        String getTooltip() override { return file.getFullPathName() + "\nClick: preview (only you hear it)   Drag: onto the playlist / rack   Double-click: add to the rack"; }
+        String getTooltip() override { return file.getFullPathName() + "\nClick: preview (only you hear it). Click again or Space: stop\nDrag: onto the playlist / rack, or out to Discord / Explorer\nDouble-click: add to the rack   Right-click: crop, stems..."; }
         Engine& engine; File file; std::function<void (const File&)> onAdd;
     };
 
@@ -577,7 +581,7 @@ namespace
         {
             if (auto* p = engine.soundboard.find (uid)) paintRow (g, w, h, p->name, false, false, isSelected(), p->colour.brighter (0.4f));
         }
-        void itemClicked (const MouseEvent& e) override { if (auto* p = engine.soundboard.find (uid)) if (! e.mods.isPopupMenu()) engine.soundboard.preview (p->file); }
+        void itemClicked (const MouseEvent& e) override { if (auto* p = engine.soundboard.find (uid)) if (! e.mods.isPopupMenu()) engine.soundboard.togglePreview (p->file); }
         void itemDoubleClicked (const MouseEvent&) override { engine.soundboard.trigger (uid); }
         var getDragSourceDescription() override { return "pad:" + String (uid); }
         String getTooltip() override { auto* p = engine.soundboard.find (uid); return p ? p->file.getFullPathName() + "\nClick: preview   Double-click: play it out   Drag: onto the playlist" : String(); }
@@ -640,7 +644,7 @@ public:
         if (row < 0 || row >= (int) hits.size()) return;
         paintRow (g, w, h, hits[(size_t) row].getFileNameWithoutExtension(), false, false, selected);
     }
-    void listBoxItemClicked (int row, const MouseEvent&) override { if (row >= 0 && row < (int) hits.size()) owner.engine.soundboard.preview (hits[(size_t) row]); }
+    void listBoxItemClicked (int row, const MouseEvent&) override { if (row >= 0 && row < (int) hits.size()) owner.engine.soundboard.togglePreview (hits[(size_t) row]); }
     void listBoxItemDoubleClicked (int row, const MouseEvent&) override { if (row >= 0 && row < (int) hits.size() && owner.onAddToRack) owner.onAddToRack (hits[(size_t) row]); }
     var getDragSourceDescription (const SparseSet<int>& rows) override
     {

@@ -44,7 +44,25 @@ Hotkey Hotkey::parse (const juce::String& s)
     return k;
 }
 
-Hotkeys::Hotkeys() { startTimer (12); }
+juce::String Hotkey::navigationWarning() const
+{
+    const char* num = nullptr;
+    switch (vk)
+    {
+        case VK_INSERT: num = "Num 0"; break;   case VK_END:  num = "Num 1"; break;   case VK_DOWN:   num = "Num 2"; break;
+        case VK_NEXT:   num = "Num 3"; break;   case VK_LEFT: num = "Num 4"; break;   case VK_CLEAR:  num = "Num 5"; break;
+        case VK_RIGHT:  num = "Num 6"; break;   case VK_HOME: num = "Num 7"; break;   case VK_UP:     num = "Num 8"; break;
+        case VK_PRIOR:  num = "Num 9"; break;   case VK_DELETE: num = "Num ."; break;
+        default: return {};
+    }
+    return "Set to " + toString() + ". Did you press " + num + "? Turn NumLock on (and let go of Shift), then set it again.";
+}
+
+Hotkeys::Hotkeys (std::function<bool (int)> reader) : readKey (std::move (reader)) 
+{
+    for (int vk = 1; vk < 256; ++vk) if (key (vk)) used.set ((size_t) vk);   // already down at startup: not a press
+    if (! readKey) startTimer (12);
+}
 Hotkeys::~Hotkeys() { stopTimer(); }
 
 bool Hotkeys::down (int vk) { return (GetAsyncKeyState (vk) & 0x8000) != 0; }
@@ -53,18 +71,12 @@ void Hotkeys::clear() { bindings.clear(); }
 
 void Hotkeys::add (const Hotkey& k, std::function<void()> fn)
 {
-    if (k.isSet()) bindings.push_back ({ k, std::move (fn), false });
+    if (k.vk > 0 && k.vk < 256) bindings.push_back ({ k, std::move (fn), false });
 }
 
 void Hotkeys::addHold (const Hotkey& k, std::function<void (bool)> fn)
 {
-    if (k.isSet()) bindings.push_back ({ k, nullptr, false, std::move (fn) });
-}
-
-void Hotkeys::capture (std::function<void (Hotkey)> cb)
-{
-    captureCb = std::move (cb);
-    captureArmed = false;
+    if (k.vk > 0 && k.vk < 256) bindings.push_back ({ k, nullptr, false, std::move (fn) });
 }
 
 static bool isModifier (int vk)
@@ -79,62 +91,74 @@ static bool isModifier (int vk)
     }
 }
 
-void Hotkeys::timerCallback()
+void Hotkeys::capture (std::function<void (Hotkey)> cb)
 {
-    const bool c = down (VK_CONTROL), s = down (VK_SHIFT), a = down (VK_MENU);
+    captureCb = std::move (cb);
+    heldAtCapture.reset();
+    for (int vk = 0x08; vk <= 0xFE; ++vk)
+        if (! isModifier (vk) && key (vk)) heldAtCapture.set ((size_t) vk);
+}
+
+void Hotkeys::poll()
+{
+    const bool c = key (VK_CONTROL), s = key (VK_SHIFT), a = key (VK_MENU);
+    for (int vk = 1; vk < 256; ++vk)
+    {
+        const auto i = (size_t) vk;
+        if ((used[i] || swallowed[i] || heldAtCapture[i]) && ! key (vk)) { used.reset (i); swallowed.reset (i); heldAtCapture.reset (i); }
+    }
+
+    // Copies, run once all the state is settled: a callback may rebuild the bindings.
+    std::vector<std::function<void()>> todo;
+    auto run = [&todo] { for (auto& fn : todo) fn(); };
+
+    // push-to-talk releases count in every mode, whatever the modifiers
+    for (auto& b : bindings)
+        if (b.hold && b.wasDown && ! key (b.key.vk)) { b.wasDown = false; todo.push_back ([fn = b.hold] { fn (false); }); }
 
     if (captureCb != nullptr)
     {
-        // wait until all keys are released (so the click that started capture isn't caught)
-        bool any = false;
-        for (int vk = 0x08; vk <= 0xFE; ++vk)
-            if (! isModifier (vk) && down (vk)) { any = true; break; }
-        if (! captureArmed) { if (! any) captureArmed = true; return; }
-
         for (int vk = 0x08; vk <= 0xFE; ++vk)
         {
-            if (isModifier (vk) || ! down (vk)) continue;
-            auto cb = std::move (captureCb);
-            captureCb = nullptr;
+            if (isModifier (vk) || heldAtCapture[(size_t) vk] || ! key (vk)) continue;
             Hotkey k;
             if (vk != VK_ESCAPE) { k.vk = vk; k.ctrl = c; k.shift = s; k.alt = a; }
-            // swallow the press for normal bindings
-            for (auto& b : bindings) b.wasDown = true;
+            swallowed.set ((size_t) vk);
+            for (int d = 1; d < 256; ++d) if (key (d)) used.set ((size_t) d);   // anything else that's down isn't a new press either
+            heldAtCapture.reset();
+            auto cb = std::move (captureCb);
+            captureCb = nullptr;
+            auto told = onCaptured;
+            run();
             cb (k);
+            if (k.isSet() && told) told (k);
             return;
         }
+        run();
         return;
     }
 
     if (suspended.load())
     {
-        // keys pressed while suspended must not fire when suspension ends (but a held key let go still releases)
-        for (auto& b : bindings)
-        {
-            const bool d = down (b.key.vk);
-            if (b.hold && b.wasDown && ! d) { auto fn = b.hold; b.wasDown = false; fn (false); return; }
-            if (! b.hold) b.wasDown = d;
-        }
+        // keys pressed while suspended must not fire when suspension ends
+        for (auto& b : bindings) if (! b.hold && key (b.key.vk)) used.set ((size_t) b.key.vk);
+        run();
         return;
     }
 
-    for (size_t i = 0; i < bindings.size(); ++i)
+    std::bitset<256> pressed;
+    for (auto& b : bindings)
     {
-        auto& b = bindings[i];
-        const bool isDown = down (b.key.vk) && c == b.key.ctrl && s == b.key.shift && a == b.key.alt;
-        if (isDown && ! b.wasDown)
+        if (! key (b.key.vk) || c != b.key.ctrl || s != b.key.shift || a != b.key.alt) continue;
+        const auto i = (size_t) b.key.vk;
+        if (swallowed[i]) continue;
+        if (b.hold)
         {
-            b.wasDown = true;
-            if (b.hold) { auto fn = b.hold; fn (true); return; }
-            auto fn = b.fn;   // binding list may be rebuilt inside the callback
-            fn();
-            return;
+            // not gated by `used`: push-to-talk resumes when the bindings are rebuilt while it's held
+            if (! b.wasDown) { b.wasDown = true; todo.push_back ([fn = b.hold] { fn (true); }); }
         }
-        if (! down (b.key.vk))
-        {
-            const bool was = b.wasDown;
-            b.wasDown = false;
-            if (was && b.hold) { auto fn = b.hold; fn (false); return; }   // released (modifiers don't matter on the way up)
-        }
+        else if (! used[i]) { pressed.set (i); todo.push_back (b.fn); }
     }
+    used |= pressed;
+    run();
 }

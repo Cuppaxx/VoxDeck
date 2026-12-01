@@ -208,12 +208,20 @@ void Soundboard::setLiveGain (int uid)
     for (auto& v : voices) if (v->uid == uid) { v->gain = effectiveGain (*p); v->pan = p->pan; }
 }
 
-void Soundboard::preview (const juce::File& f)
+void Soundboard::preview (const juce::File& f, double startSec, double endSec)
 {
     stopPreview();
     std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f));
     if (r == nullptr) return;
     const double srcRate = r->sampleRate;
+    if (startSec > 0.0 || endSec > startSec)
+    {
+        const auto from = juce::jlimit ((juce::int64) 0, r->lengthInSamples, (juce::int64) (startSec * srcRate));
+        const auto to = endSec > startSec ? juce::jlimit (from, r->lengthInSamples, (juce::int64) (endSec * srcRate)) : r->lengthInSamples;
+        if (to <= from) return;
+        auto* whole = r.release();
+        r = std::make_unique<juce::AudioSubsectionReader> (whole, from, to - from, true);
+    }
     auto v = std::make_shared<Voice>();
     v->uid = -1;
     v->isPreview = true;
@@ -243,6 +251,18 @@ juce::File Soundboard::previewing() const
 {
     for (auto& v : voices) if (v->isPreview && v->uid == -1 && ! v->finished.load() && ! v->stopRequested.load()) return previewFile;
     return {};
+}
+
+void Soundboard::togglePreview (const juce::File& f)
+{
+    if (f != juce::File() && previewing() == f) stopPreview();
+    else preview (f);
+}
+
+double Soundboard::previewPosition() const
+{
+    for (auto& v : voices) if (v->isPreview && v->uid == -1 && ! v->finished.load() && ! v->stopRequested.load()) return v->transport.getCurrentPosition();
+    return -1.0;
 }
 
 float Soundboard::previewLevel() const
