@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxDeck: Discord voice mixer, soundboard and effects for Windows</title>
+<meta name="description" content="VoxDeck is a free, open-source Windows app for live voice: Voicemeeter-style routing, an FL-style workspace, VST plugins, a soundboard and 12 voice effects.">
+<link rel="canonical" href="https://cuppaxx.github.io/VoxDeck/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="author" content="Cuppax">
+<meta name="theme-color" content="#17181b">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VoxDeck">
+<meta property="og:title" content="VoxDeck: a mixer + DAW for your voice on Discord">
+<meta property="og:description" content="Free, open-source Windows app: Voicemeeter-style routing, an FL-style workspace, your VST plugins, a soundboard and 12 built-in voice effects.">
+<meta property="og:url" content="https://cuppaxx.github.io/VoxDeck/">
+<meta property="og:image" content="https://cuppaxx.github.io/VoxDeck/img/social-preview.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="VoxDeck logo on a graphite rack panel next to its mixer and playlist">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="VoxDeck: a mixer + DAW for your voice on Discord">
+<meta name="twitter:description" content="Free, open-source Windows app: routing, an FL-style workspace, VST plugins, a soundboard and 12 built-in voice effects.">
+<meta name="twitter:image" content="https://cuppaxx.github.io/VoxDeck/img/social-preview.jpg">
+<meta name="twitter:image:alt" content="VoxDeck logo on a graphite rack panel next to its mixer and playlist">
+
+<link rel="icon" type="image/png" sizes="32x32" href="img/icon-32.png">
+<link rel="icon" type="image/png" sizes="48x48" href="img/icon-48.png">
+<link rel="icon" type="image/png" sizes="96x96" href="img/icon-96.png">
+<link rel="icon" type="image/png" sizes="192x192" href="img/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "@id": "https://cuppaxx.github.io/VoxDeck/#app",
+  "name": "VoxDeck",
+  "description": "A mixer + DAW for your voice on Discord: Voicemeeter-style routing, an FL-style workspace, VST2 / VST3 hosting, a soundboard and 12 built-in voice effects.",
+  "url": "https://cuppaxx.github.io/VoxDeck/",
+  "image": "https://cuppaxx.github.io/VoxDeck/img/social-preview.jpg",
+  "screenshot": [
+    "https://cuppaxx.github.io/VoxDeck/img/mix-1600.webp",
+    "https://cuppaxx.github.io/VoxDeck/img/pads-1600.webp",
+    "https://cuppaxx.github.io/VoxDeck/img/arrange-1600.webp",
+    "https://cuppaxx.github.io/VoxDeck/img/fx-1600.webp"
+  ],
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "Windows 10 (version 2004 or newer), Windows 11",
+  "processorRequirements": "64-bit",
+  "softwareRequirements": "VB-CABLE (free, installed separately) to use VoxDeck as a Discord microphone",
+  "downloadUrl": "https://github.com/Cuppaxx/VoxDeck/releases/latest",
+  "sameAs": "https://github.com/Cuppaxx/VoxDeck",
+  "license": "https://github.com/Cuppaxx/VoxDeck/blob/main/LICENSE",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "author": { "@type": "Person", "name": "Cuppax", "url": "https://github.com/Cuppaxx" },
+  "featureList": [
+    "Mixer with hardware and virtual inputs and four buses (A1, A2, B1, B2)",
+    "Per-app audio capture",
+    "Soundboard with global hotkeys",
+    "VST2 and VST3 plugin hosting",
+    "12 built-in VX voice effects",
+    "Playlist, channel rack and Play Area",
+    "Stem separation on your own PC",
+    "ASIO and WASAPI"
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg class="defs" aria-hidden="true" focusable="false" width="0" height="0">
+  <defs>
+    <linearGradient id="gTeal" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="76"><stop offset="0" stop-color="#b9f7f0"/><stop offset=".48" stop-color="#4fe0d3"/><stop offset=".52" stop-color="#27d3c3"/><stop offset="1" stop-color="#1c9c90"/></linearGradient>
+    <linearGradient id="gChrome" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="76"><stop offset="0" stop-color="#fff"/><stop offset=".46" stop-color="#b7bec7"/><stop offset=".5" stop-color="#6c737c"/><stop offset=".75" stop-color="#9aa2ab"/><stop offset="1" stop-color="#d9dee4"/></linearGradient>
+    <linearGradient id="gRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f1f4f7"/><stop offset=".45" stop-color="#8c939d"/><stop offset=".55" stop-color="#5a6069"/><stop offset="1" stop-color="#1d2025"/></linearGradient>
+    <linearGradient id="gBody" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a606b"/><stop offset=".5" stop-color="#2a2e34"/><stop offset="1" stop-color="#15171b"/></linearGradient>
+    <radialGradient id="gScreen" cx=".5" cy=".35" r=".7"><stop offset="0" stop-color="#0e2523"/><stop offset="1" stop-color="#020505"/></radialGradient>
+    <linearGradient id="gBridge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f6f8"/><stop offset="1" stop-color="#6d747d"/></linearGradient>
+    <linearGradient id="gGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".17"/><stop offset="1" stop-color="#fff" stop-opacity=".015"/></linearGradient>
+  </defs>
+  <symbol id="emblem" viewBox="0 0 512 512">
+    <rect x="10" y="10" width="492" height="492" rx="114" fill="url(#gRim)"/>
+    <rect x="26" y="26" width="460" height="460" rx="100" fill="url(#gBody)"/>
+    <rect x="66" y="62" width="380" height="382" rx="62" fill="#0a0c0e"/>
+    <rect x="68" y="66" width="376" height="376" rx="60" fill="url(#gScreen)"/>
+    <rect x="116" y="116" width="280" height="20" rx="10" fill="url(#gBridge)"/>
+    <circle cx="102" cy="126" r="9" fill="#9aa1aa"/><circle cx="410" cy="126" r="9" fill="#9aa1aa"/>
+    <path fill="#1f9d92" d="M119 146h24v22h-24zM119 171h24v22h-24zM150 146h24v22h-24zM150 171h24v22h-24zM150 196h24v22h-24zM150 221h24v22h-24zM181 146h24v22h-24zM181 171h24v22h-24zM181 196h24v22h-24zM181 221h24v22h-24zM181 246h24v22h-24zM212 146h24v22h-24zM212 171h24v22h-24zM212 196h24v22h-24zM212 221h24v22h-24zM212 246h24v22h-24zM212 271h24v22h-24zM212 296h24v22h-24zM243 146h24v22h-24zM243 171h24v22h-24zM243 196h24v22h-24zM243 221h24v22h-24zM243 246h24v22h-24zM243 271h24v22h-24zM243 296h24v22h-24zM243 321h24v22h-24zM243 346h24v22h-24zM274 146h24v22h-24zM274 171h24v22h-24zM274 196h24v22h-24zM274 221h24v22h-24zM274 246h24v22h-24zM274 271h24v22h-24zM274 296h24v22h-24zM305 146h24v22h-24zM305 171h24v22h-24zM305 196h24v22h-24zM305 221h24v22h-24zM305 246h24v22h-24zM336 146h24v22h-24zM336 171h24v22h-24zM336 196h24v22h-24zM336 221h24v22h-24zM367 146h24v22h-24zM367 171h24v22h-24z"/>
+    <path fill="#86efe3" d="M119 196h24v22h-24zM150 246h24v22h-24zM181 271h24v22h-24zM212 321h24v22h-24zM274 321h24v22h-24zM305 271h24v22h-24zM336 246h24v22h-24zM367 196h24v22h-24z"/>
+    <path fill="#ffae2a" d="M243 371h24v22h-24z"/>
+    <path fill="url(#gGloss)" d="M26 270V126A100 100 0 0 1 126 26H386A100 100 0 0 1 486 126V240Q256 168 26 270Z"/>
+  </symbol>
+  <symbol id="wordmark" viewBox="0 0 456 80">
+    <g fill="none" stroke-width="13" stroke-linejoin="miter" stroke-miterlimit="10">
+      <g stroke="url(#gTeal)"><path d="M8 5 31.500 72 55 5"/><path d="M88 11.500h14a14 14 0 0 1 14 14v29a14 14 0 0 1-14 14h-14a14 14 0 0 1-14-14v-29a14 14 0 0 1 14-14Z"/><path d="M134 5 178 75M178 5 134 75"/></g>
+      <g stroke="url(#gChrome)"><path d="M210.500 11.500h17a15 15 0 0 1 15 15v27a15 15 0 0 1-15 15h-17Z"/><path d="M308 11.500h-38.500v57H308M269.500 40h33"/><path d="M371 27v-2a13.500 13.500 0 0 0-13.500-13.500h-13a13.500 13.500 0 0 0-13.500 13.500v30a13.500 13.500 0 0 0 13.500 13.500h13a13.500 13.500 0 0 0 13.500-13.500v-2"/><path d="M400.500 5v70M444 5 405 46M417 33 447 75"/></g>
+    </g>
+  </symbol>
+  <symbol id="d1" viewBox="0 0 62 100"><path class="seg-off" d="M20.5 6.0L26.0 0.5L42.3 0.5L47.8 6.0L42.3 11.5L26.0 11.5ZM12.6 94.0L18.1 88.5L34.4 88.5L39.9 94.0L34.4 99.5L18.1 99.5ZM11.0 55.5L16.5 61.0L12.6 83.0L7.1 88.5L1.6 83.0L5.5 61.0ZM15.0 11.5L20.5 17.0L16.5 39.0L11.0 44.5L5.5 39.0L9.5 17.0ZM16.5 50.0L22.0 44.5L38.4 44.5L43.9 50.0L38.4 55.5L22.0 55.5Z"/><path d="M53.3 11.5L58.8 17.0L54.9 39.0L49.4 44.5L43.9 39.0L47.8 17.0ZM49.4 55.5L54.9 61.0L50.9 83.0L45.4 88.5L39.9 83.0L43.9 61.0Z"/></symbol>
+  <symbol id="d2" viewBox="0 0 62 100"><path class="seg-off" d="M49.4 55.5L54.9 61.0L50.9 83.0L45.4 88.5L39.9 83.0L43.9 61.0ZM15.0 11.5L20.5 17.0L16.5 39.0L11.0 44.5L5.5 39.0L9.5 17.0Z"/><path d="M20.5 6.0L26.0 0.5L42.3 0.5L47.8 6.0L42.3 11.5L26.0 11.5ZM53.3 11.5L58.8 17.0L54.9 39.0L49.4 44.5L43.9 39.0L47.8 17.0ZM12.6 94.0L18.1 88.5L34.4 88.5L39.9 94.0L34.4 99.5L18.1 99.5ZM11.0 55.5L16.5 61.0L12.6 83.0L7.1 88.5L1.6 83.0L5.5 61.0ZM16.5 50.0L22.0 44.5L38.4 44.5L43.9 50.0L38.4 55.5L22.0 55.5Z"/></symbol>
+  <symbol id="d3" viewBox="0 0 62 100"><path class="seg-off" d="M11.0 55.5L16.5 61.0L12.6 83.0L7.1 88.5L1.6 83.0L5.5 61.0ZM15.0 11.5L20.5 17.0L16.5 39.0L11.0 44.5L5.5 39.0L9.5 17.0Z"/><path d="M20.5 6.0L26.0 0.5L42.3 0.5L47.8 6.0L42.3 11.5L26.0 11.5ZM53.3 11.5L58.8 17.0L54.9 39.0L49.4 44.5L43.9 39.0L47.8 17.0ZM49.4 55.5L54.9 61.0L50.9 83.0L45.4 88.5L39.9 83.0L43.9 61.0ZM12.6 94.0L18.1 88.5L34.4 88.5L39.9 94.0L34.4 99.5L18.1 99.5ZM16.5 50.0L22.0 44.5L38.4 44.5L43.9 50.0L38.4 55.5L22.0 55.5Z"/></symbol>
+  <symbol id="d4" viewBox="0 0 62 100"><path class="seg-off" d="M20.5 6.0L26.0 0.5L42.3 0.5L47.8 6.0L42.3 11.5L26.0 11.5ZM12.6 94.0L18.1 88.5L34.4 88.5L39.9 94.0L34.4 99.5L18.1 99.5ZM11.0 55.5L16.5 61.0L12.6 83.0L7.1 88.5L1.6 83.0L5.5 61.0Z"/><path d="M53.3 11.5L58.8 17.0L54.9 39.0L49.4 44.5L43.9 39.0L47.8 17.0ZM49.4 55.5L54.9 61.0L50.9 83.0L45.4 88.5L39.9 83.0L43.9 61.0ZM15.0 11.5L20.5 17.0L16.5 39.0L11.0 44.5L5.5 39.0L9.5 17.0ZM16.5 50.0L22.0 44.5L38.4 44.5L43.9 50.0L38.4 55.5L22.0 55.5Z"/></symbol>
+  <symbol id="d5" viewBox="0 0 62 100"><path class="seg-off" d="M53.3 11.5L58.8 17.0L54.9 39.0L49.4 44.5L43.9 39.0L47.8 17.0ZM11.0 55.5L16.5 61.0L12.6 83.0L7.1 88.5L1.6 83.0L5.5 61.0Z"/><path d="M20.5 6.0L26.0 0.5L42.3 0.5L47.8 6.0L42.3 11.5L26.0 11.5ZM49.4 55.5L54.9 61.0L50.9 83.0L45.4 88.5L39.9 83.0L43.9 61.0ZM12.6 94.0L18.1 88.5L34.4 88.5L39.9 94.0L34.4 99.5L18.1 99.5ZM15.0 11.5L20.5 17.0L16.5 39.0L11.0 44.5L5.5 39.0L9.5 17.0ZM16.5 50.0L22.0 44.5L38.4 44.5L43.9 50.0L38.4 55.5L22.0 55.5Z"/></symbol>
+  <symbol id="dl" viewBox="0 0 24 24"><path d="M10 3h4v8h5l-7 7-7-7h5zM4 20h16v2H4z"/></symbol>
+</svg>
+
+<header class="toolbar" id="top">
+  <div class="bar">
+    <a class="brand" href="#top" aria-label="VoxDeck, back to top"><svg width="34" height="34" aria-hidden="true"><use href="#emblem"/></svg><svg class="b-wm" width="120" height="21" aria-hidden="true"><use href="#wordmark"/></svg></a>
+    <nav class="tabs" aria-label="Page sections">
+      <a href="#mix">Mix</a><a href="#board">Board</a><a href="#arrange">Arrange</a><a href="#fx">FX</a><a href="#start">Set up</a><a href="#faq">FAQ</a>
+    </nav>
+    <a class="key lit-teal bar-dl" href="https://github.com/Cuppaxx/VoxDeck/releases/latest"><svg width="14" height="14" aria-hidden="true"><use href="#dl"/></svg>Download</a>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="unit hero">
+  <i class="screws" aria-hidden="true"></i>
+  <div class="hero-copy">
+    <div class="logo" aria-hidden="true"><svg class="l-em" width="104" height="104"><use href="#emblem"/></svg><svg class="l-wm" viewBox="0 0 456 80" width="320" height="56"><use href="#wordmark"/></svg></div>
+    <h1><span class="vh">VoxDeck: </span>A mixer + DAW for your voice on Discord</h1>
+    <p class="lead">Route your mic, game, music and friends. Run your voice through real VST plugins or the 12 effects built in. Fire off a soundboard. It's one Windows app, and it's free.</p>
+    <p class="cta">
+      <a class="key lit-teal big" href="https://github.com/Cuppaxx/VoxDeck/releases/latest"><svg width="26" height="26" aria-hidden="true"><use href="#dl"/></svg><span>Download for Windows<small>VoxDeck-Setup.exe, from GitHub</small></span></a>
+      <a class="key big" href="https://github.com/Cuppaxx/VoxDeck">View the source</a>
+    </p>
+    <ul class="plate">
+      <li><i class="led teal" aria-hidden="true"></i>Windows 10 (2004 or newer) or 11, 64-bit only</li>
+      <li><i class="led teal" aria-hidden="true"></i>Free and open source, AGPL-3.0</li>
+      <li><i class="led amber" aria-hidden="true"></i>Not code-signed, so SmartScreen shows a warning</li>
+      <li><i class="led amber" aria-hidden="true"></i>Needs VB-CABLE (free), installed separately</li>
+    </ul>
+  </div>
+
+  <div class="console" id="console" role="group" aria-label="Routing demo. Silent: it only shows how the buses work.">
+    <div class="glass">
+      <div class="glass-head"><span>B1 spectrum</span><span class="sim">silent demo, try the keys</span></div>
+      <canvas id="spectrum" width="620" height="120" aria-hidden="true"></canvas>
+      <dl class="readout" aria-live="polite">
+        <div class="t"><dt>A1 <span>you hear</span></dt><dd id="outA1">Game, Discord, Music, Sounds</dd></div>
+        <div class="a"><dt>B1 <span>Discord hears</span></dt><dd id="outB1">Mic, Sounds</dd></div>
+        <div class="a"><dt>B2 <span>your game hears</span></dt><dd id="outB2">Mic, Sounds</dd></div>
+      </dl>
+    </div>
+    <div class="strips">
+      <div class="strip" role="group" aria-label="Mic strip" data-strip="mic">
+        <div class="s-name">Mic</div><div class="s-src">voice + FX</div>
+        <div class="s-fader"><span class="meter" aria-hidden="true"><i></i></span><span class="f-box"><input type="range" min="-40" max="12" step="1" value="0" aria-label="Mic level in dB"></span></div>
+        <output class="s-db">0.0 dB</output>
+        <div class="s-keys"><label class="sw teal"><input type="checkbox" data-bus="A1" aria-label="Mic to A1"><span>A1</span></label><label class="sw teal"><input type="checkbox" data-bus="A2" aria-label="Mic to A2"><span>A2</span></label><label class="sw amber"><input type="checkbox" data-bus="B1" aria-label="Mic to B1" checked><span>B1</span></label><label class="sw amber"><input type="checkbox" data-bus="B2" aria-label="Mic to B2" checked><span>B2</span></label><label class="sw red mute"><input type="checkbox" data-mute aria-label="Mute Mic"><span>Mute</span></label></div>
+      </div>
+      <div class="strip" role="group" aria-label="Game strip" data-strip="game">
+        <div class="s-name">Game</div><div class="s-src">app strip</div>
+        <div class="s-fader"><span class="meter" aria-hidden="true"><i></i></span><span class="f-box"><input type="range" min="-40" max="12" step="1" value="0" aria-label="Game level in dB"></span></div>
+        <output class="s-db">0.0 dB</output>
+        <div class="s-keys"><label class="sw teal"><input type="checkbox" data-bus="A1" aria-label="Game to A1" checked><span>A1</span></label><label class="sw teal"><input type="checkbox" data-bus="A2" aria-label="Game to A2"><span>A2</span></label><label class="sw amber"><input type="checkbox" data-bus="B1" aria-label="Game to B1"><span>B1</span></label><label class="sw amber"><input type="checkbox" data-bus="B2" aria-label="Game to B2"><span>B2</span></label><label class="sw red mute"><input type="checkbox" data-mute aria-label="Mute Game"><span>Mute</span></label></div>
+      </div>
+      <div class="strip" role="group" aria-label="Discord strip" data-strip="discord">
+        <div class="s-name">Discord</div><div class="s-src">your friends</div>
+        <div class="s-fader"><span class="meter" aria-hidden="true"><i></i></span><span class="f-box"><input type="range" min="-40" max="12" step="1" value="0" aria-label="Discord level in dB"></span></div>
+        <output class="s-db">0.0 dB</output>
+        <div class="s-keys"><label class="sw teal"><input type="checkbox" data-bus="A1" aria-label="Discord to A1" checked><span>A1</span></label><label class="sw teal"><input type="checkbox" data-bus="A2" aria-label="Discord to A2"><span>A2</span></label><label class="sw amber"><input type="checkbox" data-bus="B1" aria-label="Discord to B1"><span>B1</span></label><label class="sw amber"><input type="checkbox" data-bus="B2" aria-label="Discord to B2"><span>B2</span></label><label class="sw red mute"><input type="checkbox" data-mute aria-label="Mute Discord"><span>Mute</span></label></div>
+      </div>
+      <div class="strip" role="group" aria-label="Music strip" data-strip="music">
+        <div class="s-name">Music</div><div class="s-src">app strip</div>
+        <div class="s-fader"><span class="meter" aria-hidden="true"><i></i></span><span class="f-box"><input type="range" min="-40" max="12" step="1" value="0" aria-label="Music level in dB"></span></div>
+        <output class="s-db">0.0 dB</output>
+        <div class="s-keys"><label class="sw teal"><input type="checkbox" data-bus="A1" aria-label="Music to A1" checked><span>A1</span></label><label class="sw teal"><input type="checkbox" data-bus="A2" aria-label="Music to A2"><span>A2</span></label><label class="sw amber"><input type="checkbox" data-bus="B1" aria-label="Music to B1"><span>B1</span></label><label class="sw amber"><input type="checkbox" data-bus="B2" aria-label="Music to B2"><span>B2</span></label><label class="sw red mute"><input type="checkbox" data-mute aria-label="Mute Music"><span>Mute</span></label></div>
+      </div>
+      <div class="strip" role="group" aria-label="Sounds strip" data-strip="sounds">
+        <div class="s-name">Sounds</div><div class="s-src">soundboard</div>
+        <div class="s-fader"><span class="meter" aria-hidden="true"><i></i></span><span class="f-box"><input type="range" min="-40" max="12" step="1" value="0" aria-label="Sounds level in dB"></span></div>
+        <output class="s-db">0.0 dB</output>
+        <div class="s-keys"><label class="sw teal"><input type="checkbox" data-bus="A1" aria-label="Sounds to A1" checked><span>A1</span></label><label class="sw teal"><input type="checkbox" data-bus="A2" aria-label="Sounds to A2"><span>A2</span></label><label class="sw amber"><input type="checkbox" data-bus="B1" aria-label="Sounds to B1" checked><span>B1</span></label><label class="sw amber"><input type="checkbox" data-bus="B2" aria-label="Sounds to B2" checked><span>B2</span></label><label class="sw red mute"><input type="checkbox" data-mute aria-label="Mute Sounds"><span>Mute</span></label></div>
+      </div>
+    </div>
+    <div class="console-foot">
+      <p id="hint">Teal keys are what you hear. Amber keys are what you send.</p>
+      <button type="button" class="key js-only" id="hold" aria-pressed="false">Hold meters</button>
+    </div>
+  </div>
+</section>
+
+<section class="why" aria-labelledby="why-h">
+  <h2 id="why-h">Two apps' jobs, in one window</h2>
+  <p class="intro">Running a virtual mixer and a full DAW side by side just to sound good on Discord means two apps fighting over your devices, two sets of latency and a lot of RAM. VoxDeck does both jobs.</p>
+  <figure class="bezel">
+    <a href="img/showcase-1600.webp"><img src="img/showcase-800.webp" srcset="img/showcase-800.webp 800w, img/showcase-1600.webp 1600w" sizes="(max-width: 1240px) 92vw, 1130px" width="1600" height="980" loading="lazy" decoding="async" alt="VoxDeck's mixer with the VX EQ, VX Comp and QUICK FX windows open on top"></a>
+    <figcaption>All screenshots on this page show a demo session. The spectrum, loudness and latency numbers are sample values, not measurements.</figcaption>
+  </figure>
+</section>
+
+<section class="unit" id="mix" aria-labelledby="mix-h">
+  <i class="screws" aria-hidden="true"></i>
+  <div class="head"><h2 id="mix-h">Mixer</h2><p>Everything you hear and everything you send, on one panel. Click a key on a strip and it goes to that bus.</p></div>
+  <div class="masters">
+    <div class="master teal"><b>A1</b><p><strong>What you hear</strong> Your headphones or speakers.</p></div>
+    <div class="master teal"><b>A2</b><p><strong>A second output</strong> Another device that gets its own mix.</p></div>
+    <div class="master amber"><b>B1</b><p><strong>Your Discord mic</strong> Voice, effects and sounds, through VB-CABLE.</p></div>
+    <div class="master amber"><b>B2</b><p><strong>A clean mic</strong> For games and the browser, so an app never has to hear itself.</p></div>
+  </div>
+  <div class="split">
+    <figure class="bezel">
+      <a href="img/mix-1600.webp"><img src="img/mix-800.webp" srcset="img/mix-800.webp 800w, img/mix-1600.webp 1600w" sizes="(max-width: 900px) 92vw, 690px" width="1600" height="940" loading="lazy" decoding="async" alt="VoxDeck mixer: MIC, AUX IN, DESKTOP, DISCORD, SPOTIFY and SOUNDS strips, the A1 A2 B1 B2 master section, and the B1 spectrum with a LUFS meter"></a>
+    </figure>
+    <ul class="spec">
+      <li><h3>Capture apps directly</h3><p>Each of the three APP strips takes a device, the apps you tick, or everything else. Picking apps needs no virtual device.</p></li>
+      <li><h3>See what you send</h3><p>A live B1 spectrum and a LUFS loudness meter show the signal on your Discord bus.</p></li>
+      <li><h3>Auto-duck</h3><p>Music, the game or Discord drop while you talk. You set the depth, threshold, attack and release.</p></li>
+      <li><h3>Scenes</h3><p>Save the whole mixer and recall it with a crossfade, each with an optional hotkey.</p></li>
+    </ul>
+  </div>
+  <ul class="spec cols two">
+    <li><h3>App volumes</h3><p>The Windows volume mixer in a panel, with pins that set an app's volume again whenever it starts.</p></li>
+    <li><h3>Any interface</h3><p>ASIO or low-latency WASAPI, with a delay readout for each path.</p></li>
+  </ul>
+</section>
+
+<section class="unit" id="board" aria-labelledby="board-h">
+  <i class="screws" aria-hidden="true"></i>
+  <div class="head"><h2 id="board-h">Soundboard</h2><p>Backlit pads with global hotkeys, so they work while a game or Discord has focus. Press a few: on this page they only light up, there is no sound.</p></div>
+  <div class="pads" role="group" aria-label="Soundboard demo, silent">
+    <button type="button" class="pad c1" data-s="6" aria-pressed="false"><span>Lobby Loop</span><em>loop</em></button>
+    <button type="button" class="pad c2" data-s="4" aria-pressed="false"><span>Hype Intro</span></button>
+    <button type="button" class="pad c3" data-s="5" aria-pressed="false"><span>Chill Outro</span></button>
+    <button type="button" class="pad c4" data-s="1.4" aria-pressed="false"><span>Airhorn</span></button>
+    <button type="button" class="pad c5" data-s="1" aria-pressed="false"><span>Rimshot</span></button>
+    <button type="button" class="pad c6" data-s="2.6" aria-pressed="false"><span>Sad Trombone</span></button>
+    <button type="button" class="pad c7" data-s="3" aria-pressed="false"><span>Crickets</span></button>
+    <button type="button" class="pad c8" data-s=".8" aria-pressed="false"><span>Laser</span></button>
+    <button type="button" class="pad c9" data-s="2.8" aria-pressed="false"><span>Applause</span></button>
+    <button type="button" class="pad c2" data-s="2.2" aria-pressed="false"><span>Drumroll</span></button>
+    <button type="button" class="pad c10" data-s="2" aria-pressed="false"><span>Victory Fanfare</span></button>
+    <button type="button" class="pad c4" data-s="3" aria-pressed="false"><span>Countdown</span></button>
+  </div>
+  <p class="pads-foot js-only"><button type="button" class="key lit-red" id="stopall">Stop all</button><span id="playing" role="status">0 playing</span></p>
+  <div class="split">
+    <figure class="bezel">
+      <a href="img/pads-1600.webp"><img src="img/pads-800.webp" srcset="img/pads-800.webp 800w, img/pads-1600.webp 1600w" sizes="(max-width: 900px) 92vw, 690px" width="1600" height="940" loading="lazy" decoding="async" alt="VoxDeck's BOARD view: eighteen backlit soundboard pads under the mixer"></a>
+    </figure>
+    <ul class="spec">
+      <li><h3>Drop files on the board</h3><p>Every pad gets its own volume, colour, group, hotkey, loop and play mode.</p></li>
+      <li><h3>Even loudness</h3><p>Normalize analyses each sound and aims it at one LUFS target, so a loud clip doesn't jump out.</p></li>
+      <li><h3>Through your effects, or not</h3><p>Pads run through the SOUNDS chain. Any pad can opt out.</p></li>
+      <li><h3>From a controller</h3><p>MIDI learn, a <a href="https://github.com/Cuppaxx/VoxDeck/blob/main/docs/control-api.md">local WebSocket API</a> and a <a href="https://github.com/Cuppaxx/VoxDeck/blob/main/integrations/streamdeck/README.md">Stream Deck plugin</a>. You build the plugin file yourself, and its keys haven't been tried on real hardware yet.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="unit" id="arrange" aria-labelledby="arrange-h">
+  <i class="screws" aria-hidden="true"></i>
+  <div class="head"><h2 id="arrange-h">FL-style workspace</h2><p>A playlist, a channel rack, a file browser and a Play Area. They play through the SOUNDS strip, so with its default routing your friends hear them too.</p></div>
+  <figure class="bezel">
+    <a href="img/arrange-1600.webp"><img src="img/arrange-800.webp" srcset="img/arrange-800.webp 800w, img/arrange-1600.webp 1600w" sizes="(max-width: 1240px) 92vw, 1130px" width="1600" height="940" loading="lazy" decoding="async" alt="VoxDeck workspace: a playlist with coloured audio clips on a beat grid, the file browser on the left and the channel rack on the right"></a>
+  </figure>
+  <ul class="spec cols three">
+    <li><h3>Playlist</h3><p>12 tracks with select, pencil, paint, slice, delete, mute, slip and zoom tools, fades, looping and undo.</p></li>
+    <li><h3>Play Area</h3><p>Drop in a sound, pick a slice and play it across your typing keyboard. Pitch, crush, filter, echo, robot, stutter.</p></li>
+    <li><h3>Recording</h3><p>The mic with its effects, the sounds, both, or the whole B1 bus. There's a metronome with count-in.</p></li>
+    <li><h3>CLIP THAT</h3><p>One hotkey saves the last 30, 60 or 120 seconds of you and your friends: the B1 bus plus your Discord strip.</p></li>
+    <li><h3>Stem separator</h3><p>Split a song into drums, bass, other and vocals with HT-Demucs, on your own PC. The model (166 MB) is downloaded only if you agree.</p></li>
+    <li><h3>Mashup and crop</h3><p>Match two clips by tempo and key, or trim a recording and drag it straight out into a chat.</p></li>
+  </ul>
+</section>
+
+<section class="unit" id="fx" aria-labelledby="fx-h">
+  <i class="screws" aria-hidden="true"></i>
+  <div class="head"><h2 id="fx-h">FX chains</h2><p>The MIC and SOUNDS strips each have their own insert chain. Load your VST2 and VST3 plugins, VoxDeck's own effects, or both.</p></div>
+  <div class="split flip">
+    <figure class="bezel">
+      <a href="img/fx-1600.webp"><img src="img/fx-800.webp" srcset="img/fx-800.webp 800w, img/fx-1600.webp 1600w" sizes="(max-width: 900px) 92vw, 690px" width="1600" height="940" loading="lazy" decoding="async" alt="VoxDeck's MIC FX chain and SOUNDS FX chain side by side, with VX effects in their slots"></a>
+    </figure>
+    <ul class="spec">
+      <li><h3>Your plugins</h3><p>64-bit VST2 and VST3, plus 32-bit ones through the included bridge. Each file is scanned in a separate process, so a bad one can't take VoxDeck down during the scan.</p></li>
+      <li><h3>Low-latency mode</h3><p>LOW LAT switches off lookahead and oversampling on plugins that expose it, and puts your settings back after.</p></li>
+      <li><h3>FL Studio import</h3><p>Brings in the VST plugins on your mixer inserts with their saved settings, the mixer levels, and your sample channels as pads.</p></li>
+    </ul>
+  </div>
+  <p class="starter"><strong>Start from your mic.</strong> There are starter presets for 26 mics and mic families plus 4 generic types, 90 in all. A 10-second calibration then sets the chain to your voice.</p>
+</section>
+
+<section class="vx" id="vx" aria-labelledby="vx-h">
+  <div class="vx-head">
+    <div class="vfd" aria-hidden="true"><svg viewBox="0 0 62 100"><use href="#d1"/></svg><svg viewBox="0 0 62 100"><use href="#d2"/></svg></div>
+    <div><h2 id="vx-h">12 VX effects, built in</h2><p>Made for live voice. Each has live displays, factory presets and A/B compare, and needs no plugins installed.</p></div>
+  </div>
+  <div class="modules">
+    <figure class="mod"><a href="img/vx-eq-1000.webp"><img src="img/vx-eq-560.webp" srcset="img/vx-eq-560.webp 560w, img/vx-eq-1000.webp 1000w" sizes="(max-width: 760px) 92vw, 545px" width="1000" height="636" loading="lazy" decoding="async" alt="VX EQ: an equaliser curve with numbered bands over a live spectrum"></a><figcaption><h3>VX EQ</h3><p>8-band parametric EQ with a live spectrum.</p></figcaption></figure>
+    <figure class="mod"><a href="img/vx-comp-1000.webp"><img src="img/vx-comp-560.webp" srcset="img/vx-comp-560.webp 560w, img/vx-comp-1000.webp 1000w" sizes="(max-width: 760px) 92vw, 545px" width="1000" height="578" loading="lazy" decoding="async" alt="VX Comp: level history, transfer curve and compressor knobs"></a><figcaption><h3>VX Comp</h3><p>Knee, sidechain filter, and a level and gain-reduction history.</p></figcaption></figure>
+    <figure class="mod"><a href="img/vx-voice-1000.webp"><img src="img/vx-voice-560.webp" srcset="img/vx-voice-560.webp 560w, img/vx-voice-1000.webp 1000w" sizes="(max-width: 760px) 92vw, 545px" width="1000" height="659" loading="lazy" decoding="async" alt="VX Voice: a pitch and formant pad with voice presets marked on it"></a><figcaption><h3>VX Voice</h3><p>Pitch and formant shift, independent of each other.</p></figcaption></figure>
+    <figure class="mod"><a href="img/vx-vocode-1000.webp"><img src="img/vx-vocode-560.webp" srcset="img/vx-vocode-560.webp 560w, img/vx-vocode-1000.webp 1000w" sizes="(max-width: 760px) 92vw, 545px" width="1000" height="625" loading="lazy" decoding="async" alt="VX Vocode: voice bands in teal with vocoded bands in amber"></a><figcaption><h3>VX Vocode</h3><p>Talk through a song, another strip or a synth chord.</p></figcaption></figure>
+    <figure class="mod"><a href="img/vx-gate-1000.webp"><img src="img/vx-gate-560.webp" srcset="img/vx-gate-560.webp 560w, img/vx-gate-1000.webp 1000w" sizes="(max-width: 760px) 92vw, 545px" width="1000" height="578" loading="lazy" decoding="async" alt="VX Gate: level history with the gate threshold and transfer curve"></a><figcaption><h3>VX Gate</h3><p>Gate / expander with hold, hysteresis and a sidechain filter.</p></figcaption></figure>
+    <figure class="mod"><a href="img/vx-tune-1000.webp"><img src="img/vx-tune-560.webp" srcset="img/vx-tune-560.webp 560w, img/vx-tune-1000.webp 1000w" sizes="(max-width: 760px) 92vw, 545px" width="1000" height="614" loading="lazy" decoding="async" alt="VX Tune: detected and corrected pitch drawn against a piano roll"></a><figcaption><h3>VX Tune</h3><p>Real-time pitch correction to a key and scale.</p></figcaption></figure>
+    <figure class="mod"><a href="img/vx-verb-1000.webp"><img src="img/vx-verb-560.webp" srcset="img/vx-verb-560.webp 560w, img/vx-verb-1000.webp 1000w" sizes="(max-width: 760px) 92vw, 545px" width="1000" height="581" loading="lazy" decoding="async" alt="VX Verb: a reverb decay curve with size, decay and pre-delay knobs"></a><figcaption><h3>VX Verb</h3><p>Room, hall and plate reverb.</p></figcaption></figure>
+    <figure class="mod"><a href="img/vx-saturate-1000.webp"><img src="img/vx-saturate-560.webp" srcset="img/vx-saturate-560.webp 560w, img/vx-saturate-1000.webp 1000w" sizes="(max-width: 760px) 92vw, 545px" width="1000" height="605" loading="lazy" decoding="async" alt="VX Saturate: transfer curve and output waveform"></a><figcaption><h3>VX Saturate</h3><p>Tape, tube, wavefold and bitcrush.</p></figcaption></figure>
+    <div class="mod small"><svg class="mini" viewBox="0 0 240 70" preserveAspectRatio="none" aria-hidden="true"><path class="g-dim" d="M0 27.1L2 23.3L4 32.7L6 26.1L8 23.7L10 33.5L12 47.9L14 42.9L16 40.1L18 22.6L20 31.6L22 24.7L24 23.6L26 24.5L28 30.7L30 54.3L32 52.1L34 50.4L36 47.4L38 25.2L40 24.4L42 30.5L44 32.2L46 36.7L48 40.7L50 21.9L52 42.9L54 49.5L56 47.1L58 36.9L60 42.5L62 25.4L64 44.2L66 36.2L68 23.0L70 15.1L72 36.3L74 32.1L76 48.7L78 54.7L80 49.5L82 48.2L84 51.4L86 40.6L88 24.7L90 21.1L92 30.2L94 4.4L96 5.9L98 28.6L100 26.1L102 42.3L104 47.6L106 47.6L108 66.9L110 38.3L112 37.2L114 22.1L116 27.1L118 11.4L120 12.9L122 28.1L124 22.4L126 38.3L128 57.0L130 38.8L132 39.6L134 42.3L136 52.3L138 39.5L140 19.7L142 16.0L144 8.3L146 18.0L148 10.5L150 37.6L152 51.8L154 60.3L156 57.5L158 64.2L160 32.2L162 33.8L164 46.6L166 34.2L168 19.0L170 34.1L172 27.0L174 38.2L176 29.0L178 32.2L180 44.2L182 36.5L184 42.3L186 55.7L188 31.3L190 16.3L192 13.2L194 15.1L196 34.1L198 24.4L200 26.3L202 24.9L204 54.9L206 40.1L208 33.5L210 27.2L212 24.2L214 24.5L216 37.2L218 19.9L220 16.5L222 31.1L224 25.5L226 49.8L228 24.9L230 37.8L232 45.1L234 33.6L236 50.2L238 34.4L240 27.2"/><path class="g-t" d="M0 35.0L2 35.2L4 35.8L6 36.4L8 36.7L10 36.4L12 35.4L14 33.8L16 32.2L18 30.9L20 30.5L22 31.4L24 33.4L26 36.3L28 39.2L30 41.5L32 42.2L34 41.2L36 38.4L38 34.4L40 30.1L42 26.7L44 25.2L46 26.1L48 29.3L50 34.3L52 39.8L54 44.4L56 46.9L58 46.6L60 43.3L62 37.7L64 31.2L66 25.3L68 21.6L70 21.1L72 24.1L74 29.9L76 37.3L78 44.3L80 49.2L82 50.8L84 48.4L86 42.7L88 34.9L90 26.9L92 20.8L94 18.1L96 19.5L98 24.8L100 32.7L102 41.3L104 48.4L106 52.3L108 52.0L110 47.5L112 39.8L114 31.0L116 23.1L118 18.1L120 17.2L122 20.7L124 27.7L126 36.5L128 44.9L130 50.8L132 52.8L134 50.4L136 44.3L138 36.0L140 27.6L142 21.0L144 18.0L146 19.2L148 24.2L150 31.7L152 39.9L154 46.7L156 50.5L158 50.4L160 46.6L162 40.1L164 32.6L166 25.9L168 21.6L170 20.8L172 23.4L174 28.6L176 35.2L178 41.5L180 45.8L182 47.4L184 45.9L186 41.8L188 36.4L190 31.0L192 26.9L194 25.0L196 25.6L198 28.5L200 32.6L202 37.0L204 40.5L206 42.3L208 42.2L210 40.4L212 37.6L214 34.4L216 31.9L218 30.4L220 30.3L222 31.3L224 33.0L226 34.8L228 36.2L230 36.9L232 36.9L234 36.3L236 35.6L238 35.1L240 35.0"/></svg><div class="cap"><h3>VX Denoise</h3><p>Noise suppression with RNNoise.</p></div></div>
+    <div class="mod small"><svg class="mini" viewBox="0 0 240 70" preserveAspectRatio="none" aria-hidden="true"><path class="g-a" d="M0 20H240" stroke-dasharray="4 4"/><path class="g-t" d="M0 20.0L2 20.0L4 20.0L6 20.0L8 20.0L10 20.0L12 20.0L14 20.0L16 20.0L18 20.0L20 20.0L22 20.0L24 20.0L26 20.0L28 20.0L30 20.0L32 20.0L34 20.0L36 20.0L38 20.0L40 20.0L42 20.0L44 20.0L46 20.0L48 20.0L50 20.0L52 20.0L54 20.0L56 20.0L58 20.0L60 20.0L62 20.0L64 20.0L66 20.0L68 20.0L70 20.0L72 20.0L74 20.0L76 20.0L78 20.0L80 20.0L82 20.0L84 20.0L86 20.0L88 20.0L90 20.0L92 20.0L94 20.0L96 20.0L98 20.0L100 20.0L102 20.0L104 20.0L106 20.0L108 20.0L110 20.0L112 20.0L114 20.0L116 20.0L118 20.0L120 20.1L122 20.1L124 20.2L126 20.3L128 20.5L130 20.7L132 21.1L134 21.6L136 22.2L138 23.1L140 24.3L142 25.8L144 27.5L146 29.7L148 32.2L150 34.9L152 38.0L154 41.2L156 44.4L158 47.4L160 50.3L162 52.7L164 54.5L166 55.6L168 56.0L170 55.6L172 54.5L174 52.7L176 50.3L178 47.4L180 44.4L182 41.2L184 38.0L186 34.9L188 32.2L190 29.7L192 27.5L194 25.8L196 24.3L198 23.1L200 22.2L202 21.6L204 21.1L206 20.7L208 20.5L210 20.3L212 20.2L214 20.1L216 20.1L218 20.0L220 20.0L222 20.0L224 20.0L226 20.0L228 20.0L230 20.0L232 20.0L234 20.0L236 20.0L238 20.0L240 20.0"/></svg><div class="cap"><h3>VX De-Ess</h3><p>Tames harsh "s" sounds.</p></div></div>
+    <div class="mod small"><svg class="mini" viewBox="0 0 240 70" preserveAspectRatio="none" aria-hidden="true"><path class="g-a" d="M0 18H240"/><path class="g-t" d="M0 60.0L2 57.4L4 54.8L6 52.2L8 49.6L10 47.1L12 44.7L14 42.5L16 40.4L18 38.6L20 37.0L22 35.6L24 34.6L26 34.0L28 33.6L30 33.7L32 34.1L34 34.9L36 36.1L38 37.6L40 39.5L42 41.7L44 44.2L46 47.0L48 50.0L50 53.3L52 56.7L54 59.7L56 56.1L58 52.5L60 48.9L62 45.3L64 41.9L66 38.7L68 35.7L70 32.9L72 30.5L74 28.5L76 26.9L78 25.7L80 24.9L82 24.6L84 24.8L86 25.5L88 26.7L90 28.4L92 30.5L94 33.1L96 36.1L98 39.5L100 43.3L102 47.3L104 51.6L106 56.1L108 59.3L110 54.7L112 50.0L114 45.4L116 40.9L118 36.6L120 32.5L122 28.8L124 25.4L126 22.5L128 20.0L130 20.0L132 20.0L134 20.0L136 20.0L138 20.0L140 20.0L142 20.0L144 20.8L146 23.6L148 26.9L150 30.7L152 35.0L154 39.7L156 44.7L158 50.0L160 55.6L162 58.8L164 53.0L166 47.3L168 41.7L170 36.3L172 31.1L174 26.2L176 21.8L178 20.0L180 20.0L182 20.0L184 20.0L186 20.0L188 20.0L190 20.0L192 20.0L194 20.0L196 20.0L198 20.0L200 20.0L202 20.8L204 25.4L206 30.6L208 36.2L210 42.3L212 48.6L214 55.2L216 58.1L218 51.3L220 44.5L222 37.9L224 31.5L226 25.5L228 20.0L230 20.0L232 20.0L234 20.0L236 20.0L238 20.0L240 20.0"/></svg><div class="cap"><h3>VX Limit</h3><p>Holds peaks under a ceiling, true peak if you want.</p></div></div>
+    <div class="mod small"><svg class="mini" viewBox="0 0 240 70" preserveAspectRatio="none" aria-hidden="true"><path class="g-f" d="M12 62V10h18V62ZM50 62V27h18V62ZM88 62V38h18V62ZM126 62V46h18V62ZM164 62V51h18V62ZM202 62V54h18V62Z"/></svg><div class="cap"><h3>VX Echo</h3><p>Echo for your voice or your sounds.</p></div></div>
+  </div>
+  <p class="lat"><strong>About delay:</strong> most of the twelve add none. Denoise adds 30 ms. Voice and Tune add 22 ms, or 12 ms in low-latency mode. Limit adds some when you switch on lookahead or true peak, and Saturate when you switch on oversampling. Your driver, buffer and any plugins add theirs on top.</p>
+</section>
+
+<section class="unit quick" aria-labelledby="quick-h">
+  <i class="screws" aria-hidden="true"></i>
+  <div class="split">
+    <figure class="bezel">
+      <img src="img/quickfx-600.webp" width="600" height="420" loading="lazy" decoding="async" alt="QUICK FX panel with Echo, Reverb, Pitch, Pan and Behind keys, each with an amount slider and a hotkey">
+    </figure>
+    <div>
+      <h2 id="quick-h">QUICK FX, mid-call</h2>
+      <p>Echo, reverb, pitch, pan and "behind you" on one key each, with their own global hotkeys. They sit after your mic chain, so Discord, the game mic and recordings of your voice all get them. Pan and behind need your friends to be listening in stereo, and pitch adds a small delay (12 ms, or 22 ms at -2 semitones and lower).</p>
+      <h3>Built for being live</h3>
+      <ul class="ticks">
+        <li>PANIC stops every sound and mutes your mic.</li>
+        <li>Push-to-talk, push-to-mute, and a warning when you talk while muted.</li>
+        <li>If VoxDeck crashes while loading, the next start holds your plugins back so you can switch them on one at a time.</li>
+        <li><i>Gaming / safe</i> trades some delay for a bigger buffer, if you hear pops while gaming.</li>
+        <li>Nothing is downloaded without your OK. Updates come from GitHub Releases and are SHA-256 checked.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="unit" id="start" aria-labelledby="start-h">
+  <i class="screws" aria-hidden="true"></i>
+  <div class="head"><h2 id="start-h">Set it up</h2><p>Close Voicemeeter and FL Studio while VoxDeck runs, so they don't fight over the same devices.</p></div>
+  <ol class="path" aria-label="Where your voice goes">
+    <li><b>Your mic</b><span>into the MIC strip</span></li>
+    <li><b>VoxDeck</b><span>effects, then bus B1</span></li>
+    <li><b>CABLE Input</b><span>one end of VB-CABLE</span></li>
+    <li><b>CABLE Output</b><span>the other end</span></li>
+    <li><b>Discord</b><span>picks it as the mic</span></li>
+  </ol>
+  <ol class="steps">
+    <li><svg class="num" viewBox="0 0 62 100" aria-hidden="true"><use href="#d1"/></svg><div><h3>Download and run the setup</h3><p>Get <a href="https://github.com/Cuppaxx/VoxDeck/releases/latest">VoxDeck-Setup.exe</a> from GitHub. It installs for your user and needs no admin. VoxDeck isn't code-signed yet, so Windows may say <i>"Windows protected your PC"</i>: click <b>More info</b>, then <b>Run anyway</b>.</p></div></li>
+    <li><svg class="num" viewBox="0 0 62 100" aria-hidden="true"><use href="#d2"/></svg><div><h3>Install VB-CABLE</h3><p><a href="https://vb-audio.com/Cable/">VB-CABLE</a> is free and becomes your Discord mic. The setup wizard can download and install it for you, only if you agree.</p></div></li>
+    <li><svg class="num" viewBox="0 0 62 100" aria-hidden="true"><use href="#d3"/></svg><div><h3>Start VoxDeck</h3><p>The wizard picks your mic, your headphones (A1) and <b>B1 = CABLE Input</b>. It can also import an FL Studio project.</p></div></li>
+    <li><svg class="num" viewBox="0 0 62 100" aria-hidden="true"><use href="#d4"/></svg><div><h3>Pick the mic in Discord</h3><p>Set the microphone to <b>CABLE Output (VB-Audio Virtual Cable)</b>. Do the same in OBS or anything else.</p></div></li>
+    <li><svg class="num" viewBox="0 0 62 100" aria-hidden="true"><use href="#d5"/></svg><div><h3>Optional: a clean game mic</h3><p>Set B2 to <i>Speakers (Steam Streaming Microphone)</i> and pick <i>Microphone (Steam Streaming Microphone)</i> in the game. Set both to 2 channels, 48000 Hz in Windows Sound settings.</p></div></li>
+  </ol>
+
+  <div class="req" id="requirements">
+    <h3>Requirements</h3>
+    <dl>
+      <div><dt>System</dt><dd>Windows 10 version 2004 (build 19041) or newer, or Windows 11, 64-bit</dd></div>
+      <div><dt>Discord mic</dt><dd>VB-CABLE, free, installed separately</dd></div>
+      <div><dt>Audio</dt><dd>Any WASAPI device. ASIO interfaces are supported.</dd></div>
+      <div><dt>Plugins</dt><dd>Optional: VST2 / VST3, 64-bit, or 32-bit through the included bridge</dd></div>
+      <div><dt>FL Studio</dt><dd>Optional, only to import an existing project</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="faq" id="faq" aria-labelledby="faq-h">
+  <h2 id="faq-h">Straight answers</h2>
+  <details open><summary>Is it really free?</summary><p>Yes. VoxDeck is free software under the GNU AGPL v3: you can use, study, change and share it. If you share a modified version, including running it as a service, you must share its source under the same licence.</p></details>
+  <details><summary>Why does Windows warn me about the installer?</summary><p>The installer isn't code-signed yet, so SmartScreen doesn't recognise it. The source is <a href="https://github.com/Cuppaxx/VoxDeck">public on GitHub</a>, and you can build it yourself if you'd rather.</p></details>
+  <details><summary>Is it a Voicemeeter alternative?</summary><p>It does the same kind of job: strips, A and B buses, and click-to-route keys. It doesn't come with a virtual audio driver of its own, so you need VB-CABLE (free) for Discord to have a microphone to pick.</p></details>
+  <details><summary>Can it run FL Studio's own plugins?</summary><p>No. Parametric EQ, Soundgoodizer, Gross Beat and the rest can't run outside FL Studio. When you import a project they come in as placeholders that pass audio through untouched. The VST plugins in the project load with their saved settings. <a href="https://github.com/Cuppaxx/VoxDeck/blob/main/docs/fl-native-plugins.md">More on why</a>.</p></details>
+  <details><summary>How much delay does it add?</summary><p>That depends on your driver, buffer size and effects. VoxDeck shows a readout for each path, and can measure the real round trip with a cable from your interface's output to its input.</p></details>
+  <details><summary>Does it run on Mac or Linux?</summary><p>No, Windows only.</p></details>
+  <details><summary>Does this website track me?</summary><p>The page has no analytics, cookies, outside fonts or outside scripts. GitHub hosts it, so GitHub sees ordinary request logs.</p></details>
+</section>
+
+<section class="unit" id="licence" aria-labelledby="lic-h">
+  <i class="screws" aria-hidden="true"></i>
+  <div class="end-dl">
+    <svg width="84" height="84" aria-hidden="true"><use href="#emblem"/></svg>
+    <div><h2>Get VoxDeck</h2><p>Windows only, free, not code-signed. VB-CABLE is installed separately.</p></div>
+    <a class="key lit-teal big" href="https://github.com/Cuppaxx/VoxDeck/releases/latest"><svg width="26" height="26" aria-hidden="true"><use href="#dl"/></svg><span>Download<small>latest release on GitHub</small></span></a>
+  </div>
+  <div class="credits">
+    <h2 id="lic-h">Licence and credits</h2>
+    <p>Designed and developed by <b>Cuppax</b>. VoxDeck is licensed under the <a href="https://github.com/Cuppaxx/VoxDeck/blob/main/LICENSE">GNU Affero General Public License v3</a>. It's built with <a href="https://juce.com">JUCE</a> (AGPLv3 / commercial) and also uses the Steinberg ASIO SDK (GPLv3 / Steinberg licence), <a href="https://git.iem.at/zmoelnig/FST">FST</a> for VST 2 hosting, <a href="https://github.com/xiph/rnnoise">RNNoise</a> (BSD 3-Clause), <a href="https://onnxruntime.ai">ONNX Runtime</a> (MIT) and the HT-Demucs model (Meta AI Research, MIT).</p>
+    <p class="fine">VoxDeck is an independent project. It is not affiliated with VB-Audio (Voicemeeter, VB-CABLE), Image-Line (FL Studio), Discord, Valve or Elgato. VST and ASIO are trademarks of Steinberg Media Technologies GmbH.</p>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <a href="https://github.com/Cuppaxx/VoxDeck">Source on GitHub</a>
+  <a href="https://github.com/Cuppaxx/VoxDeck/releases">Releases</a>
+  <a href="https://github.com/Cuppaxx/VoxDeck/issues">Report a problem</a>
+  <a href="https://github.com/Cuppaxx/VoxDeck/blob/main/LICENSE">Licence</a>
+  <a href="#top">Back to top</a>
+</footer>
+</body>
+</html>

@@ -1,0 +1,6 @@
+# Crawlers only read robots.txt at the root of a host, so this copy under /VoxDeck/
+# has no effect. The sitemap has to be submitted by hand in Search Console.
+User-agent: *
+Allow: /
+
+Sitemap: https://cuppaxx.github.io/VoxDeck/sitemap.xml
