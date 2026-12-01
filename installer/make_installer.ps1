@@ -44,6 +44,7 @@ if (Test-Path (Join-Path $root 'libs\rnnoise')) { Copy-Item (Join-Path $root 'li
 if (Test-Path (Join-Path $root 'libs\onnxruntime')) { Copy-Item (Join-Path $root 'libs\onnxruntime') (Join-Path $src 'libs\onnxruntime') -Recurse }
 # what the build needs besides the code: icons, the easter egg, the mic starter presets, the Stream Deck plugin, docs
 foreach ($d in 'Resources', 'docs', 'integrations') { if (Test-Path (Join-Path $root $d)) { Copy-Item (Join-Path $root $d) (Join-Path $src $d) -Recurse } }
+Remove-Item (Join-Path $src 'docs\media') -Recurse -Force -ErrorAction SilentlyContinue   # README pictures: 7 MB the build doesn't need
 @"
 VoxDeck - (c) Cuppax. VoxDeck itself is free software under the GNU Affero General Public License v3 (LICENSE).
 Source: https://github.com/Cuppaxx/VoxDeck
