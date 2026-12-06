@@ -21,6 +21,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <shellapi.h>
+#include <urlmon.h>
 #include <cwctype>
 #include <string>
 #include <vector>
@@ -193,24 +194,29 @@ static std::wstring installedVoxDeck()   // the installer's Apps & features entr
     return {};
 }
 
-// where VoxDeck.exe is: the running copy first
-static std::wstring findVoxDeck (DWORD& runningPid)
+// every VoxDeck.exe on this PC: running copies first, then the installed one and the usual folders
+static std::vector<std::wstring> allVoxDecks (DWORD& runningPid)
 {
     runningPid = 0;
+    std::vector<std::wstring> found;
+    auto add = [&found] (const std::wstring& path)
+    {
+        if (path.empty() || ! fileExists (path)) return;
+        for (auto& f : found) if (lstrcmpiW (f.c_str(), path.c_str()) == 0) return;
+        found.push_back (path);
+    };
     for (auto& p : findProcs (L"VoxDeck.exe", true))
     {
-        const auto path = imagePath (p.pid);
-        runningPid = p.pid;
-        if (! path.empty() && fileExists (path)) return path;
+        if (runningPid == 0) runningPid = p.pid;
+        add (imagePath (p.pid));
     }
-    std::vector<std::wstring> candidates { installedVoxDeck(),
-                                           envPath (L"LOCALAPPDATA", L"\\Programs\\VoxDeck\\VoxDeck.exe"),
-                                           envPath (L"ProgramFiles", L"\\VoxDeck\\VoxDeck.exe") };
+    add (installedVoxDeck());
+    add (envPath (L"LOCALAPPDATA", L"\\Programs\\VoxDeck\\VoxDeck.exe"));
+    add (envPath (L"ProgramFiles", L"\\VoxDeck\\VoxDeck.exe"));
     wchar_t self[MAX_PATH * 2] {};
     if (GetModuleFileNameW (nullptr, self, (DWORD) (sizeof (self) / sizeof (self[0]))) > 0)
-        candidates.push_back (folderOf (self) + L"\\VoxDeck.exe");   // the fixer put next to VoxDeck
-    for (auto& c : candidates) if (! c.empty() && fileExists (c)) return c;
-    return {};
+        add (folderOf (self) + L"\\VoxDeck.exe");   // the fixer put next to VoxDeck
+    return found;
 }
 
 // "1.2.4" from the exe's version resource; false if it has none
@@ -243,6 +249,46 @@ static std::wstring versionText (const int v[3])
     return std::to_wstring (v[0]) + L"." + std::to_wstring (v[1]) + L"." + std::to_wstring (v[2]);
 }
 
+static bool olderThan (const int a[3], const int b[3])
+{
+    return a[0] != b[0] ? a[0] < b[0] : a[1] != b[1] ? a[1] < b[1] : a[2] < b[2];
+}
+
+// the newest VoxDeck.exe of all the copies (an old copy running from another folder doesn't hide an updated install)
+static std::wstring findVoxDeck (DWORD& runningPid, int version[3], std::wstring& copies)
+{
+    version[0] = version[1] = version[2] = -1;
+    copies.clear();
+    std::wstring best;
+    for (auto& path : allVoxDecks (runningPid))
+    {
+        int v[3] { -1, -1, -1 };
+        const bool known = fileVersion (path, v);
+        copies += L"\n\x2022  " + (known ? versionText (v) : std::wstring (L"?")) + L"   " + path;
+        if (best.empty() || (known && olderThan (version, v))) { best = path; if (known) { version[0] = v[0]; version[1] = v[1]; version[2] = v[2]; } }
+    }
+    return best;
+}
+
+// downloads the latest VoxDeck-Setup.exe from GitHub and runs it (it asks "Install VoxDeck?" itself); true once it has run
+static bool installLatest()
+{
+    wchar_t tmp[MAX_PATH] {};
+    if (GetTempPathW (MAX_PATH, tmp) == 0) return false;
+    const std::wstring setup = std::wstring (tmp) + L"VoxDeck-Setup-latest.exe";
+    DeleteFileW (setup.c_str());
+    if (URLDownloadToFileW (nullptr, L"https://github.com/Cuppaxx/VoxDeck/releases/latest/download/VoxDeck-Setup.exe", setup.c_str(), 0, nullptr) != S_OK)
+        return false;
+    // a real exe of a sensible size, not an error page
+    HANDLE h = CreateFileW (setup.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size {}; char mz[2] {}; DWORD got = 0;
+    const bool ok = GetFileSizeEx (h, &size) && size.QuadPart > 1000000 && ReadFile (h, mz, 2, &got, nullptr) && got == 2 && mz[0] == 'M' && mz[1] == 'Z';
+    CloseHandle (h);
+    if (! ok) return false;
+    return run (setup, L"", true, INFINITE);
+}
+
 //==============================================================================
 int WINAPI wWinMain (HINSTANCE, HINSTANCE, PWSTR, int)
 {
@@ -254,9 +300,12 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, PWSTR, int)
              L"Go ahead?", MB_YESNO | MB_ICONQUESTION) != IDYES)
         return 0;
 
-    // 2. VoxDeck itself
+    // 2. VoxDeck itself: the newest copy on this PC
     DWORD voxPid = 0;
-    const auto voxdeck = findVoxDeck (voxPid);
+    int have[3] {}, need[3] {};
+    parseVersion (kMinVersion, need);
+    std::wstring copies;
+    auto voxdeck = findVoxDeck (voxPid, have, copies);
     if (voxdeck.empty())
     {
         if (ask (L"VoxDeck isn't installed on this PC (or I can't find it).\n\nInstall VoxDeck first - download VoxDeck-Setup.exe from\n"
@@ -265,20 +314,25 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, PWSTR, int)
         return 1;
     }
 
-    // 3. new enough for --quit / --fix-setup
+    // 3. new enough for --quit / --fix-setup: if not, offer to install the latest VoxDeck right now
+    if (have[0] < 0 || olderThan (have, need))
     {
-        int have[3] {}, need[3] {};
-        parseVersion (kMinVersion, need);
-        const bool known = fileVersion (voxdeck, have);
-        const bool old = ! known || have[0] < need[0] || (have[0] == need[0] && (have[1] < need[1] || (have[1] == need[1] && have[2] < need[2])));
-        if (old)
+        if (ask (L"I need VoxDeck " + std::wstring (kMinVersion) + L" or newer. The VoxDeck copies on this PC:" + copies
+                 + L"\n\nInstall the latest VoxDeck now? I'll download VoxDeck-Setup.exe from VoxDeck's GitHub page and run it "
+                   L"(your settings stay).\n\nNo = update it yourself (VoxDeck > Menu > Check for updates), then run me again.",
+                 MB_YESNO | MB_ICONQUESTION) != IDYES)
+            return 1;
+        if (! installLatest())
         {
-            const std::wstring what = known ? L"This PC has VoxDeck " + versionText (have) + L"; I need " + kMinVersion + L" or newer."
-                                            : L"I need VoxDeck " + std::wstring (kMinVersion) + L" or newer.";
-            if (ask (L"Update VoxDeck first: open VoxDeck > Menu > Check for updates, then run me again.\n\n" + what
-                     + (voxPid != 0 ? std::wstring() : std::wstring (L"\n\nStart VoxDeck now?")),
-                     (voxPid != 0 ? MB_OK : MB_YESNO) | MB_ICONINFORMATION) == IDYES)
-                run (voxdeck, L"", false);
+            if (ask (L"I couldn't download or run the VoxDeck installer. Open the download page instead?", MB_YESNO | MB_ICONWARNING) == IDYES)
+                ShellExecuteW (nullptr, L"open", kReleases, nullptr, nullptr, SW_SHOWNORMAL);
+            return 1;
+        }
+        voxdeck = findVoxDeck (voxPid, have, copies);
+        if (voxdeck.empty() || have[0] < 0 || olderThan (have, need))
+        {
+            ask (L"VoxDeck still isn't " + std::wstring (kMinVersion) + L" or newer (the installer may have been cancelled). The copies on this PC:"
+                 + copies + L"\n\nUpdate VoxDeck, then run me again.", MB_OK | MB_ICONINFORMATION);
             return 1;
         }
     }
@@ -334,6 +388,13 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, PWSTR, int)
     }
 
     // 6. VoxDeck does the rest and shows what it changed
+    {
+        size_t n = 0;
+        for (size_t i = copies.find (L'\x2022'); i != std::wstring::npos; i = copies.find (L'\x2022', i + 1)) ++n;
+        if (n > 1)
+            ask (L"There's more than one VoxDeck on this PC:" + copies + L"\n\nI'm using the newest one:\n" + voxdeck
+                 + L"\n\nDelete the other copies (or their shortcuts) so you don't open an old one by mistake.", MB_OK | MB_ICONINFORMATION);
+    }
     if (closedVoicemeeter)
         ask (L"Voicemeeter is closed. If it starts with Windows, turn that off so it doesn't come back: Task Manager > Startup apps > "
              L"Voicemeeter > Disable.\n\nVoxDeck starts now and shows what it changed and what's left for you (Discord's settings, "

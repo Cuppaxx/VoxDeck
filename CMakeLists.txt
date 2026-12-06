@@ -235,7 +235,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/fixer/fixer.cpp")
         target_compile_definitions(${target} PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
             "FIXER_NAME=\"${display_name}\""
             "FIXER_MIN_VERSION=\"1.2.4\"")   # the first VoxDeck with --quit / --fix-setup
-        target_link_libraries(${target} PRIVATE user32 shell32 advapi32 version)
+        target_link_libraries(${target} PRIVATE user32 shell32 advapi32 version urlmon)
         set_target_properties(${target} PROPERTIES
             OUTPUT_NAME "${output_name}"
             MSVC_RUNTIME_LIBRARY "MultiThreaded"   # /MT: one exe, nothing to install
