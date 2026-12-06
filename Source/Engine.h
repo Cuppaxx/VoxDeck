@@ -130,9 +130,42 @@ public:
     juce::String appStatus (int app) const;
     juce::StringArray echoWarnings();                 // APP strips that capture the A1 device while routed to A1
 
+    // ROUTING CHECK (EngineApps.cpp): routing mistakes in plain words, each with a one-click fix where VoxDeck can
+    // make one (HARDWARE OUT shows them; About > System copies them for support). Pure on `RoutingFacts`, so tests
+    // can feed made-up device lists.
+    struct RoutingProblem
+    {
+        enum Fix { FixNone = 0, FixPickA1, FixPickB1, FixInstallCable, FixStripB1Off, FixAppSource, FixMicB1On, FixSoundSettings };
+        juce::String key;              // "a1", "b1", "mic-b1", "discord-b1", "discord-out", "default-cable", "echo"
+        bool serious = true;           // red: you / Discord hear nothing, or friends hear themselves
+        juce::String text, detail;     // the one-liner; what's wrong and what to do, in plain words
+        int fix = FixNone;
+        int strip = -1;                // StripId the fix changes (FixStripB1Off / FixAppSource)
+        juce::String device, exe;      // FixPickA1 / FixPickB1: the device to pick; FixAppSource: the exe ("" = Everything else)
+        juce::String fixLabel;         // the menu item; "" = nothing VoxDeck can change (the detail says what to do)
+    };
+    struct RoutingFacts
+    {
+        juce::StringArray outs;        // playback devices
+        juce::String defaultOut;       // Windows default playback device
+        std::vector<std::pair<juce::String, juce::StringArray>> appDevices;   // exe -> playback devices it plays on
+        bool appsKnown = false;        // appDevices was read (the "Discord plays into CABLE" check needs it)
+        bool perAppCapture = true;     // AppCap::isSupported()
+    };
+    RoutingFacts routingFacts (bool scanApps);        // one WASAPI scan; apps from the APPS mixer if it runs, else listSessions() if scanApps
+    std::vector<RoutingProblem> routingProblems (const RoutingFacts&);
+    // Applies p's fix. False: it needs the user (a picker, a web page, Discord's own settings). needsApply: call
+    // applyDevices() (and refresh the UI) afterwards.
+    bool applyRoutingFix (const RoutingProblem& p, bool& needsApply);
+    static juce::String routingReport (const std::vector<RoutingProblem>&);   // plain text, for bug reports
+
     // APP strip sources (EngineApps.cpp): device loopback or per-process capture
     AppCap::Source appSource[NumApps];
     void setAppSourceType (int app, int type);        // A1 goes off when leaving device loopback; then applyDevices()
+    // APP strips still on their default Voicemeeter device that isn't in `outs`: with per-app capture they become
+    // DESKTOP = Everything else, DISCORD = Discord.exe, SPOTIFY = Spotify.exe; without it a silent fallback device or off.
+    // Returns how many strips changed. applyDevices() calls it; public for --selftest app-defaults.
+    int fixMissingAppDefaults (const juce::StringArray& outs, bool perAppCapture);
     void updateAppSources();                          // new targets / exclusions to the running app sources, live
     AppCap::Config appConfig (int app);
     juce::String appSourceLine (int app, juce::String* tooltip = nullptr);   // the strip's device line
@@ -220,6 +253,7 @@ public:
     std::atomic<int> recordSource { 0 };   // toolbar REC: 0 mic (with FX), 1 sounds, 2 mic + sounds, 3 everything on B1, 4 Play Area   // SOUNDS insert off (everything on the strip goes through it otherwise)
     MicPrep micPrep;                    // Sound settings: mic input conditioning (all off by default)
     BusSound busSound[NumBuses];        // Sound settings: tone / mono / crossfeed / limiter per bus
+    EarMix ears;                        // Accessibility: hear everything (A1 / A2 only) in one ear / mono / balance; off by default
 
     void rebuildHotkeys();
     float updateDuck (const juce::AudioBuffer<float>& mic, int n);   // audio thread: returns the duck gain for this block

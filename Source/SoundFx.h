@@ -67,3 +67,38 @@ private:
     int lpos = 0;
     float gain = 1.0f;
 };
+
+// Accessibility (hearing in one ear): moves everything you hear on A1 / A2 to one ear, or to both ears in mono,
+// with a fine balance. Applied after each listening bus' fader and Sound settings (so after its limiter); never on
+// B1 / B2 - what Discord and games hear is not changed. Off by default. One setting for A1 and A2; the smoothing
+// state of each bus lives on the audio thread. Every output sample is a weighted average of L and R (weights <= 1),
+// so it can never be louder than the louder input channel - a limiter's ceiling still holds.
+class EarMix
+{
+public:
+    enum Mode { Stereo = 0, Mono, LeftOnly, RightOnly };
+    std::atomic<int> mode { Stereo };       // what the UI calls "Hear everything in"
+    std::atomic<float> balance { 0.0f };    // -1 left .. +1 right, used with Stereo / Mono. Leaning folds the stereo in,
+                                            // so content panned to the quiet side is never lost (fully left = LeftOnly)
+
+    // L' = ll * L + lr * R,  R' = rl * L + rr * R
+    struct Matrix
+    {
+        float ll = 1.0f, lr = 0.0f, rl = 0.0f, rr = 1.0f;
+        bool operator== (const Matrix& o) const { return ll == o.ll && lr == o.lr && rl == o.rl && rr == o.rr; }
+        bool isIdentity() const { return ll == 1.0f && lr == 0.0f && rl == 0.0f && rr == 1.0f; }
+    };
+    // pure: the mix a setting asks for (Stereo at centre is exactly the identity)
+    static Matrix target (int hearIn, float bal);
+    // pure: mixes n samples in place, gliding cur towards to by k per sample (k = 1: jump straight there)
+    static void apply (float* L, float* R, int n, Matrix& cur, const Matrix& to, float k);
+
+    bool active() const { return mode.load() != Stereo || std::abs (balance.load()) > 0.005f; }
+    void process (int which, float* L, float* R, int n, double sampleRate);   // audio thread; which: 0 = A1, 1 = A2
+
+    std::unique_ptr<juce::XmlElement> toXml() const;
+    void fromXml (const juce::XmlElement*);   // nullptr (older session / import without it): keeps what is set
+
+private:
+    Matrix cur[2];
+};

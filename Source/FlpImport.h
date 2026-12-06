@@ -55,9 +55,19 @@ namespace FlpImport
         std::vector<Slot> soundsChain; // the insert most sound channels are routed to (if not master)
         int soundsInsert = -1;
         juce::StringArray notes;
+
+        // How far the event stream could be read. false = it fell apart before its end (an FL format VoxDeck
+        // doesn't know yet), so whatever came after streamStoppedAt is missing.
+        bool streamComplete = true;
+        juce::int64 streamStoppedAt = 0, streamEnd = 0;
+        int eventCount = 0;
     };
 
     bool load (const juce::File& flp, Project& out, juce::String& error);
+
+    // Plain-language lines for the import dialog: where VoxDeck looks for the mic chain, Sounds FX and sounds,
+    // what it actually found in this project, and why a part came out empty. Empty when nothing needs explaining.
+    juce::StringArray explainFindings (const Project& P);
 
     // Most recent "FL SETTINGS" style project: newest .flp among likely candidates.
     juce::File findDefaultProject();

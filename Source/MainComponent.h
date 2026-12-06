@@ -179,6 +179,16 @@ public:
 private:
     SpectrumComp spectrum { engine };
     int tickCount = 0;
+    // ROUTING CHECK: one red line while something is routed wrong; click = each problem with its fix (Engine::routingProblems)
+    juce::Label routing;
+    std::vector<Engine::RoutingProblem> problems;
+    Engine::RoutingFacts facts;
+    juce::uint32 factsAtMs = 0;
+    juce::String factsFor;                 // the device setup the facts were read for (a change re-reads them)
+    struct RoutingScan;                    // which apps play where, read off the message thread every 20 s (MainComponent.cpp)
+    std::shared_ptr<RoutingScan> routingScan;
+    void updateRouting (bool fresh);
+    void showRoutingMenu();
 };
 
 class ChainComp : public juce::Component, public juce::FileDragAndDropTarget
@@ -463,9 +473,13 @@ public:
     void openSoundSettings();
     void openBufferTuner();
     void openLatencyMeter();
+    void openAccessibility();             // main menu > Accessibility... (hear A1 / A2 in one ear)
+    void openDiagnostics();               // main menu > Bug report / diagnostics... (everything, for support)
     std::unique_ptr<juce::DocumentWindow> toolWin;
     juce::Image renderSoundSettings();   // snapshots
     juce::Image renderAbout (double birdTime, int tab);
+    static juce::String bugReportText (Engine&);   // Menu > Bug report / diagnostics (tests)
+    static juce::Image renderBugReport (Engine&);
     void playUiSound (int which);   // 0 intro tick, 1 bird chirp: synthesized, A1 preview bus only
     std::unique_ptr<juce::DocumentWindow> soundWin;
 

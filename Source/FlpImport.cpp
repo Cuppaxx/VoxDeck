@@ -23,39 +23,83 @@ namespace
 
 juce::String eventText (const juce::uint8* d, size_t n) { return text (d, n); }
 
-bool parseEvents (const juce::MemoryBlock& file, std::vector<Event>& out, juce::String& err)
+namespace
 {
-    auto* p = (const juce::uint8*) file.getData();
-    const size_t size = file.getSize();
-    if (size < 22 || std::memcmp (p, "FLhd", 4) != 0) { err = "Not an FL Studio project"; return false; }
-    const auto hl = juce::ByteOrder::littleEndianInt (p + 4);
-    size_t pos = 8 + hl;
-    if (pos + 8 > size || std::memcmp (p + pos, "FLdt", 4) != 0) { err = "FL project data chunk missing"; return false; }
-    const size_t dl = juce::ByteOrder::littleEndianInt (p + pos + 4);
-    pos += 8;
-    const size_t end = juce::jmin (size, pos + dl);
-    while (pos < end)
+    // FL 26 changed event 172 (0xAC, in the fixed 4-byte DWORD range 128..191) into a varint-length data event.
+    // FL 2024/2025 still write it as a plain DWORD and FL 21 and older don't write it at all. Reading an FL 26 file
+    // the old way consumes 4 bytes where FL wrote 2, every later event is misaligned and the stream falls apart
+    // right after the header - no channels, no inserts. (Found and verified on real FL 25.2.5 / 26.1.1 saves by the
+    // PyFLP fork github.com/Meowrium/PyFLP, commits 1fee4318 + 9cae5fdf.)
+    enum class Ev172 { ByVersion, Dword, Varint };
+
+    struct StreamResult { bool complete = false; size_t stoppedAt = 0, dataEnd = 0; int flMajor = 0; };
+
+    bool readEventStream (const juce::MemoryBlock& file, std::vector<Event>& out, juce::String& err, Ev172 mode, StreamResult& res)
     {
-        const int id = p[pos++];
-        Event e { id, 0, nullptr, 0 };
-        if (id < 64)       { if (pos + 1 > end) break; e.value = p[pos]; pos += 1; }
-        else if (id < 128) { if (pos + 2 > end) break; e.value = juce::ByteOrder::littleEndianShort (p + pos); pos += 2; }
-        else if (id < 192) { if (pos + 4 > end) break; e.value = juce::ByteOrder::littleEndianInt (p + pos); pos += 4; }
-        else
+        auto* p = (const juce::uint8*) file.getData();
+        const size_t size = file.getSize();
+        if (size < 22 || std::memcmp (p, "FLhd", 4) != 0) { err = "Not an FL Studio project"; return false; }
+        const auto hl = juce::ByteOrder::littleEndianInt (p + 4);
+        size_t pos = 8 + hl;
+        if (pos + 8 > size || std::memcmp (p + pos, "FLdt", 4) != 0) { err = "FL project data chunk missing"; return false; }
+        const size_t dl = juce::ByteOrder::littleEndianInt (p + pos + 4);
+        pos += 8;
+        const size_t end = juce::jmin (size, pos + dl);
+        res = {};
+        res.dataEnd = end;
+        auto readVarint = [&] (size_t& len)
         {
-            size_t len = 0; int shift = 0;
+            len = 0; int shift = 0;
             while (pos < end)
             {
                 const auto b = p[pos++];
-                len |= (size_t) (b & 0x7f) << shift; shift += 7;
-                if ((b & 0x80) == 0) break;
+                if (shift < 63) len |= (size_t) (b & 0x7f) << shift;
+                shift += 7;
+                if ((b & 0x80) == 0) return true;
             }
-            if (pos + len > end) break;
-            e.data = p + pos; e.size = len; pos += len;
+            return false;
+        };
+        bool ok = true;
+        while (pos < end)
+        {
+            const int id = p[pos++];
+            Event e { id, 0, nullptr, 0 };
+            const bool varint172 = id == 172 && (mode == Ev172::Varint || (mode == Ev172::ByVersion && res.flMajor >= 26));
+            if (id < 64)       { if (pos + 1 > end) { ok = false; break; } e.value = p[pos]; pos += 1; }
+            else if (id < 128) { if (pos + 2 > end) { ok = false; break; } e.value = juce::ByteOrder::littleEndianShort (p + pos); pos += 2; }
+            else if (id < 192 && ! varint172) { if (pos + 4 > end) { ok = false; break; } e.value = juce::ByteOrder::littleEndianInt (p + pos); pos += 4; }
+            else
+            {
+                size_t len = 0;
+                if (! readVarint (len) || len > end - pos) { ok = false; break; }
+                e.data = p + pos; e.size = len; pos += len;
+            }
+            if (id == 199) res.flMajor = text (e.data, e.size).upToFirstOccurrenceOf (".", false, false).getIntValue();   // "26.1.4.5589" -> 26
+            out.push_back (e);
         }
-        out.push_back (e);
+        res.complete = ok && pos == end;
+        res.stoppedAt = pos;
+        return true;
     }
-    return true;
+
+    // Parse the stream; if it doesn't come out clean, try the other reading of event 172 and keep whichever is clean.
+    bool parseEventsChecked (const juce::MemoryBlock& file, std::vector<Event>& out, juce::String& err, StreamResult& res)
+    {
+        if (! readEventStream (file, out, err, Ev172::ByVersion, res)) return false;
+        if (res.complete) return true;
+        for (auto alt : { Ev172::Varint, Ev172::Dword })
+        {
+            std::vector<Event> ev2; StreamResult r2; juce::String e2;
+            if (readEventStream (file, ev2, e2, alt, r2) && r2.complete) { out.swap (ev2); res = r2; return true; }
+        }
+        return true;   // keep the first, partial reading; the caller reports it
+    }
+}
+
+bool parseEvents (const juce::MemoryBlock& file, std::vector<Event>& out, juce::String& err)
+{
+    StreamResult res;
+    return parseEventsChecked (file, out, err, res);
 }
 
 namespace
@@ -231,7 +275,12 @@ bool load (const juce::File& flp, Project& P, juce::String& err)
     juce::MemoryBlock data;
     if (! flp.loadFileAsData (data)) { err = "Can't read " + flp.getFullPathName(); return false; }
     std::vector<Event> ev;
-    if (! parseEvents (data, ev, err)) return false;
+    StreamResult sr;
+    if (! parseEventsChecked (data, ev, err, sr)) return false;
+    P.streamComplete = sr.complete;
+    P.streamStoppedAt = (juce::int64) sr.stoppedAt;
+    P.streamEnd = (juce::int64) sr.dataEnd;
+    P.eventCount = (int) ev.size();
 
     bool inMixer = false;
     int chIdx = -1;
@@ -399,5 +448,77 @@ bool load (const juce::File& flp, Project& P, juce::String& err)
         }
     }
     return true;
+}
+
+juce::StringArray explainFindings (const Project& P)
+{
+    juce::StringArray r;
+    auto insName = [] (const Insert& in)
+    {
+        if (in.index == 0) return juce::String ("Master");
+        return "Insert " + juce::String (in.index) + (in.name.isNotEmpty() ? " \"" + in.name + "\"" : juce::String());
+    };
+
+    int sounds = 0;
+    for (auto& s : P.samples) if (s.rawPath.isNotEmpty()) ++sounds;
+    const int channels = (int) P.samples.size();
+    auto plugins = [] (const std::vector<Slot>& chain)   // real plugins, not the synthetic fader gain stages
+    {
+        int n = 0;
+        for (auto& s : chain) if (s.internalName != "VoxDeck Gain") ++n;
+        return n;
+    };
+    const bool micEmpty = plugins (P.micChain) == 0, fxEmpty = plugins (P.soundsChain) == 0, soundsEmpty = sounds == 0;
+
+    if (! P.streamComplete)
+        r.add ("VoxDeck could only read part of this project (it stopped at byte " + juce::String (P.streamStoppedAt) + " of "
+               + juce::String (P.streamEnd) + "). FL Studio " + (P.flVersion.isNotEmpty() ? P.flVersion : juce::String ("(unknown version)"))
+               + " may save something this VoxDeck version doesn't understand yet, so anything after that point is missing.");
+
+    if (! micEmpty && ! soundsEmpty && ! fxEmpty) return r;
+
+    if (micEmpty)
+    {
+        r.add ("Mic chain: VoxDeck takes it from the mixer inserts that have an audio input selected (your mic) and send to Master, "
+               "followed by Master's own plugins.");
+        int withPlugins = 0;
+        juce::StringArray why;
+        for (auto& in : P.inserts)
+        {
+            if (in.slots.empty()) continue;
+            ++withPlugins;
+            if (why.size() < 4 && in.index > 0)
+                why.add (insName (in) + " (" + juce::String ((int) in.slots.size()) + " plugins): "
+                         + (in.audioInput < 0 ? "no audio input selected" : "doesn't send to Master"));
+        }
+        if (P.inserts.empty())
+            r.add ("  Found: no mixer inserts at all in this project.");
+        else if (withPlugins == 0)
+            r.add ("  Found: " + juce::String ((int) P.inserts.size()) + " mixer inserts, none of them with any plugins (Master included).");
+        else
+        {
+            r.add ("  Found: " + juce::String (withPlugins) + " of " + juce::String ((int) P.inserts.size())
+                   + " mixer inserts carry plugins, but none is fed by a mic input, and Master has no plugins:");
+            for (auto& w : why) r.add ("    " + w);
+            if (withPlugins > why.size()) r.add ("    ...");
+            r.add ("  To bring one in: in FL pick your mic as that insert's audio input (mixer, top right) and save, or put the plugins on Master.");
+        }
+    }
+
+    if (soundsEmpty)
+    {
+        r.add ("Sounds: VoxDeck takes them from channels that play an audio file (Sampler / audio clip channels).");
+        r.add (channels == 0 ? juce::String ("  Found: no channels at all in this project.")
+                             : "  Found: " + juce::String (channels) + " channels, all instruments or plugins - none plays an audio file.");
+    }
+    else if (fxEmpty)
+    {
+        r.add ("Sounds FX: VoxDeck takes it from the mixer insert most sound channels are routed to.");
+        if (P.soundsInsert < 0)
+            r.add ("  Found: all " + juce::String (sounds) + " sound channels go straight to Master, so there is no separate Sounds FX chain.");
+        else if ((size_t) P.soundsInsert < P.inserts.size())
+            r.add ("  Found: most sound channels go to " + insName (P.inserts[(size_t) P.soundsInsert]) + ", which has no plugins.");
+    }
+    return r;
 }
 }

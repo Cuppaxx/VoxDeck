@@ -47,10 +47,23 @@ namespace Guide
         juce::String cableIn, cableOut;            // VB-CABLE: "CABLE Input" (playback, B1) / "CABLE Output" (the mic Discord picks)
         juce::String steamOut, steamMic;           // Steam Streaming Microphone: playback side (B2) / recording side (games pick it)
         juce::StringArray voicemeeter;             // VoiceMeeter VAIO playback devices
+        juce::String defaultOut;                   // Windows' default playback device (CABLE Input there = everything you hear goes to Discord)
         juce::File flStudio;                       // FL Studio install folder
         juce::Array<juce::File> flSettings;        // FL SETTINGS*.flp, newest first
     };
     Detected detect (Engine&);
+
+    // APP CHANNELS > PICK APPS with per-app capture (Windows 10 2004+). Pure, so --selftest wizard-apps can check it.
+    // Discord goes on the DISCORD strip, Spotify on SPOTIFY, other picks on the free strips (DESKTOP first); strips left
+    // over get the standard DESKTOP = everything else / DISCORD = Discord.exe / SPOTIFY = Spotify.exe, so nothing picked
+    // gives exactly that trio. Always 3 entries (NumApps).
+    struct AppPlanEntry { juce::String label, exe; bool everythingElse = false, picked = false; };
+    std::vector<AppPlanEntry> planAppStrips (const juce::StringArray& exes, const juce::StringArray& names);
+    // Writes a plan to the APP strips: sources, labels and routes (A1 off - the apps keep playing to your headphones themselves,
+    // so A1 would double them; a Discord strip is never on B1, or your friends would hear themselves). Doesn't apply devices.
+    void applyAppPlan (Engine&, const std::vector<AppPlanEntry>&);
+    juce::String describeAppPlan (const std::vector<AppPlanEntry>&);   // "DESKTOP = everything else, DISCORD = Discord, SPOTIFY = Spotify"
+    bool isDiscordExe (const juce::String& exe);                       // Discord.exe, DiscordPTB.exe, DiscordCanary.exe
 
     // Call once from MainComponent's constructor. Opens the wizard on a first run (no session) or with --setup-wizard,
     // reads the remembered flags, adds missing tooltips. Returns true when the wizard is going to show.

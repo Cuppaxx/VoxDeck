@@ -194,3 +194,74 @@ void BusSound::fromXml (const juce::XmlElement* x)
     limiter = x->getBoolAttribute ("limiter");
     ceilingDb = (float) juce::jlimit (-12.0, 0.0, x->getDoubleAttribute ("ceiling", -1.0));
 }
+
+//==============================================================================
+EarMix::Matrix EarMix::target (int m, float bal)
+{
+    bal = juce::jlimit (-1.0f, 1.0f, bal);
+    if (std::abs (bal) <= 0.005f) bal = 0.0f;
+    // fold: 0 = the stereo as it is, 1 = both channels summed ((L + R) / 2). gL / gR: how much reaches each ear.
+    float fold = 1.0f, gL = 1.0f, gR = 1.0f;
+    switch (m)
+    {
+        case LeftOnly:  gR = 0.0f; break;   // the whole mono mix in the left ear, the right one silent
+        case RightOnly: gL = 0.0f; break;
+        case Mono:      gL = juce::jmin (1.0f, 1.0f - bal); gR = juce::jmin (1.0f, 1.0f + bal); break;
+        default:        // Stereo: the balance also folds the stereo in as it leans, so nothing gets lost in the quiet ear
+            fold = std::abs (bal);
+            gL = juce::jmin (1.0f, 1.0f - bal); gR = juce::jmin (1.0f, 1.0f + bal);
+            break;
+    }
+    const float w = 1.0f - fold;   // stereo width that is left
+    Matrix x;
+    x.ll = gL * 0.5f * (1.0f + w); x.lr = gL * 0.5f * (1.0f - w);
+    x.rl = gR * 0.5f * (1.0f - w); x.rr = gR * 0.5f * (1.0f + w);
+    return x;   // Stereo at centre: w = 1, gains 1 -> exactly { 1, 0, 0, 1 }
+}
+
+void EarMix::apply (float* L, float* R, int n, Matrix& cur, const Matrix& to, float k)
+{
+    int i = 0;
+    for (; i < n && ! (cur == to); ++i)   // gliding: one small step per sample
+    {
+        cur.ll += (to.ll - cur.ll) * k; cur.lr += (to.lr - cur.lr) * k;
+        cur.rl += (to.rl - cur.rl) * k; cur.rr += (to.rr - cur.rr) * k;
+        if (std::abs (to.ll - cur.ll) < 1.0e-4f && std::abs (to.lr - cur.lr) < 1.0e-4f
+            && std::abs (to.rl - cur.rl) < 1.0e-4f && std::abs (to.rr - cur.rr) < 1.0e-4f)
+            cur = to;
+        const float l = L[i], r = R[i];
+        L[i] = cur.ll * l + cur.lr * r;
+        R[i] = cur.rl * l + cur.rr * r;
+    }
+    if (cur.isIdentity()) return;
+    for (; i < n; ++i)
+    {
+        const float l = L[i], r = R[i];
+        L[i] = cur.ll * l + cur.lr * r;
+        R[i] = cur.rl * l + cur.rr * r;
+    }
+}
+
+void EarMix::process (int which, float* L, float* R, int n, double sampleRate)
+{
+    auto& c = cur[juce::jlimit (0, 1, which)];
+    const Matrix t = target (mode.load(), balance.load());
+    if (c.isIdentity() && t.isIdentity()) return;   // off: the bus passes untouched (bit-identical)
+    const float k = 1.0f - std::exp (-1.0f / (float) (juce::jmax (8000.0, sampleRate) * 0.015));   // ~15 ms glide, no clicks
+    apply (L, R, n, c, t, k);
+}
+
+std::unique_ptr<juce::XmlElement> EarMix::toXml() const
+{
+    auto x = std::make_unique<juce::XmlElement> ("Accessibility");
+    x->setAttribute ("hearIn", mode.load());
+    x->setAttribute ("balance", (double) balance.load());
+    return x;
+}
+
+void EarMix::fromXml (const juce::XmlElement* x)
+{
+    if (x == nullptr) return;
+    mode = juce::jlimit ((int) Stereo, (int) RightOnly, x->getIntAttribute ("hearIn", Stereo));
+    balance = (float) juce::jlimit (-1.0, 1.0, x->getDoubleAttribute ("balance", 0.0));
+}

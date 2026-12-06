@@ -63,7 +63,9 @@ The classic way to split apps needs no special Windows feature: each app gets it
 2. In VoxDeck **Settings**, set **APP 1** to that game device and **APP 2** to the browser device. Rename them by double-clicking a strip's name (GAME, CHROME, MUSIC...).
 3. Route the APP strips to **A1** (so you hear them) and **B1** (so Discord hears them), but **not B2**. B2 is the mic the game / Chrome uses, so they never hear themselves.
 
-Defaults (your 3 Voicemeeter channels): DESKTOP = *VoiceMeeter VAIO3 Input*, DISCORD = *VoiceMeeter Aux Input*, SPOTIFY = *VoiceMeeter Input*, each routed to A1 only. Those VB devices take audio even with Voicemeeter closed. If one isn't installed, VoxDeck uses Steam Streaming Speakers / Realtek Digital Output instead, or turns that channel off.
+Defaults (your 3 Voicemeeter channels): DESKTOP = *VoiceMeeter VAIO3 Input*, DISCORD = *VoiceMeeter Aux Input*, SPOTIFY = *VoiceMeeter Input*, each routed to A1 only. Those VB devices take audio even with Voicemeeter closed.
+  - **No Voicemeeter installed** (Windows 10 2004 or newer): the strips capture the apps themselves instead: DESKTOP = *Everything else*, DISCORD = *Discord.exe*, SPOTIFY = *Spotify.exe*, with A1 off (the apps already play to your headphones) and nothing on B1 until you turn it on. Sessions saved by older versions are fixed the same way the next time VoxDeck starts.
+  - On older Windows: Steam Streaming Speakers / Realtek Digital Output instead, or that channel turns off. A default strip never captures the whole Windows default output.
 An empty device means "Windows default output". If an APP strip captures the same device as A1, its A1 route is switched off, because it would echo forever.
 
 #### Apps and Everything else (no virtual device needed)
@@ -385,6 +387,15 @@ Open them with **SOUND** in the HARDWARE OUT panel or from the main menu. Everyt
   - Recording format: WAV 16 / 24 / 32-bit float, or FLAC 24.
 - Inside, the mixer runs in 32-bit float.
 
+## Accessibility (hearing in one ear)
+
+Main menu > **Accessibility...** moves everything you hear (A1 / A2, your headphones) to one ear. What Discord and games hear (B1 / B2) isn't changed. It's off by default; changes are live and saved in the session.
+
+- **Hear everything in:** Both ears (normal), Both ears mono (left and right mixed together), Left ear only, or Right ear only. In one-ear mode, that ear gets the whole mix in mono, including sound that was panned to the other side, and the other ear is silent.
+- **Balance (fine):** leans between your ears in the two both-ears modes. As it leans, it also folds the stereo in, so nothing panned to the quieter side is lost. All the way to one side is the same as that ear only.
+- It works after each bus's fader and Sound settings, glides in over about 15 ms (no clicks), and is never louder than the original.
+- Only sound that plays through VoxDeck's A1 / A2 moves. An app that plays straight to your headphones without going through VoxDeck isn't changed. For that, turn on Windows' own mono audio (Settings > Accessibility or Ease of Access > Audio).
+
 ## Window
 
 - VoxDeck draws its own frame in the same style: a brushed title bar with the logo, and square keys for **to tray**, **minimise**, **maximise / restore** and **close**.
@@ -472,6 +483,16 @@ VoxDeck keeps its disk use small and bounded:
   - the newest 10 `session.before-*.xml` backups;
   - logs rotated at 5 MB;
   - VoxDeck's temp scratch cleared when it closes.
+
+## Bug report / diagnostics
+
+Main menu > **Bug report / diagnostics...** shows everything VoxDeck knows about your setup on one page:
+- version and PC, the audio driver and buffer, latency and dropouts;
+- where every bus goes and every strip's routing and source, plus the **ROUTING CHECK** (the same problems HARDWARE OUT shows);
+- every playback and recording device Windows has, and which app is playing to which device;
+- every saved setting (the session, with plugin data shortened to its size).
+
+**COPY ALL** puts it on the clipboard, **SAVE TO DESKTOP** writes a .txt file, and **REPORT ON GITHUB** opens the issues page. Your Windows user name is replaced with `%USERPROFILE%` in paths. Device and app names are included.
 
 ## Crashes
 If VoxDeck ever crashes, it writes a minidump plus a short note (the reason and the stack) to `%APPDATA%\VoxDeck\crashes\`. Send those files along with a bug report.

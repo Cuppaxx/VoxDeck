@@ -166,6 +166,34 @@ namespace
         return device.length() <= max ? device : device.substring (0, max - 3).trimEnd() + "...";
     }
 
+    // Devices that would feed VoxDeck's own outputs back into it (a loop) or that are always silent. Empty = fine.
+    String micLoopWarning (const Guide::Detected& det, const String& n)
+    {
+        if (n.isEmpty()) return {};
+        if (n.containsIgnoreCase ("CABLE Output") || (det.cableOut.isNotEmpty() && n == det.cableOut))
+            return "\"" + n + "\" is VoxDeck's own output to Discord (B1). As the mic it would feed your voice back into itself - pick your real microphone.";
+        if (n.containsIgnoreCase ("Steam Streaming Microphone") || (det.steamMic.isNotEmpty() && n == det.steamMic))
+            return "\"" + n + "\" is the game mic VoxDeck plays B2 into. As the mic it would loop - pick your real microphone.";
+        return {};
+    }
+
+    String a1LoopWarning (const Guide::Detected& det, const String& n)
+    {
+        if (n.isEmpty()) return {};
+        if (n.containsIgnoreCase ("CABLE Input") || (det.cableIn.isNotEmpty() && n == det.cableIn))
+            return "\"" + n + "\" is the virtual cable into Discord: you'd hear nothing, and Discord would hear everything (itself too). Pick your headphones or speakers.";
+        if (n.containsIgnoreCase ("Steam Streaming"))
+            return "\"" + n + "\" is a silent virtual device: you'd hear nothing. Pick your headphones or speakers.";
+        return {};
+    }
+
+    bool discordInstalled() { return File::getSpecialLocation (File::windowsLocalAppData).getChildFile ("Discord").getChildFile ("Update.exe").existsAsFile(); }
+    bool spotifyInstalled()
+    {
+        return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Spotify").getChildFile ("Spotify.exe").existsAsFile()
+            || File::getSpecialLocation (File::windowsLocalAppData).getChildFile ("Microsoft\\WindowsApps\\Spotify.exe").exists();   // Store version
+    }
+
     template <typename T> std::vector<T*> childrenOf (Component& c)
     {
         std::vector<T*> v;
@@ -206,6 +234,7 @@ namespace Guide
         d.ins = e.inputNames();
         d.outs = e.outputNames();
         d.asio = Engine::asioDriverNames();
+        d.defaultOut = e.defaultOutputName();
         for (auto& n : d.outs)
         {
             if (n.containsIgnoreCase ("CABLE Input") && d.cableIn.isEmpty()) d.cableIn = n;
@@ -240,6 +269,83 @@ namespace Guide
                 if (! d.flSettings.contains (e.getFile())) d.flSettings.add (e.getFile());
         std::sort (d.flSettings.begin(), d.flSettings.end(), [] (const File& a, const File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
         return d;
+    }
+
+    bool isDiscordExe (const String& exe)
+    {
+        return exe.startsWithIgnoreCase ("Discord") && exe.endsWithIgnoreCase (".exe") && ! exe.containsIgnoreCase ("Setup");
+    }
+
+    static bool isSpotifyExe (const String& exe) { return exe.equalsIgnoreCase ("Spotify.exe"); }
+
+    std::vector<AppPlanEntry> planAppStrips (const StringArray& exes, const StringArray& names)
+    {
+        static_assert (NumApps == 3, "the standard trio is DESKTOP / DISCORD / SPOTIFY");
+        const char* labels[NumApps] = { "DESKTOP", "DISCORD", "SPOTIFY" };
+        const char* stdExes[NumApps] = { "", "Discord.exe", "Spotify.exe" };   // same as Engine's kAppDefaultExes
+        std::vector<AppPlanEntry> plan ((size_t) NumApps);
+        bool used[NumApps] = {};
+        StringArray seen;
+        std::vector<int> rest;
+        for (int i = 0; i < exes.size(); ++i)
+        {
+            const auto exe = exes[i].trim();
+            if (exe.isEmpty() || seen.contains (exe, true)) continue;
+            seen.add (exe);
+            const int slot = isDiscordExe (exe) ? 1 : isSpotifyExe (exe) ? 2 : -1;
+            if (slot >= 0 && ! used[slot])
+            {
+                auto& p = plan[(size_t) slot];
+                p.label = labels[slot]; p.exe = exe; p.everythingElse = false; p.picked = true;
+                used[slot] = true;
+            }
+            else rest.push_back (i);
+        }
+        for (int i : rest)   // other apps: DESKTOP first, then SPOTIFY; DISCORD's strip goes last
+        {
+            int slot = -1;
+            for (int s : { 0, 2, 1 }) if (! used[s]) { slot = s; break; }
+            if (slot < 0) break;
+            auto name = names[i].trim();
+            if (name.isEmpty()) name = exes[i].trim().upToLastOccurrenceOf (".", false, false);
+            auto& p = plan[(size_t) slot];
+            p.label = name.toUpperCase().substring (0, 10); p.exe = exes[i].trim(); p.everythingElse = false; p.picked = true;
+            used[slot] = true;
+        }
+        for (int s = 0; s < NumApps; ++s)
+        {
+            if (used[s]) continue;
+            auto& p = plan[(size_t) s];
+            p.label = labels[s]; p.exe = stdExes[s]; p.everythingElse = s == 0; p.picked = false;
+        }
+        return plan;
+    }
+
+    void applyAppPlan (Engine& e, const std::vector<AppPlanEntry>& plan)
+    {
+        for (int a = 0; a < NumApps && a < (int) plan.size(); ++a)
+        {
+            const auto& p = plan[(size_t) a];
+            auto& s = e.devices.apps[a];
+            auto& strip = e.strips[StripApp1 + a];
+            s.label = p.label;
+            strip.label = p.label;
+            s.device = {};
+            s.targets.clear();
+            if (! p.everythingElse && p.exe.isNotEmpty()) { AppCap::Target t; t.exe = p.exe; s.targets.push_back (t); }
+            e.setAppSourceType (a, p.everythingElse ? AppCap::SourceEverything : AppCap::SourceApps);   // also turns the strip on
+            strip.route[BusA1] = false;                              // the app keeps playing to your headphones: A1 would double it
+            if (isDiscordExe (p.exe)) strip.route[BusB1] = false;   // Discord into Discord: your friends would hear themselves
+        }
+        e.markDirty();
+    }
+
+    String describeAppPlan (const std::vector<AppPlanEntry>& plan)
+    {
+        StringArray parts;
+        for (auto& p : plan)
+            parts.add (p.label + " = " + (p.everythingElse ? String ("everything else") : p.exe.upToLastOccurrenceOf (".", false, false)));
+        return parts.joinIntoString (", ");
     }
 
     Rectangle<int> boundsIn (Component& root, Component& c) { return root.getLocalArea (&c, c.getLocalBounds()); }
@@ -705,7 +811,12 @@ namespace
     public:
         explicit MicPage (Ctx& c) : Page (c, "MIC", "Your microphone", "Pick the mic you talk into and say something - the meter is live. The mic also drives the mixer's clock.")
         {
-            list.onPick = [this] (const String& n) { ctx.engine.devices.micIn = n; ctx.apply(); repaint(); };
+            list.onPick = [this] (const String& n)
+            {
+                loopWarn = micLoopWarning (ctx.det, n);   // VoxDeck's own cable as the mic would loop: refuse it
+                if (loopWarn.isNotEmpty()) { list.setSelected (ctx.engine.devices.micIn); repaint(); return; }
+                ctx.engine.devices.micIn = n; ctx.apply(); repaint();
+            };
             addAndMakeVisible (list);
             addAndMakeVisible (meter);
             channel.setTooltip ("Which input (mono) or pair (stereo) of your interface your mic is plugged into, by the name the driver gives it.");
@@ -762,6 +873,7 @@ namespace
                 if (d.micIn.isNotEmpty()) ctx.apply();
             }
             list.setItems (ctx.det.ins, d.micIn.isNotEmpty() ? d.micIn : pick (ctx.det.ins, { "AudioBox", "Microphone (Realtek", "Microphone", "Mic" }));
+            loopWarn = ctx.engine.isAsio() ? String() : micLoopWarning (ctx.det, d.micIn);   // a loop left over from an older setup
             fillChannels();
             refreshVoices();
         }
@@ -817,8 +929,9 @@ namespace
             drawBody (g, fl.isEmpty() ? String ("No FL SETTINGS project found - you can pick any .flp.")
                                       : "Found " + fl[0].getFileName() + " (" + fl[0].getLastModificationTime().toString (true, false) + ")",
                       { import.getRight() + 14, import.getY(), right.getRight() - import.getRight() - 14, 34 }, 2, 12.5f);
-            if (! ctx.problems.isEmpty())
-                drawBody (g, ctx.problems.joinIntoString ("\n"), { right.getX(), import.getBottom() + 10, right.getWidth(), 40 }, 3, 12.5f, Theme::danger);
+            const auto warn = loopWarn.isNotEmpty() ? loopWarn : ctx.problems.joinIntoString ("\n");
+            if (warn.isNotEmpty())
+                drawBody (g, warn, { right.getX(), import.getBottom() + 10, right.getWidth(), 40 }, 3, 12.5f, Theme::danger);
         }
     private:
         void fillChannels()
@@ -892,7 +1005,7 @@ namespace
         ComboBox channel;
         std::vector<Chan> choices;
         int selFirst = 0; bool selStereo = false;
-        String channelNote;
+        String channelNote, loopWarn;
         OwnedArray<TextButton> voices;
         TextButton import { "IMPORT MY FL PROJECT" };
         Rectangle<int> importArea;
@@ -905,7 +1018,12 @@ namespace
     public:
         explicit HeadphonesPage (Ctx& c) : Page (c, "HEADPHONES", "Your headphones (A1)", "A1 is what you hear: your own voice, apps and sounds. Pick your headphones and press TEST TONE.")
         {
-            list.onPick = [this] (const String& n) { ctx.engine.devices.a1Out = n; ctx.apply(); repaint(); };
+            list.onPick = [this] (const String& n)
+            {
+                loopWarn = a1LoopWarning (ctx.det, n);   // the cable into Discord / a silent device as A1: refuse it
+                if (loopWarn.isNotEmpty()) { list.setSelected (ctx.engine.devices.a1Out); repaint(); return; }
+                ctx.engine.devices.a1Out = n; ctx.apply(); repaint();
+            };
             addAndMakeVisible (list);
             litKey (tone, false);
             tone.setTooltip ("Plays a short chime on A1 - only you hear it, never Discord");
@@ -961,6 +1079,7 @@ namespace
                 if (d.a1Out.isNotEmpty()) ctx.apply();
             }
             list.setItems (ctx.det.outs, d.a1Out.isNotEmpty() ? d.a1Out : pick (ctx.det.outs, { "Speakers (3- AudioBox", "AudioBox", "Headphones", "Speakers (Realtek", "Speakers" }));
+            loopWarn = ctx.engine.isAsio() ? String() : a1LoopWarning (ctx.det, d.a1Out);   // a loop left over from an older setup
             refreshDriver();
             resized();
         }
@@ -1014,7 +1133,9 @@ namespace
                                            : String ("ASIO gives the lowest delay for mic + A1. It starts on the Gaming / safe buffer; "
                                                      "go smaller once it's clean.");
             if (! ctx.problems.isEmpty()) n = ctx.problems.joinIntoString ("\n");
-            drawBody (g, n, noteArea, 4, 12.5f, ctx.problems.isEmpty() ? Theme::dim.brighter (0.35f) : Theme::danger);
+            if (loopWarn.isNotEmpty() && ! ctx.engine.isAsio()) n = loopWarn;
+            const bool bad = ! ctx.problems.isEmpty() || (loopWarn.isNotEmpty() && ! ctx.engine.isAsio());
+            drawBody (g, n, noteArea, 4, 12.5f, bad ? Theme::danger : Theme::dim.brighter (0.35f));
         }
     private:
         void setDriver (const String& asioName)
@@ -1105,7 +1226,7 @@ namespace
         Rectangle<int> pairCaption, infoArea;
         TextButton tone { "TEST TONE" }, wasapi { "WINDOWS AUDIO (LOW LATENCY)" }, safe { "GAMING / SAFE" }, tune { "FIND LOWEST SAFE BUFFER" };
         OwnedArray<TextButton> asio;
-        String toneText { "You should hear a short two-note chime." }, note;
+        String toneText { "You should hear a short two-note chime." }, note, loopWarn;
         Rectangle<int> toneNote, noteArea;
     };
 
@@ -1368,9 +1489,17 @@ namespace
         void enter() override
         {
             scanApps();
-            modes[1]->setEnabled (! ctx.det.voicemeeter.isEmpty());
-            if (mode < 0) setMode (! AppSourceHooks::available() && ! ctx.det.voicemeeter.isEmpty() ? 1 : 0);
-            else setMode (mode);
+            const bool vm = ! ctx.det.voicemeeter.isEmpty();
+            modes[1]->setEnabled (vm);
+            if (mode < 0)
+            {
+                // Voicemeeter users keep what they have (or get its channels on older Windows). Everyone else picks apps -
+                // Discord and Spotify come ticked, and nothing ticked still gives DESKTOP / DISCORD / SPOTIFY that work.
+                // Running setup again with strips that already work: keep them.
+                if (vm) setMode (perAppOk ? 2 : 1);
+                else setMode (perAppOk && Guide::wizardDone() && ! anyMissingDevice() ? 2 : 0);
+            }
+            else setMode (mode == 1 && ! vm ? 0 : mode);
         }
         void commit() override
         {
@@ -1384,28 +1513,42 @@ namespace
                     String dev;
                     for (auto& n : ctx.det.voicemeeter) if (n.containsIgnoreCase (vm[a].match)) { dev = n; break; }
                     if (a == 2 && dev.isEmpty()) for (auto& n : ctx.det.voicemeeter) if (! n.containsIgnoreCase ("AUX") && ! n.containsIgnoreCase ("VAIO3")) { dev = n; break; }
-                    d.apps[a] = { vm[a].label, dev, dev.isNotEmpty() };
+                    d.apps[a].label = vm[a].label;
+                    d.apps[a].device = dev;
+                    d.apps[a].targets.clear();
+                    ctx.engine.setAppSourceType (a, AppCap::SourceDevice);   // back from per-app capture: A1 on again (else it'd be silent)
+                    d.apps[a].on = dev.isNotEmpty();
                     ctx.engine.strips[StripApp1 + a].label = vm[a].label;
+                    if (a == 1) ctx.engine.strips[StripApp1 + a].route[BusB1] = false;   // the DISCORD channel never goes back to Discord
                 }
                 ctx.apply();
             }
             else if (mode == 0)
             {
-                int a = 0;
-                for (int i = 0; i < (int) apps.size() && a < NumApps; ++i)
+                StringArray exes, names;
+                tickedApps (exes, names);
+                if (perAppOk)
                 {
-                    if (! checks[i]->getToggleState()) continue;
-                    bool done = AppSourceHooks::assignApp != nullptr && AppSourceHooks::assignApp (ctx.engine, a, apps[(size_t) i]);
-                    if (! done)
+                    // ticked apps on their own strips; whatever is left gets the standard trio (all of it when nothing is ticked)
+                    if (! Guide::dryRun)
                     {
-                        // without per-app capture: name the strip after the app; it keeps capturing its playback device
-                        const auto label = apps[(size_t) i].name.toUpperCase().substring (0, 10);
+                        const auto before = appsState();
+                        Guide::applyAppPlan (ctx.engine, Guide::planAppStrips (exes, names));
+                        if (appsState() != before) ctx.apply();
+                    }
+                }
+                else
+                {
+                    // older Windows, no per-app capture: name the strips after the apps; each keeps capturing its playback device
+                    for (int a = 0; a < exes.size() && a < NumApps; ++a)
+                    {
+                        const auto label = names[a].toUpperCase().substring (0, 10);
                         d.apps[a].label = label;
                         ctx.engine.strips[StripApp1 + a].label = label;
+                        if (Guide::isDiscordExe (exes[a])) ctx.engine.strips[StripApp1 + a].route[BusB1] = false;   // friends would hear themselves
                     }
-                    ++a;
+                    if (! exes.isEmpty()) ctx.apply();
                 }
-                if (a > 0) ctx.apply();
             }
             Guide::refreshMixer (ctx.mc);
         }
@@ -1419,7 +1562,7 @@ namespace
             mixer.setBounds (bottom.removeFromRight (230).withHeight (30).translated (0, 4));
             refresh.setBounds (bottom.removeFromRight (100).withHeight (30).translated (-10, 4));
             listArea = r.reduced (0, 4);
-            auto grid = listArea.reduced (12, 32);
+            auto grid = listArea.reduced (12, 0).withTrimmedTop (32).withTrimmedBottom (60);   // the plan + note go under it
             const int cols = 2, rowH = 32;
             for (int i = 0; i < checks.size(); ++i)
             {
@@ -1434,14 +1577,27 @@ namespace
             auto in = listArea.reduced (14, 8);
             if (mode == 0)
             {
-                drawCaption (g, apps.empty() ? "NO APPS ARE PLAYING AUDIO RIGHT NOW" : "APPS PLAYING AUDIO  (TICK UP TO 3)", in.removeFromTop (20));
+                drawCaption (g, apps.empty() ? "NO APPS ARE PLAYING AUDIO RIGHT NOW" : perAppOk ? "YOUR APPS  (TICK UP TO 3)" : "APPS PLAYING AUDIO  (TICK UP TO 3)", in.removeFromTop (20));
                 if (apps.empty())
                     drawBody (g, "Start the game, browser or music app, play something, then press REFRESH.", in.withTrimmedTop (8), 2);
-                auto foot = listArea.reduced (14, 8).removeFromBottom (22);
-                drawBody (g, AppSourceHooks::available() ? String ("Each ticked app gets its own APP strip, captured straight from the app.")
-                                                         : String ("Each ticked app names an APP strip. In Windows' volume mixer, set that app's output to the strip's device "
-                                                                   "(click the strip's source to see it)."),
-                          foot, 1, 12.0f);
+                auto foot = listArea.reduced (14, 8).removeFromBottom (48);
+                if (perAppOk)
+                {
+                    // say exactly what NEXT will do, in plain words
+                    StringArray exes, names;
+                    tickedApps (exes, names);
+                    const auto plan = Guide::describeAppPlan (Guide::planAppStrips (exes, names));
+                    g.setColour (Theme::accent);
+                    g.setFont (Style::font (13.0f, true));
+                    g.drawFittedText ((exes.isEmpty() ? "Nothing picked: VoxDeck will use " : "VoxDeck will use ") + plan, foot.removeFromTop (20), Justification::centredLeft, 1, 0.8f);
+                    drawBody (g, "Each strip captures its app straight from the app - nothing to change in Windows. The apps still play to your headphones, "
+                                 "and the Discord strip never goes back to Discord (B1).", foot, 2, 12.0f);
+                }
+                else
+                    drawBody (g, String ("Per-app capture needs Windows 10 version 2004 or newer")
+                                 + (ctx.det.voicemeeter.isEmpty() ? String (", and Voicemeeter isn't installed. ") : String (". "))
+                                 + "So each ticked app only names an APP strip: in Windows' volume mixer, set that app's output to the strip's device "
+                                   "(click the strip's source to see it). Without that the strip stays silent.", foot, 3, 12.0f);
             }
             else if (mode == 1)
             {
@@ -1475,9 +1631,11 @@ namespace
                     g.setColour (Theme::accent);
                     g.setFont (Style::font (14.0f, true));
                     g.drawText (ap.label, line.removeFromLeft (110), Justification::centredLeft);
-                    g.setColour (Theme::text);
+                    // what the strip really captures (per-app sources too), and whether that device still exists
+                    const bool missing = ap.on && ap.sourceType == AppCap::SourceDevice && ap.device.isNotEmpty() && ! ctx.det.outs.contains (ap.device);
+                    g.setColour (missing ? Theme::danger : Theme::text);
                     g.setFont (Style::font (13.5f));
-                    g.drawText (! ap.on ? String ("off") : ap.device.isEmpty() ? String ("Windows default output") : ap.device, line, Justification::centredLeft);
+                    g.drawText (! ap.on ? String ("off") : ctx.engine.appSourceLine (a) + (missing ? "   (not installed - silent)" : ""), line, Justification::centredLeft);
                 }
             }
         }
@@ -1490,29 +1648,77 @@ namespace
             resized();
             repaint();
         }
+        static bool isKnownApp (const String& exe) { return Guide::isDiscordExe (exe) || exe.equalsIgnoreCase ("Spotify.exe"); }
         void scanApps()
         {
+            StringArray ticked, unticked;   // keep the user's ticks across REFRESH
+            for (int i = 0; i < checks.size() && i < (int) apps.size(); ++i)
+                (checks[i]->getToggleState() ? ticked : unticked).add (apps[(size_t) i].exe);
             apps = AppSourceHooks::listApps ? AppSourceHooks::listApps() : listAudioSessions();
+            if (apps.empty()) apps = listAudioSessions();   // older Windows: the per-app list is empty
+            if (perAppOk)
+            {
+                // Discord and Spotify first, and listed even when they aren't playing (per-app capture finds them once they start)
+                std::stable_partition (apps.begin(), apps.end(), [] (const AppSourceHooks::App& a) { return isKnownApp (a.exe); });
+                bool haveDiscord = false, haveSpotify = false;
+                for (auto& a : apps) { haveDiscord = haveDiscord || Guide::isDiscordExe (a.exe); haveSpotify = haveSpotify || a.exe.equalsIgnoreCase ("Spotify.exe"); }
+                if (! haveSpotify && spotifyInstalled()) { AppSourceHooks::App s; s.name = "Spotify"; s.exe = "Spotify.exe"; apps.insert (apps.begin(), s); }
+                if (! haveDiscord && discordInstalled()) { AppSourceHooks::App s; s.name = "Discord"; s.exe = "Discord.exe"; apps.insert (apps.begin(), s); }
+            }
+            // no Voicemeeter: Discord and Spotify come ticked the first time (the same strips you get with nothing ticked)
+            const bool preTick = ! preTicked && perAppOk && ctx.det.voicemeeter.isEmpty();
             checks.clear();
             for (size_t i = 0; i < apps.size() && i < 12; ++i)
             {
                 auto* t = checks.add (new ToggleButton (apps[i].name + (apps[i].active ? "   (playing)" : "")));
                 t->setTooltip (apps[i].exe);
+                int on = 0; for (auto* c : checks) on += c->getToggleState() ? 1 : 0;
+                const bool want = ticked.contains (apps[i].exe, true) || (preTick && isKnownApp (apps[i].exe) && ! unticked.contains (apps[i].exe, true));
+                if (want && on < NumApps) t->setToggleState (true, dontSendNotification);
                 t->onClick = [this, t]
                 {
-                    int on = 0; for (auto* c : checks) on += c->getToggleState() ? 1 : 0;
-                    if (on > NumApps) t->setToggleState (false, dontSendNotification);   // three APP strips
+                    int n = 0; for (auto* c : checks) n += c->getToggleState() ? 1 : 0;
+                    if (n > NumApps) t->setToggleState (false, dontSendNotification);   // three APP strips
+                    repaint();   // the plan line under the list
                 };
                 addChildComponent (t);
             }
+            if (preTick) preTicked = true;
             resized();
             repaint();
+        }
+        void tickedApps (StringArray& exes, StringArray& names) const
+        {
+            for (int i = 0; i < checks.size() && i < (int) apps.size(); ++i)
+                if (checks[i]->getToggleState()) { exes.add (apps[(size_t) i].exe); names.add (apps[(size_t) i].name); }
+        }
+        // a strip on a playback device that isn't there (Voicemeeter's, without Voicemeeter): silent
+        bool anyMissingDevice() const
+        {
+            for (auto& ap : ctx.engine.devices.apps)
+                if (ap.on && ap.sourceType == AppCap::SourceDevice && ap.device.isNotEmpty() && ! ctx.det.outs.contains (ap.device)) return true;
+            return false;
+        }
+        String appsState() const   // what commit() could change, to skip re-opening the devices when nothing did
+        {
+            String s;
+            for (int a = 0; a < NumApps; ++a)
+            {
+                const auto& ap = ctx.engine.devices.apps[a];
+                const auto& st = ctx.engine.strips[StripApp1 + a];
+                s << ap.label << "|" << ap.device << "|" << (ap.on ? 1 : 0) << "|" << ap.sourceType << "|";
+                for (auto& t : ap.targets) s << t.exe << "," << t.path << ";";
+                s << "|" << (st.route[BusA1].load() ? 1 : 0) << (st.route[BusB1].load() ? 1 : 0) << "\n";
+            }
+            return s;
         }
         OwnedArray<TextButton> modes;
         OwnedArray<ToggleButton> checks;
         std::vector<AppSourceHooks::App> apps;
         TextButton refresh { "REFRESH" }, mixer { "OPEN WINDOWS VOLUME MIXER" };
         int mode = -1;
+        bool preTicked = false;
+        const bool perAppOk = AppCap::isSupported();   // per-app capture (Windows 10 2004+)
         Rectangle<int> listArea;
     };
 
@@ -1540,7 +1746,18 @@ namespace
             g.setColour (Theme::dim);
             g.setFont (Style::font (12.0f));
             g.drawFittedText (where, head, Justification::topLeft, 1, 0.8f);
-            const int tipTop = (b.isVisible() ? b.getBottom() : a.getBottom()) + 12;
+            int tipTop = (b.isVisible() ? b.getBottom() : a.getBottom()) + 12;
+            if (warn.isNotEmpty())   // a red LED + bold line: the one setting that makes a loop
+            {
+                const int h = warnLines * 16 + 2;
+                auto wr = Rectangle<int> (in.getX(), tipTop, in.getWidth(), h);
+                Style::led (g, wr.removeFromLeft (12).withHeight (12).translated (0, 2).toFloat(), Theme::danger, 1.0f);
+                wr.removeFromLeft (8);
+                g.setColour (Theme::danger);
+                g.setFont (Style::font (12.0f, true));
+                g.drawFittedText (warn, wr, Justification::topLeft, warnLines, 1.0f);
+                tipTop += h + 8;
+            }
             drawBody (g, tip, { in.getX(), tipTop, in.getWidth(), getHeight() - tipTop - 12 }, 4, 12.0f);
         }
         void resized() override
@@ -1550,7 +1767,8 @@ namespace
             b.setBounds (in.removeFromTop (46));
         }
         Chip a, b;
-        String tip;
+        String tip, warn;
+        int warnLines = 2;
     private:
         void drawIcon (Graphics& g, Rectangle<float> r)
         {
@@ -1606,8 +1824,22 @@ namespace
             auto& det = ctx.det;
             const auto cable = det.cableOut.isNotEmpty() ? det.cableOut : String ("CABLE Output (VB-Audio Virtual Cable)");
             const auto& d = ctx.engine.devices;
-            discord.a.set ("Input device", det.cableIn.isNotEmpty() ? cable : String());
-            discord.b.set ("Output device (what you hear Discord on)", ctx.engine.isAsio() ? String() : d.a1Out);
+            // Input = the cable's far end, always spelled out (even before VB-CABLE is installed, so you know what to look for)
+            discord.a.set (det.cableIn.isNotEmpty() ? "Input device" : "Input device (install VB-CABLE first)", cable);
+            // Output = what you hear: A1 when it's a Windows device, otherwise your headphones as Windows' default
+            const bool defaultIsCable = det.defaultOut.containsIgnoreCase ("CABLE Input");
+            const bool a1IsWindows = ! ctx.engine.isAsio() && d.a1Out.isNotEmpty() && ! isVirtual (d.a1Out);
+            discord.b.set ("Output device (what you hear Discord on)",
+                           a1IsWindows ? d.a1Out : defaultIsCable ? String ("your headphones (pick them by name)") : String ("your headphones (Default)"));
+            discord.b.copy.setEnabled (a1IsWindows);   // only a real device name is worth copying
+            discord.warn = "NOT CABLE Input - if Discord's Output is CABLE, your friends hear themselves.";
+            discord.warnLines = 2;
+            if (defaultIsCable)
+            {
+                discord.warn << "\nWindows' default output is CABLE Input right now, so everything you hear goes to Discord: "
+                                "make your headphones the default in Windows' Sound settings.";
+                discord.warnLines = 5;
+            }
             discord.tip = "Then turn Discord's own noise suppression and echo cancellation off if your FX chain already cleans your voice.";
             obs.a.set ("Mic/Auxiliary Audio", det.cableIn.isNotEmpty() ? cable : String());
             obs.b.setVisible (false);
@@ -1808,7 +2040,8 @@ namespace
             const auto b1 = box (2, 0, "B1  DISCORD MIC", shortName (d.b1Out, 24), Theme::accent2);
             const auto b2 = box (2, 1, "B2  GAME MIC", shortName (d.b2Out, 24), Theme::accent2);
             const auto a1 = box (2, 2, "A1  YOU HEAR", ctx.engine.isAsio() ? d.asioDriver : shortName (d.a1Out, 24), Theme::accent);
-            const auto discord = box (3, 0, "DISCORD / OBS", "mic: " + shortName (det.cableOut.isNotEmpty() ? det.cableOut : String ("CABLE Output"), 20), Theme::good);
+            const auto discord = box (3, 0, "DISCORD / OBS", det.cableIn.isNotEmpty() ? "mic: " + shortName (det.cableOut, 20)
+                                                                                      : String ("needs VB-CABLE (step 4)"), det.cableIn.isNotEmpty() ? Theme::good : Theme::accent2);
             const auto games = box (3, 1, "GAMES / CHROME", "mic: " + shortName (det.steamMic.isNotEmpty() ? det.steamMic : String ("(no Steam mic)"), 20), Theme::good);
             const auto ears = box (3, 2, "HEADPHONES", "your ears", Theme::good);
             wire (mic, fx, Theme::accent);

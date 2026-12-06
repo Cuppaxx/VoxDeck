@@ -14,10 +14,14 @@ static const char* const kAppDefaultDevices[NumApps] = {
     "VoiceMeeter VAIO3 Input (VB-Audio VoiceMeeter VAIO3)",
     "VoiceMeeter Aux Input (VB-Audio VoiceMeeter AUX VAIO)",
     "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)" };
+// Older Windows only (no per-app capture): other silent sinks. Never "Windows default output": that would put
+// everything you hear on one strip.
 static const char* const kAppFallbackDevices[NumApps] = {
     "Speakers (Steam Streaming Speakers)",
     "Realtek Digital Output (Realtek(R) Audio)",
     "" };
+// With per-app capture (Windows 10 2004+): DESKTOP = everything else, DISCORD = Discord, SPOTIFY = Spotify
+static const char* const kAppDefaultExes[NumApps] = { "", "Discord.exe", "Spotify.exe" };
 
 Engine::Engine()
 {
@@ -160,6 +164,31 @@ juce::StringArray Engine::outputNames()
     return t->getDeviceNames (false);
 }
 
+int Engine::fixMissingAppDefaults (const juce::StringArray& outs, bool perAppCapture)
+{
+    int changed = 0;
+    for (int a = 0; a < NumApps; ++a)
+    {
+        auto& app = devices.apps[a];
+        if (! app.on || app.sourceType != AppCap::SourceDevice || app.device != kAppDefaultDevices[a] || outs.contains (app.device)) continue;
+        ++changed;
+        if (perAppCapture)
+        {
+            const juce::String exe (kAppDefaultExes[a]);
+            app.device = {};
+            app.targets.clear();
+            if (exe.isNotEmpty()) { AppCap::Target t; t.exe = exe; app.targets.push_back (t); }
+            setAppSourceType (a, exe.isEmpty() ? AppCap::SourceEverything : AppCap::SourceApps);   // also turns A1 off: the apps play to you themselves
+            continue;
+        }
+        const juce::String fb (kAppFallbackDevices[a]);
+        if (fb.isNotEmpty() && outs.contains (fb)) app.device = fb;
+        else app.on = false;
+    }
+    if (changed > 0) markDirty();
+    return changed;
+}
+
 juce::StringArray Engine::applyDevices()
 {
     DriftFifo::safeMargin = devices.safeMode ? 1024 : 0;   // every bridge keeps ~21 ms more in hand
@@ -182,19 +211,12 @@ juce::StringArray Engine::applyDevices()
     lastB2Out = devices.b2Out;
     b2GainSaved = true;
 
-    // a default VB channel device that isn't installed falls back to another silent sink (or off)
+    // a default VB channel device that isn't installed (no Voicemeeter): capture the apps themselves instead
     {
-        juce::StringArray outs;
-        for (int a = 0; a < NumApps; ++a)
-        {
-            auto& app = devices.apps[a];
-            if (! app.on || app.sourceType != AppCap::SourceDevice || app.device != kAppDefaultDevices[a]) continue;
-            if (outs.isEmpty()) outs = outputNames();
-            if (outs.contains (app.device)) continue;
-            const juce::String fb (kAppFallbackDevices[a]);
-            if (fb.isNotEmpty() && outs.contains (fb)) app.device = fb;
-            else app.on = false;
-        }
+        bool any = false;
+        for (int a = 0; a < NumApps && ! any; ++a)
+            any = devices.apps[a].on && devices.apps[a].sourceType == AppCap::SourceDevice && devices.apps[a].device == kAppDefaultDevices[a];
+        if (any) fixMissingAppDefaults (outputNames(), AppCap::isSupported());
     }
 
     // an app strip that captures the A1 device must not also play to A1
@@ -904,6 +926,8 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
         const float g = bs.mute.load() ? 0.0f : juce::Decibels::decibelsToGain (bs.gainDb.load(), -60.0f);
         applyGainSmooth (bb, n, bs.smoothGain, g);
         busSound[b].process (bb, n);
+        if (b == BusA1 || b == BusA2)   // Accessibility (one ear / mono): only what you hear - B1 / B2 (Discord, games) never
+            ears.process (b == BusA1 ? 0 : 1, bb.getWritePointer (0), bb.getWritePointer (1), n, sr);
         bs.meter.feed (bb, n);
     }
 
@@ -1409,6 +1433,7 @@ std::unique_ptr<juce::XmlElement> Engine::buildSession()
         snd->setAttribute ("recFormatV", 2);   // 2 = the format was saved knowing FLAC is the default
         snd->addChildElement (micPrep.toXml().release());
         for (int b = 0; b < NumBuses; ++b) snd->addChildElement (busSound[b].toXml (b).release());
+        snd->addChildElement (ears.toXml().release());   // Accessibility (A1 / A2 in one ear)
     }
     x.addChildElement (clip.toXml().release());
     x.addChildElement (scenes.toXml().release());
@@ -1485,6 +1510,7 @@ bool Engine::loadFrom (const juce::XmlElement& root)
             const int b = e->getIntAttribute ("bus", -1);
             if (b >= 0 && b < NumBuses) busSound[b].fromXml (e);
         }
+        ears.fromXml (snd->getChildByName ("Accessibility"));   // absent (older session): stays as it is (off)
     }
     lastB2Out = devices.b2Out;
 

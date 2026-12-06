@@ -637,6 +637,435 @@ int runMonitorDefaultTest (const File& logFile, const File& sessionCopy)
 // one drop. New sounds still get added. A real BoardComp, no audio devices.
 // --selftest crop <log>: the crop writer, click-to-stop previews, drag-out file lookup, update-download cleanup.
 // Everything happens in a folder next to the log; no audio device is opened.
+// --selftest app-defaults <log>: a PC without Voicemeeter. The APP strips must not end up capturing the whole
+// default output (everything you hear on SPOTIFY), and strips you set yourself must stay as they are.
+static int runBugReportTest (const File& logFile)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    Engine e;
+    e.strips[StripApp1 + 1].route[BusB1] = true;   // a routing mistake the report must list (DISCORD sent to B1)
+    const auto t = MainComponent::bugReportText (e);
+    logFile.getSiblingFile ("bug-report-sample.txt").replaceWithText (t);
+    for (auto* sec : { "SYSTEM, AUDIO AND ROUTING", "Routing:", "AUDIO DEVICES WINDOWS HAS", "APPS PLAYING SOUND", "APP STRIPS", "EVERY SETTING", "Session file:" })
+        check (t.contains (sec), String ("has ") + sec);
+    const auto home = File::getSpecialLocation (File::userHomeDirectory).getFullPathName();
+    check (! t.containsIgnoreCase (home), "the Windows user folder is hidden");
+    check (t.contains ("%USERPROFILE%"), "paths say %USERPROFILE% instead");
+    bool longLine = false;
+    for (auto& l : StringArray::fromLines (t)) longLine = longLine || l.length() > 4000;
+    check (! longLine, "no huge plugin blobs");
+    check (t.length() < 400000, "a sensible size (" + String (t.length()) + " chars)");
+    auto img = MainComponent::renderBugReport (e);
+    check (img.isValid() && img.getWidth() >= 800, "the window renders");
+    FileOutputStream os (logFile.getSiblingFile ("bug-report.png"));
+    if (os.openedOk()) { os.setPosition (0); os.truncate(); PNGImageFormat().writeImageToStream (img, os); }
+    out (fails == 0 ? "BUG REPORT: ALL OK" : "BUG REPORT: FAIL");
+    return fails == 0 ? 0 : 1;
+}
+
+static int runAppDefaultsTest (const File& logFile)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    const StringArray noVoicemeeter { "Speakers (Realtek(R) Audio)", "CABLE Input (VB-Audio Virtual Cable)", "Headphones (USB Audio)" };
+    auto exeOf = [] (const AppSource& s) { return s.targets.size() == 1 ? s.targets.front().exe : String ("(" + String ((int) s.targets.size()) + " targets)"); };
+
+    out ("Windows 10 2004+ (per-app capture), no Voicemeeter");
+    {
+        Engine e;
+        for (int a = 0; a < 3; ++a) e.strips[StripApp1 + a].route[BusB1] = false;
+        check (e.fixMissingAppDefaults (noVoicemeeter, true) == 3, "all three default strips are fixed");
+        auto& d = e.devices.apps;
+        check (d[0].on && d[0].sourceType == AppCap::SourceEverything, "DESKTOP: everything else");
+        check (d[1].on && d[1].sourceType == AppCap::SourceApps && exeOf (d[1]) == "Discord.exe", "DISCORD: Discord.exe (" + exeOf (d[1]) + ")");
+        check (d[2].on && d[2].sourceType == AppCap::SourceApps && exeOf (d[2]) == "Spotify.exe", "SPOTIFY: Spotify.exe (" + exeOf (d[2]) + ")");
+        bool a1 = false, b1 = false;
+        for (int a = 0; a < 3; ++a) { a1 = a1 || e.strips[StripApp1 + a].route[BusA1].load(); b1 = b1 || e.strips[StripApp1 + a].route[BusB1].load(); }
+        check (! a1, "A1 is off on all three (the apps play to your headphones themselves, no doubling)");
+        check (! b1, "nothing is sent to Discord (B1) unless you turn it on");
+        bool anyDefaultOutput = false;
+        for (auto& s : d) anyDefaultOutput = anyDefaultOutput || (s.on && s.sourceType == AppCap::SourceDevice && s.device.isEmpty());
+        check (! anyDefaultOutput, "no strip captures the Windows default output");
+        check (e.fixMissingAppDefaults (noVoicemeeter, true) == 0, "running it again changes nothing");
+    }
+    out ("Older Windows (no per-app capture), no Voicemeeter");
+    {
+        Engine e;
+        e.fixMissingAppDefaults (noVoicemeeter, false);
+        auto& d = e.devices.apps;
+        bool anyDefaultOutput = false;
+        for (auto& s : d) anyDefaultOutput = anyDefaultOutput || (s.on && s.device.isEmpty());
+        check (! anyDefaultOutput, "no strip captures the Windows default output");
+        check (! d[2].on, "SPOTIFY is off (no silent device to fall back to)");
+        Engine f;
+        f.fixMissingAppDefaults (StringArray { "Speakers (Steam Streaming Speakers)" }, false);
+        check (f.devices.apps[0].on && f.devices.apps[0].device == "Speakers (Steam Streaming Speakers)", "a silent fallback device is still used where there is one");
+    }
+    out ("Strips that aren't on a missing default stay as they are");
+    {
+        Engine e;
+        auto& d = e.devices.apps;
+        d[0].device = "Speakers (Realtek(R) Audio)";                       // picked by the user
+        e.setAppSourceType (2, AppCap::SourceApps);                        // Apps mode, set by the user
+        AppCap::Target t; t.exe = "chrome.exe"; d[2].targets = { t };
+        e.fixMissingAppDefaults (noVoicemeeter, true);
+        check (d[0].sourceType == AppCap::SourceDevice && d[0].device == "Speakers (Realtek(R) Audio)", "a device you picked is kept");
+        check (d[2].sourceType == AppCap::SourceApps && exeOf (d[2]) == "chrome.exe", "apps you picked are kept");
+        check (d[1].sourceType == AppCap::SourceApps && exeOf (d[1]) == "Discord.exe", "the untouched default next to them is fixed");
+        Engine g;
+        StringArray withVm (noVoicemeeter); withVm.add (g.devices.apps[1].device);
+        const auto vm = g.devices.apps[1].device;
+        g.fixMissingAppDefaults (withVm, true);
+        check (g.devices.apps[1].sourceType == AppCap::SourceDevice && g.devices.apps[1].device == vm, "with Voicemeeter installed, its device is kept");
+    }
+    out (fails == 0 ? "APP DEFAULTS: ALL OK" : "APP DEFAULTS: FAIL (" + String (fails) + ")");
+    return fails == 0 ? 0 : 1;
+}
+
+// --selftest routing <log>: the ROUTING CHECK (Engine::routingProblems / applyRoutingFix). Made-up device lists on test
+// engines (no audio device is opened, applyDevices() is never called): each mistake is found, its one-click fix clears it,
+// and a sane setup has no problems at all.
+static int runRoutingCheckTest (const File& logFile)
+{
+    using P = Engine::RoutingProblem;
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    const String phones = "Headphones (USB Audio)", cable = "CABLE Input (VB-Audio Virtual Cable)", speakers = "Speakers (Realtek(R) Audio)";
+    Engine::RoutingFacts facts;
+    facts.outs = { phones, cable, speakers };
+    facts.defaultOut = phones;
+    facts.appsKnown = true;
+    facts.perAppCapture = true;
+    auto find = [] (const std::vector<P>& v, const String& key, int strip = -1) -> const P*
+    {
+        for (auto& p : v) if (p.key == key && (strip < 0 || p.strip == strip)) return &p;
+        return nullptr;
+    };
+    auto keys = [] (const std::vector<P>& v) { StringArray k; for (auto& p : v) k.add (p.key); return k.isEmpty() ? String ("none") : k.joinIntoString (", "); };
+    // a test engine routed the way it should be: A1 = headphones, B1 = CABLE Input, mic on B1, apps on A1 only
+    auto sane = [&] (Engine& e)
+    {
+        e.devices.a1Out = phones;
+        e.devices.b1Out = cable;
+        e.strips[StripMic].route[BusB1] = true;
+        for (int a = 0; a < NumApps; ++a) { e.strips[StripApp1 + a].route[BusB1] = false; e.devices.apps[a].on = false; }
+    };
+
+    out ("1. A1 / B1 with no device (a fresh install)");
+    {
+        Engine e;
+        e.devices.a1Out = {}; e.devices.b1Out = {};
+        auto pr = e.routingProblems (facts);
+        const auto* a1 = find (pr, "a1");
+        const auto* b1 = find (pr, "b1");
+        check (a1 != nullptr && a1->serious && a1->fix == P::FixPickA1 && a1->device == phones && a1->fixLabel.isNotEmpty(), "A1 missing: found, fix = the Windows default (" + (a1 ? a1->device : String ("-")) + ")");
+        check (b1 != nullptr && b1->fix == P::FixPickB1 && b1->device == cable, "B1 missing: found, fix = CABLE Input");
+        bool needsApply = false;
+        check (a1 != nullptr && e.applyRoutingFix (*a1, needsApply) && needsApply && e.devices.a1Out == phones, "A1 fix picks the headphones (and asks for applyDevices)");
+        check (b1 != nullptr && e.applyRoutingFix (*b1, needsApply) && needsApply && e.devices.b1Out == cable, "B1 fix picks CABLE Input");
+        pr = e.routingProblems (facts);
+        check (find (pr, "a1") == nullptr && find (pr, "b1") == nullptr, "...and both are gone (left: " + keys (pr) + ")");
+    }
+    {
+        Engine e;
+        e.devices.a1Out = {};
+        auto f = facts; f.defaultOut = cable;
+        const auto pr = e.routingProblems (f);
+        const auto* a1 = find (pr, "a1");
+        bool needsApply = false;
+        check (a1 != nullptr && a1->device.isEmpty() && ! e.applyRoutingFix (*a1, needsApply), "Windows default is CABLE: A1's fix doesn't pick the cable (the picker opens instead)");
+        check (find (pr, "default-cable") != nullptr, "...and \"Windows plays everything into CABLE\" is reported");
+        Engine g;
+        g.devices.type = "ASIO"; g.devices.asioDriver = "Test ASIO"; g.devices.a1Out = {};
+        check (find (g.routingProblems (facts), "a1") == nullptr, "ASIO: A1 is the driver's outputs, no A1 device needed");
+        Engine h;
+        sane (h);
+        auto noCable = facts; noCable.outs = { phones, speakers };
+        h.devices.b1Out = {};
+        const auto pb = h.routingProblems (noCable);
+        const auto* b1 = find (pb, "b1");
+        check (b1 != nullptr && b1->fix == P::FixInstallCable && ! h.applyRoutingFix (*b1, needsApply), "no VB-CABLE: \"install VB-CABLE\" (the link opens only on a click)");
+    }
+
+    out ("A sane setup");
+    {
+        Engine e;
+        sane (e);
+        const auto pr = e.routingProblems (facts);
+        check (pr.empty(), "no problems (" + keys (pr) + ")");
+    }
+
+    out ("3. Discord sent to B1 (friends hear themselves)");
+    {
+        Engine e;
+        sane (e);
+        auto& d = e.devices.apps[1];
+        d.on = true; d.sourceType = AppCap::SourceApps;
+        AppCap::Target t; t.exe = "Discord.exe"; d.targets = { t };
+        e.strips[StripApp2].route[BusB1] = true;
+        auto pr = e.routingProblems (facts);
+        const auto* p = find (pr, "discord-b1", StripApp2);
+        check (p != nullptr && p->serious && p->fix == P::FixStripB1Off, "DISCORD (Apps: Discord.exe) on B1: found");
+        bool needsApply = true;
+        check (p != nullptr && e.applyRoutingFix (*p, needsApply) && ! needsApply && ! e.strips[StripApp2].route[BusB1].load(), "fix: B1 off on that strip (nothing to re-apply)");
+        check (find (e.routingProblems (facts), "discord-b1") == nullptr, "...and it's gone");
+
+        // DESKTOP = Everything else on B1 with no strip of Discord's own: Discord goes to B1 too
+        Engine g;
+        sane (g);
+        g.devices.apps[0].on = true; g.devices.apps[0].sourceType = AppCap::SourceEverything;
+        g.strips[StripApp1].route[BusB1] = true;
+        auto f = facts; f.appDevices = { { "Discord.exe", StringArray { phones } } };
+        check (find (g.routingProblems (f), "discord-b1", StripApp1) != nullptr, "Everything else on B1 and no Discord strip: found");
+        g.devices.apps[1].on = true; g.devices.apps[1].sourceType = AppCap::SourceApps; g.devices.apps[1].targets = { t };
+        check (find (g.routingProblems (f), "discord-b1") == nullptr, "...not once Discord has a strip of its own (off B1)");
+    }
+
+    out ("4. Discord's own Output Device is the cable");
+    {
+        Engine e;
+        sane (e);
+        auto f = facts; f.appDevices = { { "Discord.exe", StringArray { cable } } };
+        const auto pr = e.routingProblems (f);
+        const auto* p = find (pr, "discord-out");
+        bool needsApply = false;
+        check (p != nullptr && p->fixLabel.isEmpty() && p->detail.contains ("Voice & Video") && ! e.applyRoutingFix (*p, needsApply), "found; no one-click fix, Discord's setting is explained");
+        auto unknown = f; unknown.appsKnown = false; unknown.appDevices.clear();
+        check (find (e.routingProblems (unknown), "discord-out") == nullptr, "not guessed when nobody has read the app list");
+    }
+
+    out ("5. An APP strip captures the A1 device (echo)");
+    {
+        Engine e;
+        sane (e);
+        auto& s = e.devices.apps[2];
+        s.on = true; s.sourceType = AppCap::SourceDevice; s.device = phones;
+        e.strips[StripApp3].route[BusB1] = true;
+        auto pr = e.routingProblems (facts);
+        const auto* p = find (pr, "echo", StripApp3);
+        check (p != nullptr && p->serious && p->fix == P::FixAppSource && p->exe == "Spotify.exe", "SPOTIFY on the headphones' device: found, fix = per-app Spotify.exe");
+        auto old = facts; old.perAppCapture = false;
+        const auto po = e.routingProblems (old);
+        const auto* q = find (po, "echo", StripApp3);
+        bool needsApply = false;
+        check (q != nullptr && q->fixLabel.isEmpty() && ! e.applyRoutingFix (*q, needsApply), "older Windows: explained, no one-click fix");
+        check (p != nullptr && e.applyRoutingFix (*p, needsApply) && needsApply, "fix applied (asks for applyDevices to restart the capture)");
+        check (s.sourceType == AppCap::SourceApps && s.targets.size() == 1 && s.targets.front().exe == "Spotify.exe" && ! e.strips[StripApp3].route[BusA1].load(),
+               "SPOTIFY now captures Spotify.exe itself, A1 off");
+        check (find (e.routingProblems (facts), "echo") == nullptr, "...and the echo warning is gone");
+
+        Engine g;
+        sane (g);
+        g.devices.apps[0].on = true; g.devices.apps[0].sourceType = AppCap::SourceDevice; g.devices.apps[0].device = {};   // Windows default = the headphones
+        const auto pg = g.routingProblems (facts);
+        const auto* r = find (pg, "echo", StripApp1);
+        check (r != nullptr && ! r->serious && r->exe.isEmpty(), "DESKTOP on the default output (= A1): found (not red: not on B1), fix = Everything else");
+        check (r != nullptr && g.applyRoutingFix (*r, needsApply) && g.devices.apps[0].sourceType == AppCap::SourceEverything, "fix: DESKTOP = Everything else");
+    }
+
+    out ("6. The mic isn't sent to B1");
+    {
+        Engine e;
+        sane (e);
+        e.strips[StripMic].route[BusB1] = false;
+        const auto pr = e.routingProblems (facts);
+        const auto* p = find (pr, "mic-b1");
+        bool needsApply = true;
+        check (p != nullptr && p->serious && p->fix == P::FixMicB1On, "found");
+        check (p != nullptr && e.applyRoutingFix (*p, needsApply) && ! needsApply && e.strips[StripMic].route[BusB1].load(), "fix: MIC B1 on");
+        check (e.routingProblems (facts).empty(), "...and nothing is left");
+    }
+
+    {
+        Engine e;
+        e.devices.a1Out = {};
+        e.strips[StripMic].route[BusB1] = false;
+        const auto pr = e.routingProblems (facts);
+        const auto report = Engine::routingReport (pr);
+        check (report.contains ("problems") && report.contains ("A1") && report.contains ("B1"), "the bug-report text lists them");
+        check (Engine::routingReport ({}).contains ("no problems"), "...and says so when there are none");
+    }
+    out (fails == 0 ? "ROUTING CHECK: ALL OK" : "ROUTING CHECK: FAIL (" + String (fails) + ")");
+    return fails == 0 ? 0 : 1;
+}
+
+// --selftest accessibility <log>: Accessibility (hearing in one ear, EarMix in SoundFx.h). The maths on its own - off is
+// bit-identical, mono, one ear only, balance, never louder, the glide, saved settings - then through the mixer on a
+// test engine (no audio device): A1 moves to one ear, B1 (what Discord hears) keeps its stereo.
+// prepare: runSelfTest hands in the engine's prepareAll (private).
+static int runAccessibilityTest (const File& logFile, const std::function<void (Engine&)>& prepare)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    constexpr size_t N = 256;
+    std::vector<float> srcL (N), srcR (N);
+    const std::vector<float> zero (N, 0.0f);
+    for (size_t i = 0; i < N; ++i) { srcL[i] = 0.5f * (float) std::sin ((double) i * 0.07); srcR[i] = 0.3f * (float) std::sin ((double) i * 0.19 + 1.0); }
+    // one setting, straight to its target (k = 1), on a copy of the signal
+    auto mixed = [&] (int mode, float bal, const std::vector<float>& l, const std::vector<float>& r)
+    {
+        std::pair<std::vector<float>, std::vector<float>> o { l, r };
+        EarMix::Matrix cur;
+        EarMix::apply (o.first.data(), o.second.data(), (int) N, cur, EarMix::target (mode, bal), 1.0f);
+        return o;
+    };
+    auto peak = [] (const std::vector<float>& v) { float p = 0.0f; for (float x : v) p = jmax (p, std::abs (x)); return p; };
+
+    out ("EarMix on its own");
+    {
+        EarMix off;
+        std::vector<float> L (srcL), R (srcR);
+        off.process (0, L.data(), R.data(), (int) N, 48000.0);
+        check (! off.active(), "off by default");
+        check (L == srcL && R == srcR, "off: the signal passes bit-identical");
+        check (EarMix::target (EarMix::Stereo, 0.0f).isIdentity() && EarMix::target (EarMix::Stereo, 0.004f).isIdentity(), "both ears, centred: exactly the identity");
+    }
+    {
+        const auto m = mixed (EarMix::Mono, 0.0f, srcL, srcR);
+        bool same = true, avg = true;
+        for (size_t i = 0; i < N; ++i) { same = same && m.first[i] == m.second[i]; avg = avg && std::abs (m.first[i] - 0.5f * (srcL[i] + srcR[i])) < 1.0e-6f; }
+        check (same, "mono: left == right");
+        check (avg, "mono: each ear gets (L + R) / 2");
+    }
+    {
+        const auto lo = mixed (EarMix::LeftOnly, 0.0f, srcL, srcR);
+        bool avg = true;
+        for (size_t i = 0; i < N; ++i) avg = avg && std::abs (lo.first[i] - 0.5f * (srcL[i] + srcR[i])) < 1.0e-6f;
+        check (peak (lo.second) == 0.0f, "left ear only: the right ear is silent");
+        check (avg, "left ear only: the left ear gets the full mono mix (L + R) / 2");
+        const auto fromL = mixed (EarMix::LeftOnly, 0.0f, srcL, zero), fromR = mixed (EarMix::LeftOnly, 0.0f, zero, srcR);
+        check (peak (fromL.first) > 0.2f && peak (fromR.first) > 0.1f && peak (fromL.second) == 0.0f && peak (fromR.second) == 0.0f,
+               "left ear only: a sound only on the left AND a sound only on the right both reach the left ear ("
+               + String (peak (fromL.first), 3) + " / " + String (peak (fromR.first), 3) + ")");
+        const auto ro = mixed (EarMix::RightOnly, 0.0f, srcL, zero);
+        check (peak (ro.first) == 0.0f && peak (ro.second) > 0.2f, "right ear only: a left-only sound moves to the right ear, the left is silent");
+    }
+    {
+        check (EarMix::target (EarMix::Stereo, -1.0f) == EarMix::target (EarMix::LeftOnly, 0.0f)
+               && EarMix::target (EarMix::Stereo, 1.0f) == EarMix::target (EarMix::RightOnly, 0.0f), "balance all the way: the same as one ear only");
+        const auto half = mixed (EarMix::Stereo, -0.5f, zero, srcR);
+        check (peak (half.first) > 0.05f && peak (half.second) < 0.3f * 0.75f, "balance half left: a right-only sound still reaches the left ear, the right is quieter");
+        bool notLouder = true;
+        for (int mode = EarMix::Stereo; mode <= EarMix::RightOnly; ++mode)
+            for (float bal : { -1.0f, -0.6f, -0.2f, 0.0f, 0.3f, 0.7f, 1.0f })
+            {
+                const auto o = mixed (mode, bal, srcL, srcR);
+                for (size_t i = 0; i < N; ++i)
+                {
+                    const float lim = jmax (std::abs (srcL[i]), std::abs (srcR[i])) + 1.0e-6f;
+                    notLouder = notLouder && std::abs (o.first[i]) <= lim && std::abs (o.second[i]) <= lim;
+                }
+            }
+        check (notLouder, "every setting: no sample louder than the louder input channel (a limiter's ceiling still holds)");
+    }
+    {
+        // the glide: switching on doesn't jump, settles exactly, and switching off ends bit-identical again
+        EarMix g;
+        g.mode = EarMix::LeftOnly;
+        std::vector<float> L (480), R (480);
+        float maxStep = 0.0f, prevR = 0.2f;
+        for (int k = 0; k < 50; ++k)
+        {
+            std::fill (L.begin(), L.end(), 0.5f); std::fill (R.begin(), R.end(), 0.2f);
+            g.process (0, L.data(), R.data(), 480, 48000.0);
+            if (k == 0) for (float v : R) { maxStep = jmax (maxStep, std::abs (v - prevR)); prevR = v; }
+        }
+        check (maxStep < 0.005f, "switching to one ear glides (largest step " + String (maxStep, 5) + ")");
+        check (R[479] == 0.0f && std::abs (L[479] - 0.35f) < 1.0e-6f, "after half a second: exactly one ear");
+        g.mode = EarMix::Stereo;
+        for (int k = 0; k < 50; ++k)
+        {
+            std::fill (L.begin(), L.end(), 0.5f); std::fill (R.begin(), R.end(), 0.2f);
+            g.process (0, L.data(), R.data(), 480, 48000.0);
+        }
+        check (L[0] == 0.5f && R[0] == 0.2f && L[479] == 0.5f && R[479] == 0.2f, "back to normal: bit-identical again");
+    }
+    {
+        EarMix a; a.mode = EarMix::RightOnly; a.balance = 0.25f;
+        auto x = a.toXml();
+        EarMix b; b.fromXml (x.get());
+        check (b.mode.load() == EarMix::RightOnly && std::abs (b.balance.load() - 0.25f) < 1.0e-6f, "saved and loaded");
+        b.fromXml (nullptr);
+        check (b.mode.load() == EarMix::RightOnly, "a session without the setting leaves it as it is");
+    }
+
+    out ("Through the mixer (test engine, no audio device)");
+    const auto prevOverride = Engine::sessionOverride;
+    Engine::sessionOverride = logFile.getSiblingFile ("accessibility-session.xml");
+    {
+        Engine e;
+        check (e.ears.mode.load() == EarMix::Stereo && ! e.ears.active(), "a new engine starts off (existing users hear no change)");
+        e.ears.mode = EarMix::LeftOnly;
+        auto s = e.buildSession();
+        auto* snd = s != nullptr ? s->getChildByName ("Sound") : nullptr;
+        auto* acc = snd != nullptr ? snd->getChildByName ("Accessibility") : nullptr;
+        check (acc != nullptr && acc->getIntAttribute ("hearIn", -1) == EarMix::LeftOnly, "saved in the session (<Sound><Accessibility>)");
+        Engine f;
+        if (auto xml = XmlDocument::parse (String ("<VoxDeck><Sound><Accessibility hearIn=\"3\" balance=\"0\"/></Sound></VoxDeck>"))) f.loadFrom (*xml);
+        check (f.ears.mode.load() == EarMix::RightOnly, "loaded from the session");
+        if (auto xml = XmlDocument::parse (String ("<VoxDeck><Sound resampler=\"standard\"/></VoxDeck>"))) f.loadFrom (*xml);
+        check (f.ears.mode.load() == EarMix::RightOnly, "an older session without it doesn't switch it off");
+    }
+    {
+        Engine e;
+        prepare (e);
+        for (int st = 0; st < NumStrips; ++st) for (int b = 0; b < NumBuses; ++b) e.strips[st].route[b] = false;
+        for (int b : { (int) BusA1, (int) BusA2, (int) BusB1 }) e.strips[StripMic].route[b] = true;
+        e.devices.micChannels = 2;   // the mic strip in stereo: input 1 left, input 2 right
+        e.strips[StripMic].mute = false; e.strips[StripMic].gainDb = 0.0f; e.micFxBypass = true; e.monitorMode = 0; e.micHearDb = 0.0f;
+        for (auto& b : e.buses) { b.gainDb = 0.0f; b.mute = false; }
+        std::vector<float> inL (480), inR (480), o0 (480), o1 (480);
+        const float* ins[2] = { inL.data(), inR.data() };
+        float* outs[2] = { o0.data(), o1.data() };
+        struct Lr { float l = 0.0f, r = 0.0f; };
+        // rms of the main output's left / right: A1 with asioActive (ASIO carries A1), B1 without
+        auto hear = [&] (bool a1, float lAmp, float rAmp)
+        {
+            e.asioActive = a1;
+            double sumL = 0.0, sumR = 0.0; int cnt = 0;
+            for (int k = 0; k < 40; ++k)
+            {
+                for (size_t i = 0; i < 480; ++i) { const float v = (float) std::sin ((double) (k * 480 + (int) i) * 0.05); inL[i] = lAmp * v; inR[i] = rAmp * v; }
+                static_cast<AudioIODeviceCallback&> (e).audioDeviceIOCallbackWithContext (ins, 2, outs, 2, 480, {});
+                if (k >= 20) for (size_t i = 0; i < 480; ++i) { sumL += o0[i] * o0[i]; sumR += o1[i] * o1[i]; ++cnt; }
+            }
+            Lr res; res.l = (float) std::sqrt (sumL / jmax (1, cnt)); res.r = (float) std::sqrt (sumR / jmax (1, cnt));
+            return res;
+        };
+        const float quiet = 1.0e-6f;
+        auto lvl = [] (const Lr& x) { return "L " + String (x.l, 4) + " / R " + String (x.r, 4); };
+        e.ears.mode = EarMix::Stereo; e.ears.balance = 0.0f;
+        const auto offA1 = hear (true, 0.25f, 0.0f);
+        check (offA1.l > 0.05f && offA1.r < quiet, "off: a left-only sound stays on the left in A1 (" + lvl (offA1) + ")");
+        e.ears.mode = EarMix::LeftOnly;
+        const auto loR = hear (true, 0.0f, 0.25f), loL = hear (true, 0.25f, 0.0f);
+        check (loR.r < quiet && loL.r < quiet, "left ear only: A1's right ear is silent (" + lvl (loR) + ", " + lvl (loL) + ")");
+        check (loR.l > 0.4f * offA1.l && loL.l > 0.4f * offA1.l, "...and A1's left ear carries what was on the right and what was on the left");
+        const auto b1 = hear (false, 0.0f, 0.25f);
+        check (b1.r > 0.05f && b1.l < quiet, "B1 (Discord) unchanged: a right-only sound stays on the right (" + lvl (b1) + ")");
+        e.ears.mode = EarMix::Mono;
+        const auto mo = hear (true, 0.25f, 0.0f);
+        check (mo.l > 0.05f && std::abs (mo.l - mo.r) <= 1.0e-4f * mo.l, "mono: A1 left == right (" + lvl (mo) + ")");
+        const auto b1m = hear (false, 0.25f, 0.0f);
+        check (b1m.l > 0.05f && b1m.r < quiet, "B1 is never mono-folded (" + lvl (b1m) + ")");
+        e.ears.mode = EarMix::RightOnly;
+        const auto ro = hear (true, 0.25f, 0.0f);
+        check (ro.l < quiet && ro.r > 0.4f * offA1.l, "right ear only: a left-only sound moves to A1's right ear (" + lvl (ro) + ")");
+    }
+    Engine::sessionOverride = prevOverride;
+    out (fails == 0 ? "ACCESSIBILITY: ALL OK" : "ACCESSIBILITY: FAIL (" + String (fails) + ")");
+    return fails == 0 ? 0 : 1;
+}
+
 static int runCropTest (const File& logFile)
 {
     StringArray log;
@@ -841,9 +1270,214 @@ static int runRackDropTest (const File& logFile)
     return fails == 0 ? 0 : 1;
 }
 
+// FL project reading without loading any plugin: synthetic FL 21 / 25 / 26 event streams (FL 26 writes event 172 as a
+// varint-length data event, FL 2024/25 as a dword), a file cut short, the "nothing found" explanation for the import
+// dialog, and real .flp files on this PC (read only) - plus any .flp placed next to the log file.
+static int runFlpParseTest (const File& logFile)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    auto dir = logFile.getParentDirectory().getChildFile ("flp-parse-test");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto kick = dir.getChildFile ("kick.wav");
+    kick.replaceWithText ("x");   // only has to exist: the importer resolves the path, it doesn't decode the audio
+
+    struct Opt { String version, samplePath; int ev172 = 0; bool micInput = true, masterPlugin = true, sampleChannel = true; int cut = 0; };
+    auto build = [] (const Opt& o)
+    {
+        MemoryOutputStream d;
+        auto varint = [&] (size_t n) { do { auto c = (int) (n & 0x7f); n >>= 7; if (n != 0) c |= 0x80; d.writeByte ((char) c); } while (n != 0); };
+        auto data = [&] (int id, const void* p, size_t n) { d.writeByte ((char) id); varint (n); d.write (p, n); };
+        auto utf16 = [&] (int id, const String& s)   // FL's strings: UTF-16LE, NUL-terminated (test strings are ASCII)
+        {
+            MemoryOutputStream m;
+            for (int i = 0; i < s.length(); ++i) m.writeShort ((short) s[i]);
+            m.writeShort (0);
+            data (id, m.getData(), m.getDataSize());
+        };
+        auto byteEv  = [&] (int id, int v) { d.writeByte ((char) id); d.writeByte ((char) v); };
+        auto wordEv  = [&] (int id, int v) { d.writeByte ((char) id); d.writeShort ((short) v); };
+        auto dwordEv = [&] (int id, int v) { d.writeByte ((char) id); d.writeInt (v); };
+        const char zeros[8] = {}, toMaster[3] = { 1, 0, 0 };
+        auto slot = [&] (const String& name, int idx) { utf16 (201, name); data (213, zeros, 8); wordEv (98, idx); };
+
+        data (199, o.version.toRawUTF8(), o.version.getNumBytesAsUTF8() + 1);   // FL version, ASCII + NUL, always first
+        if (o.ev172 == 1) dwordEv (172, 1);                                       // FL 2024/2025
+        if (o.ev172 == 2) { const char one = 1; data (172, &one, 1); }            // FL 26: varint length + data
+        wordEv (64, 0); utf16 (203, "Kick");
+        if (o.sampleChannel) utf16 (196, o.samplePath);
+        byteEv (22, 2);
+        wordEv (64, 1); utf16 (203, "Vox Synth"); byteEv (22, 0);
+        // Master, insert 1 (mic input, EQ + compressor), insert 2 (reverb, where the sounds go)
+        data (236, zeros, 4); if (o.masterPlugin) slot ("Fruity Limiter", 0); dwordEv (154, -1); dwordEv (147, 0);
+        data (236, zeros, 4); slot ("Fruity Parametric EQ 2", 0); slot ("Fruity Compressor", 1); data (235, toMaster, 3);
+        dwordEv (154, o.micInput ? 0 : -1); dwordEv (147, 0);
+        data (236, zeros, 4); slot ("Fruity Reeverb 2", 0); data (235, toMaster, 3); dwordEv (154, -1); dwordEv (147, 0);
+
+        MemoryOutputStream f;
+        f.write ("FLhd", 4); f.writeInt (6); f.writeShort (0); f.writeShort (2); f.writeShort (96);
+        f.write ("FLdt", 4); f.writeInt ((int) d.getDataSize());
+        f.write (d.getData(), d.getDataSize() - (size_t) o.cut);
+        return f.getMemoryBlock();
+    };
+    auto loadBytes = [&] (const String& name, const MemoryBlock& mb, FlpImport::Project& P)
+    {
+        auto f = dir.getChildFile (name);
+        f.replaceWithData (mb.getData(), mb.getSize());
+        String err;
+        const bool ok = FlpImport::load (f, P, err);
+        if (! ok) out ("     load error: " + err);
+        return ok;
+    };
+    auto soundCount = [] (const FlpImport::Project& P) { int n = 0; for (auto& s : P.samples) if (s.rawPath.isNotEmpty()) ++n; return n; };
+    auto describe = [&] (const FlpImport::Project& P)
+    {
+        return "FL '" + P.flVersion + "', events " + String (P.eventCount) + (P.streamComplete ? String() : " (stream cut at byte " + String (P.streamStoppedAt) + " of " + String (P.streamEnd) + ")")
+             + ", channels " + String ((int) P.samples.size()) + ", inserts " + String ((int) P.inserts.size()) + ", mic chain " + String ((int) P.micChain.size())
+             + ", sounds FX " + String ((int) P.soundsChain.size()) + " (insert " + String (P.soundsInsert) + "), sounds " + String (soundCount (P));
+    };
+
+    struct Case { const char* label; const char* version; int ev172; };
+    for (auto c : { Case { "FL 26 (event 172 = varint data)", "26.1.4.5589", 2 }, Case { "FL 25 (event 172 = dword)", "25.2.5.4880", 1 },
+                    Case { "FL 21 (no event 172)", "21.2.3.4004", 0 } })
+    {
+        Opt o; o.version = c.version; o.ev172 = c.ev172; o.samplePath = kick.getFullPathName();
+        FlpImport::Project P;
+        const bool ok = loadBytes ("synth-" + String (c.ev172) + ".flp", build (o), P);
+        out (String (c.label) + ": " + describe (P));
+        check (ok && P.streamComplete, String (c.label) + ": the whole event stream is read");
+        check (P.flVersion == c.version, String (c.label) + ": version read");
+        check (P.samples.size() == 2 && soundCount (P) == 1 && P.samples[0].found && P.samples[0].name == "Kick", String (c.label) + ": both channels, the sample channel's file found");
+        check (P.micChain.size() == 3 && P.micChain[0].internalName == "Fruity Parametric EQ 2" && P.micChain[1].internalName == "Fruity Compressor"
+                   && P.micChain[2].internalName == "Fruity Limiter", String (c.label) + ": mic chain = insert 1 (EQ, compressor), then Master (limiter)");
+        check (P.soundsInsert == 2 && P.soundsChain.size() == 1 && P.soundsChain[0].internalName == "Fruity Reeverb 2", String (c.label) + ": Sounds FX = insert 2 (reverb)");
+        check (FlpImport::explainFindings (P).isEmpty(), String (c.label) + ": nothing to explain when every part was found");
+    }
+
+    {
+        Opt o; o.version = "26.1.4.5589"; o.ev172 = 2; o.samplePath = kick.getFullPathName(); o.cut = 3;
+        FlpImport::Project P;
+        const bool ok = loadBytes ("synth-truncated.flp", build (o), P);
+        out ("cut short: " + describe (P));
+        check (ok && ! P.streamComplete, "a file cut short mid-event is reported as only partly read");
+        check (FlpImport::explainFindings (P).joinIntoString (" ").contains ("only read part"), "...and the import dialog says so");
+    }
+
+    {
+        Opt o; o.version = "26.1.4.5589"; o.ev172 = 2; o.micInput = false; o.masterPlugin = false; o.sampleChannel = false;
+        FlpImport::Project P;
+        const bool ok = loadBytes ("synth-beat.flp", build (o), P);
+        out ("beat project: " + describe (P));
+        check (ok && P.streamComplete && P.micChain.empty() && P.soundsChain.empty() && soundCount (P) == 0,
+               "a beat project (no mic input, no Master plugins, no audio files) reads as 0 / 0 / 0");
+        const auto why = FlpImport::explainFindings (P);
+        for (auto& w : why) out ("     | " + w);
+        const auto all = why.joinIntoString ("\n");
+        check (all.contains ("audio input selected") && all.contains ("Insert 1 (2 plugins)") && all.contains ("none plays an audio file"),
+               "...and the import dialog says where VoxDeck looked and what it found instead");
+    }
+
+    // real projects: the newest "FL SETTINGS" style one, the newest FL backup, and any .flp next to the log
+    Array<File> real;
+    auto addOnce = [&] (const File& f) { if (f.existsAsFile() && ! real.contains (f)) real.add (f); };
+    addOnce (FlpImport::findDefaultProject());
+    {
+        File newest;
+        for (const auto& e : RangedDirectoryIterator (File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Image-Line\\FL Studio\\Projects\\Backup"), false, "*.flp", File::findFiles))
+            if (newest == File() || e.getFile().getLastModificationTime() > newest.getLastModificationTime()) newest = e.getFile();
+        addOnce (newest);
+    }
+    for (const auto& e : RangedDirectoryIterator (logFile.getParentDirectory(), false, "*.flp", File::findFiles)) addOnce (e.getFile());
+    if (real.isEmpty()) out ("(no FL projects on this PC - real-file part skipped)");
+    for (auto& f : real)
+    {
+        FlpImport::Project P; String err;
+        const bool ok = FlpImport::load (f, P, err);
+        out (f.getFileName() + ": " + (ok ? describe (P) : "LOAD FAILED: " + err));
+        for (auto& w : FlpImport::explainFindings (P)) out ("     | " + w);
+        check (ok && P.streamComplete && P.flVersion.isNotEmpty() && ! P.inserts.empty(), f.getFileName() + ": read to the end, version and mixer found");
+    }
+
+    dir.deleteRecursively();
+    out (fails == 0 ? "FLP PARSE: ALL OK" : "FLP PARSE: FAIL");
+    return fails == 0 ? 0 : 1;
+}
+
+// --selftest wizard-apps <log>: the setup wizard's APP CHANNELS > PICK APPS on a PC without Voicemeeter (SetupWizard.cpp).
+// Nothing ticked gives DESKTOP = everything else, DISCORD = Discord, SPOTIFY = Spotify; Discord and Spotify land on their own
+// strips whatever order they're ticked in; other apps fill the free strips; Discord is never on B1; no strip is left on a
+// missing Voicemeeter device. Engine state only: no audio device is opened, nothing is captured.
+static int runWizardAppsTest (const File& logFile)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    auto exeOf = [] (const AppSource& s) { return s.targets.size() == 1 ? s.targets.front().exe : String ("(" + String ((int) s.targets.size()) + " targets)"); };
+    const StringArray noVoicemeeter { "Speakers (Realtek(R) Audio)", "CABLE Input (VB-Audio Virtual Cable)", "Headphones (USB Audio)" };
+    const String trio ("DESKTOP = everything else, DISCORD = Discord, SPOTIFY = Spotify");
+
+    out ("Nothing ticked");
+    {
+        const auto plan = Guide::planAppStrips ({}, {});
+        check (Guide::describeAppPlan (plan) == trio, "the page says: " + Guide::describeAppPlan (plan));
+        Engine e;
+        for (int a = 0; a < NumApps; ++a) { e.strips[StripApp1 + a].route[BusB1] = true; e.strips[StripApp1 + a].route[BusA1] = true; }   // worst case before
+        Guide::applyAppPlan (e, plan);
+        auto& d = e.devices.apps;
+        check (d[0].on && d[0].sourceType == AppCap::SourceEverything && d[0].label == "DESKTOP", "DESKTOP: everything else");
+        check (d[1].on && d[1].sourceType == AppCap::SourceApps && exeOf (d[1]) == "Discord.exe" && d[1].label == "DISCORD", "DISCORD: Discord.exe (" + exeOf (d[1]) + ")");
+        check (d[2].on && d[2].sourceType == AppCap::SourceApps && exeOf (d[2]) == "Spotify.exe" && d[2].label == "SPOTIFY", "SPOTIFY: Spotify.exe (" + exeOf (d[2]) + ")");
+        check (! e.strips[StripApp2].route[BusB1].load(), "the DISCORD strip is not on B1 (friends would hear themselves)");
+        bool a1 = false;
+        for (int a = 0; a < NumApps; ++a) a1 = a1 || e.strips[StripApp1 + a].route[BusA1].load();
+        check (! a1, "A1 off on all three: the apps play to your headphones themselves (no doubling)");
+        bool onDevice = false;
+        for (auto& s : d) onDevice = onDevice || (s.on && s.sourceType == AppCap::SourceDevice);
+        check (! onDevice, "no strip left on a playback device (the Voicemeeter ones don't exist here)");
+        check (e.fixMissingAppDefaults (noVoicemeeter, true) == 0, "nothing left for the engine's missing-default fix");
+        const auto cfg = e.appConfig (0);
+        bool exDiscord = false, exSpotify = false;
+        for (auto& t : cfg.excluded) { exDiscord = exDiscord || t.exe.equalsIgnoreCase ("Discord.exe"); exSpotify = exSpotify || t.exe.equalsIgnoreCase ("Spotify.exe"); }
+        check (exDiscord && exSpotify, "DESKTOP leaves Discord and Spotify to their own strips (no double capture)");
+        check (e.strips[StripApp1].label == "DESKTOP" && e.strips[StripApp2].label == "DISCORD" && e.strips[StripApp3].label == "SPOTIFY", "strip labels match");
+    }
+    out ("Spotify and Discord ticked, in that order (they come pre-ticked without Voicemeeter)");
+    {
+        const auto plan = Guide::planAppStrips ({ "Spotify.exe", "Discord.exe" }, { "Spotify", "Discord" });
+        check (Guide::describeAppPlan (plan) == trio, "same strips as nothing ticked: " + Guide::describeAppPlan (plan));
+        check (plan[1].picked && plan[2].picked && ! plan[0].picked, "Discord and Spotify on their own strips, DESKTOP filled in");
+    }
+    out ("Other apps");
+    {
+        auto plan = Guide::planAppStrips ({ "chrome.exe" }, { "Google Chrome" });
+        check (plan[0].exe == "chrome.exe" && plan[0].label == "GOOGLE CHR" && plan[1].exe == "Discord.exe" && plan[2].exe == "Spotify.exe",
+               "one app takes DESKTOP's strip: " + Guide::describeAppPlan (plan));
+        plan = Guide::planAppStrips ({ "chrome.exe", "game.exe" }, { "Chrome", "Game" });
+        check (plan[0].exe == "chrome.exe" && plan[2].exe == "game.exe" && plan[1].exe == "Discord.exe", "two apps leave the DISCORD strip alone: " + Guide::describeAppPlan (plan));
+        plan = Guide::planAppStrips ({ "DiscordPTB.exe", "chrome.exe" }, { "Discord PTB", "Chrome" });
+        check (plan[1].exe == "DiscordPTB.exe" && plan[0].exe == "chrome.exe" && plan[2].exe == "Spotify.exe", "Discord PTB goes on the DISCORD strip: " + Guide::describeAppPlan (plan));
+        plan = Guide::planAppStrips ({ "Discord.exe", "discord.exe" }, { "Discord", "Discord" });
+        check (plan[1].exe == "Discord.exe" && plan[0].everythingElse && plan[2].exe == "Spotify.exe", "the same app twice counts once");
+        Engine e;
+        for (int a = 0; a < NumApps; ++a) e.strips[StripApp1 + a].route[BusB1] = true;
+        Guide::applyAppPlan (e, Guide::planAppStrips ({ "a.exe", "b.exe", "Discord.exe" }, { "A", "B", "Discord" }));
+        check (e.devices.apps[1].label == "DISCORD" && ! e.strips[StripApp2].route[BusB1].load(), "Discord ticked after two others: still the DISCORD strip, not on B1");
+        check (e.strips[StripApp1].route[BusB1].load() && e.strips[StripApp3].route[BusB1].load(), "the other strips keep the B1 setting you gave them");
+    }
+    out (fails == 0 ? "WIZARD APPS: ALL OK" : "WIZARD APPS: FAIL (" + String (fails) + ")");
+    return fails == 0 ? 0 : 1;
+}
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "rack-drop") return runRackDropTest (logFile);
+    if (flpPath == "app-defaults") return runAppDefaultsTest (logFile);   // APP strips on a PC without Voicemeeter
+    if (flpPath == "routing") return runRoutingCheckTest (logFile);       // ROUTING CHECK: problems found, one-click fixes clear them
+    if (flpPath == "accessibility") return runAccessibilityTest (logFile, [] (Engine& e) { e.prepareAll (48000.0, 480); });   // A1 / A2 in one ear, B1 untouched
     if (flpPath == "crop") return runCropTest (logFile);   // crop writer, click-to-stop previews, drag-out, update cleanup
     if (flpPath == "hotkeys") { extern int runHotkeySelfTest (const File&); return runHotkeySelfTest (logFile); }   // HotkeyTest.cpp: simulated keyboard
     if (flpPath == "update" || flpPath == "update-live") { extern int runUpdaterSelfTest (bool, const File&); return runUpdaterSelfTest (flpPath == "update-live", logFile); }
@@ -861,6 +1495,9 @@ int runSelfTest (const String& flpPath, const File& logFile)
     if (flpPath == "vxsnap") return runVxSnapshots (logFile);
     if (flpPath == "plugins") return runPluginScanTest (logFile);
     if (flpPath == "micpresets") return runMicPresetsTest (logFile);
+    if (flpPath == "flp-parse") return runFlpParseTest (logFile);   // FL project reading only (FL 21/25/26 streams), no plugins loaded
+    if (flpPath == "wizard-apps") return runWizardAppsTest (logFile);   // setup wizard: APP strips for a PC without Voicemeeter
+    if (flpPath == "bug-report") return runBugReportTest (logFile);   // Menu > Bug report / diagnostics
     StringArray log;
     auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
 

@@ -1331,6 +1331,17 @@ void BusComp::resized()
 }
 
 //==============================================================================
+// Which apps play on which device, for the routing check while the APPS mixer isn't running (it knows otherwise).
+// Shared with the scan thread, so it outlives the panel.
+struct HwOutComp::RoutingScan
+{
+    CriticalSection lock;
+    std::vector<std::pair<String, StringArray>> apps;
+    bool known = false;
+    std::atomic<bool> busy { false };
+    uint32 atMs = 0;   // message thread
+};
+
 HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesChanged (std::move (changed))
 {
     for (auto* b : { &a1, &a2 })
@@ -1434,6 +1445,15 @@ HwOutComp::HwOutComp (Engine& e, DevicesChanged changed) : engine (e), devicesCh
     ControlUi::tag (stopAll, "pads.stopall");
     ControlUi::tag (duck, "duck.on");
     latency.addMouseListener (this, false);
+    // ROUTING CHECK: hidden until something is routed wrong (tick() decides, once a second)
+    routingScan = std::make_shared<RoutingScan>();
+    routing.setFont (uiFont (11.0f, true));
+    routing.setJustificationType (Justification::centredLeft);
+    routing.setMinimumHorizontalScale (0.7f);
+    routing.setColour (Label::textColourId, Theme::danger);
+    routing.setMouseCursor (MouseCursor::PointingHandCursor);
+    routing.addMouseListener (this, false);
+    addChildComponent (routing);
     refresh();
 }
 
@@ -1598,7 +1618,120 @@ void HwOutComp::tick()
         latency.setMouseCursor (MouseCursor::PointingHandCursor);
     }
     latency.setText ("Mic > B1 " + String (L.micToB1, 1) + " ms   Mic > A1 " + String (L.micToA1, 1) + " ms   FX " + String (L.fxChain, 1) + " ms" + (L.estimated ? "   (estimated: the driver doesn't report its latency - MEASURE for the real number)" : ""), dontSendNotification);
+    if (tickCount % 30 == 1) updateRouting (false);   // once a second
     if (tickCount % 60 == 1) refresh();
+}
+
+void HwOutComp::updateRouting (bool fresh)
+{
+    if (MainComponent::headless) return;   // snapshots / tests: no device scans, the layout stays as it was
+    auto& d = engine.devices;
+    const auto now = Time::getMillisecondCounter();
+    // the device list (one WASAPI scan) every 15 s, or at once when the setup changed
+    const String setup = d.type + "|" + d.asioDriver + "|" + d.a1Out + "|" + d.b1Out + "|" + d.b2Out;
+    if (fresh || factsAtMs == 0 || setup != factsFor || now - factsAtMs > 15000)
+    {
+        facts = engine.routingFacts (false);
+        factsAtMs = now;
+        factsFor = setup;
+    }
+    // which apps play where: the APPS mixer's own list while it runs, else a scan off the message thread every 20 s
+    facts.appDevices.clear();
+    facts.appsKnown = false;
+    if (engine.appMixer.isRunning() && engine.appMixer.revision() > 0)
+    {
+        for (auto& r : engine.appMixer.rows()) if (r.running) facts.appDevices.push_back ({ r.exe, r.devices });
+        facts.appsKnown = true;
+    }
+    else if (auto sc = routingScan)
+    {
+        {
+            const ScopedLock sl (sc->lock);
+            if (sc->known) { facts.appDevices = sc->apps; facts.appsKnown = true; }
+        }
+        if (! sc->busy.load() && (sc->atMs == 0 || now - sc->atMs > 20000))
+        {
+            sc->busy = true;
+            sc->atMs = now;
+            Thread::launch ([sc]
+            {
+                std::vector<std::pair<String, StringArray>> v;
+                for (auto& s : AppCap::listSessions()) v.push_back ({ s.exe, s.devices });
+                const ScopedLock sl (sc->lock);
+                sc->apps = std::move (v);
+                sc->known = true;
+                sc->busy = false;
+            });
+        }
+    }
+    problems = engine.routingProblems (facts);
+
+    const bool any = ! problems.empty();
+    if (any)
+    {
+        bool serious = false;
+        for (auto& p : problems) serious = serious || p.serious;
+        const String warn = String::fromUTF8 ("\xe2\x96\xb2  ");
+        const auto& p0 = problems.front();
+        routing.setText (problems.size() == 1 ? warn + p0.text + (p0.fixLabel.isNotEmpty() || p0.fix == Engine::RoutingProblem::FixPickA1 ? "  -  click to fix" : "  -  click for how")
+                                              : warn + String ((int) problems.size()) + " ROUTING PROBLEMS  -  click to fix", dontSendNotification);
+        routing.setColour (Label::textColourId, serious ? Theme::danger : Theme::accent2);
+        String tip = "# ROUTING CHECK\n";
+        for (auto& p : problems) tip << (p.serious ? "! " : "- ") << p.text << "\n";
+        tip << "~Click for what's wrong and the one-click fixes.";
+        routing.setTooltip (tip);
+    }
+    if (routing.isVisible() != any) { routing.setVisible (any); resized(); }
+}
+
+void HwOutComp::showRoutingMenu()
+{
+    updateRouting (true);
+    if (problems.empty()) return;
+    // the explanation as greyed lines under each problem (menus have no tooltips), then its fix
+    auto wrapped = [] (const String& text)
+    {
+        StringArray lines;
+        String line;
+        for (auto& w : StringArray::fromTokens (text, " ", ""))
+        {
+            if (line.isNotEmpty() && line.length() + 1 + w.length() > 78) { lines.add (line); line = {}; }
+            line << (line.isEmpty() ? "" : " ") << w;
+        }
+        if (line.isNotEmpty()) lines.add (line);
+        return lines;
+    };
+    PopupMenu m;
+    m.addSectionHeader (problems.size() == 1 ? String ("1 routing problem") : String ((int) problems.size()) + " routing problems");
+    for (int i = 0; i < (int) problems.size(); ++i)
+    {
+        const auto& p = problems[(size_t) i];
+        if (i > 0) m.addSeparator();
+        m.addSectionHeader ((p.serious ? String::fromUTF8 ("\xe2\x96\xb2 ") : String()) + p.text);
+        for (auto& l : wrapped (p.detail)) m.addItem (-100 - i, "    " + l, false);
+        if (p.fixLabel.isNotEmpty()) m.addColouredItem (100 + i, "Fix: " + p.fixLabel, Theme::good);
+        if (p.fix == Engine::RoutingProblem::FixPickA1) m.addItem (900, "Choose your headphones for A1...");
+        if (p.fixLabel.isEmpty() && p.fix == Engine::RoutingProblem::FixNone) m.addItem (-200 - i, "    (VoxDeck can't change this one for you - see above)", false);
+    }
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&routing), [this, list = problems] (int r)
+    {
+        using P = Engine::RoutingProblem;
+        if (r == 900) { if (a1.onClick) a1.onClick(); return; }
+        if (r < 100 || r >= 100 + (int) list.size()) return;
+        const auto& p = list[(size_t) (r - 100)];
+        if (p.fix == P::FixInstallCable) { URL ("https://vb-audio.com/Cable/").launchInDefaultBrowser(); return; }
+        if (p.fix == P::FixSoundSettings) { Process::openDocument ("ms-settings:sound", {}); return; }
+        bool needsApply = false;
+        if (! engine.applyRoutingFix (p, needsApply))
+        {
+            if (p.fix == P::FixPickA1 && a1.onClick) a1.onClick();
+            return;
+        }
+        if (needsApply) engine.applyDevices();
+        if (devicesChanged) devicesChanged();
+        refresh();
+        updateRouting (true);
+    });
 }
 
 void HwOutComp::mouseDown (const MouseEvent& e)
@@ -1609,6 +1742,7 @@ void HwOutComp::mouseDown (const MouseEvent& e)
         CallOutBox::launchAsynchronously (std::make_unique<DropoutsPanel> (engine), drops.getScreenBounds(), nullptr);
         return;
     }
+    if (e.eventComponent == &routing) { showRoutingMenu(); return; }
     if (e.eventComponent != &latency) return;
     const auto L = engine.latency();
     PopupMenu m;
@@ -1651,6 +1785,7 @@ void HwOutComp::resized()
     latency.setBounds (r.removeFromBottom (16));
     drops.setBounds (r.removeFromBottom (16));
     status.setBounds (r.removeFromBottom (16));
+    if (routing.isVisible()) routing.setBounds (r.removeFromBottom (16));   // ROUTING CHECK: only while there's a problem
     r.removeFromBottom (6);
     auto btnRow = r.removeFromTop (jmin (getHeight() < 300 ? 32 : 40, r.getHeight()));
     sound.setBounds (btnRow.removeFromRight (jmin (90, btnRow.getWidth() / 5)));
@@ -3878,16 +4013,25 @@ void MainComponent::importFlp (bool askForFile)
         FlpImport::Project P; String err;
         if (! FlpImport::load (f, P, err)) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Import failed", err); return; }
         int sounds = 0; for (auto& s : P.samples) if (s.rawPath.isNotEmpty()) ++sounds;
+        const bool hasChains = ! P.micChain.empty() || ! P.soundsChain.empty();
+        const bool nothing = ! hasChains && sounds == 0;
+        const auto why = FlpImport::explainFindings (P);   // where VoxDeck looked and why a part came out empty
         String msg;
         msg << f.getFileName() << "  (FL " << P.flVersion << ")\n\n"
             << "Mic chain: " << (int) P.micChain.size() << " plugin slots\n"
             << "Sounds FX: " << (int) P.soundsChain.size() << " slots\n"
-            << "Sounds: " << sounds << "\n\nThis replaces what's currently in VoxDeck.";
-        auto* aw = new AlertWindow ("Import FL project", msg, MessageBoxIconType::QuestionIcon);
-        aw->addButton ("Everything", 1);
-        aw->addButton ("FX chains only", 2);
-        aw->addButton ("Sounds only", 3);
-        aw->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+            << "Sounds: " << sounds;
+        if (! why.isEmpty()) msg << "\n\n" << why.joinIntoString ("\n");
+        msg << (nothing ? "\n\nNothing to import, so VoxDeck is left as it is." : "\n\nThis replaces what's currently in VoxDeck.");
+        auto* aw = new AlertWindow (nothing ? "Nothing to import from this FL project" : "Import FL project", msg,
+                                    nothing || ! P.streamComplete ? MessageBoxIconType::WarningIcon : MessageBoxIconType::QuestionIcon);
+        if (! nothing)
+        {
+            aw->addButton ("Everything", 1);
+            if (hasChains) aw->addButton ("FX chains only", 2);   // an empty side would only wipe what's in VoxDeck now
+            if (sounds > 0) aw->addButton ("Sounds only", 3);
+        }
+        aw->addButton (nothing ? "Close" : "Cancel", 0, KeyPress (KeyPress::escapeKey));
         aw->enterModalState (true, ModalCallbackFunction::create ([this, P, f] (int r)
         {
             if (r == 0) return;
@@ -4303,10 +4447,12 @@ void MainComponent::showMenu()
     m.addItem (18, "Tips & hints...");
     m.addItem (43, "Storage...  (disk space, clean up)");
     m.addItem (7, "Reduce animations", true, engine.reduceAnimations);
+    m.addItem (46, "Accessibility...  (hear in one ear)", true, engine.ears.active());
     m.addItem (11, "Minimise to tray", true, engine.minimiseToTray);
     m.addItem (45, "Check for updates on startup", Updater::repo().isNotEmpty(), engine.updateCheck);
     m.addSeparator();
     m.addItem (44, updateFound.isNotEmpty() ? "Update to VoxDeck " + updateFound + "..." : String ("Check for updates..."), Updater::repo().isNotEmpty());
+    m.addItem (47, "Bug report / diagnostics...  (all settings, copy for support)");
     m.addItem (8, "About VoxDeck...");
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&toolbar.menuBtn), [this] (int r)
     {
@@ -4317,6 +4463,8 @@ void MainComponent::showMenu()
         else if (r == 6) { engine.showIntro = ! engine.showIntro; saveUiState(); engine.markDirty(); }
         else if (r == 7) { engine.reduceAnimations = ! engine.reduceAnimations; Animator::get().enabled = ! engine.reduceAnimations; saveUiState(); engine.markDirty(); repaint(); }
         else if (r == 8) showAbout();
+        else if (r == 46) openAccessibility();
+        else if (r == 47) openDiagnostics();
         else if (r == 44) showUpdates();
         else if (r == 45) { engine.updateCheck = ! engine.updateCheck; saveUiState(); engine.markDirty(); }
         else if (r == 21 || r == 22) setSkin (r - 21);
@@ -4397,6 +4545,57 @@ void MainComponent::playUiSound (int which)
 //==============================================================================
 // About: the logo, version and credits, then CREDITS / LICENCES / SYSTEM. And somewhere in here, a bird.
 // (Click the orange LED at the tip of the emblem five times, or just type "bird".)
+namespace
+{
+    // About > System and the bug report: version, PC, audio, routing and the ROUTING CHECK
+    static String systemReport (Engine& engine)
+    {
+        String s;
+        s << "VoxDeck " << JUCEApplication::getInstance()->getApplicationVersion() << "  (built " << __DATE__ << ")\n";
+        s << SystemStats::getJUCEVersion() << "\n\n";
+        s << "OS:      " << SystemStats::getOperatingSystemName() << (SystemStats::isOperatingSystem64Bit() ? " (64-bit)" : "") << "\n";
+        s << "CPU:     " << SystemStats::getCpuModel().trim() << "  -  " << SystemStats::getNumCpus() << " threads\n";
+        s << "RAM:     " << String (SystemStats::getMemorySizeInMegabytes() / 1024.0, 1) << " GB\n";
+        if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            s << "Display: " << d->totalArea.getWidth() << " x " << d->totalArea.getHeight() << " at " << roundToInt (d->scale * 100.0) << "% scaling\n";
+        s << "\n";
+        if (auto* d = engine.deviceManager.getCurrentAudioDevice())
+        {
+            s << "Audio:   " << d->getTypeName() << "  -  " << d->getName() << "\n";
+            s << "         " << String (d->getCurrentSampleRate() / 1000.0, 1) << " kHz, " << d->getCurrentBufferSizeSamples() << " samples ("
+              << String (d->getCurrentBufferSizeSamples() * 1000.0 / jmax (1.0, d->getCurrentSampleRate()), 1) << " ms)\n";
+            const auto L = engine.latency();
+            s << "         you hear yourself (A1) after " << String (L.micToA1, 1) << " ms, Discord (B1) after " << String (L.micToB1, 1) << " ms\n";
+        }
+        else s << "Audio:   no device open\n";
+        s << "Dropouts this session: " << engine.glitchCount() << "\n";
+        {
+            // the routing, so support can see what goes where (and the ROUTING CHECK's verdict)
+            const auto& dv = engine.devices;
+            auto dev = [] (const String& n) { return n.isEmpty() ? String ("(none)") : n; };
+            s << "\nRouting:  " << dv.type << "\n";
+            s << "  Mic in:  " << dev (dv.micIn) << "\n";
+            s << "  A1 out:  " << (engine.isAsio() ? dv.asioDriver + " (ASIO)" : dev (dv.a1Out)) << "   (what you hear)\n";
+            s << "  A2 out:  " << dev (dv.a2Out) << "\n";
+            s << "  B1 out:  " << dev (dv.b1Out) << "   (Discord's mic)\n";
+            s << "  B2 out:  " << dev (dv.b2Out) << "\n";
+            for (int st = 0; st < NumStrips; ++st)
+            {
+                String routes;
+                for (int b = 0; b < NumBuses; ++b) if (engine.strips[st].route[b].load()) routes << engine.buses[b].label << " ";
+                s << "  " << engine.strips[st].label.paddedRight (' ', 8) << " -> " << (routes.isEmpty() ? String ("(nothing)") : routes.trimEnd());
+                if (isAppStrip (st)) s << "   [" << engine.appSourceLine (st - StripApp1) << "]";
+                if (engine.strips[st].mute.load()) s << "  MUTED";
+                s << "\n";
+            }
+            const auto f = engine.routingFacts (! MainComponent::headless);   // one device scan + one app scan, only when this text is made
+            s << "  Windows default output: " << dev (f.defaultOut) << "\n";
+            s << Engine::routingReport (engine.routingProblems (f));
+        }
+        return s;
+    }
+}
+
 namespace
 {
     class AboutComp : public Component, private Timer
@@ -4665,29 +4864,7 @@ namespace
                 text.setText (systemText());
         }
 
-        String systemText() const
-        {
-            String s;
-            s << "VoxDeck " << JUCEApplication::getInstance()->getApplicationVersion() << "  (built " << __DATE__ << ")\n";
-            s << SystemStats::getJUCEVersion() << "\n\n";
-            s << "OS:      " << SystemStats::getOperatingSystemName() << (SystemStats::isOperatingSystem64Bit() ? " (64-bit)" : "") << "\n";
-            s << "CPU:     " << SystemStats::getCpuModel().trim() << "  -  " << SystemStats::getNumCpus() << " threads\n";
-            s << "RAM:     " << String (SystemStats::getMemorySizeInMegabytes() / 1024.0, 1) << " GB\n";
-            if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay())
-                s << "Display: " << d->totalArea.getWidth() << " x " << d->totalArea.getHeight() << " at " << roundToInt (d->scale * 100.0) << "% scaling\n";
-            s << "\n";
-            if (auto* d = engine.deviceManager.getCurrentAudioDevice())
-            {
-                s << "Audio:   " << d->getTypeName() << "  -  " << d->getName() << "\n";
-                s << "         " << String (d->getCurrentSampleRate() / 1000.0, 1) << " kHz, " << d->getCurrentBufferSizeSamples() << " samples ("
-                  << String (d->getCurrentBufferSizeSamples() * 1000.0 / jmax (1.0, d->getCurrentSampleRate()), 1) << " ms)\n";
-                const auto L = engine.latency();
-                s << "         you hear yourself (A1) after " << String (L.micToA1, 1) << " ms, Discord (B1) after " << String (L.micToB1, 1) << " ms\n";
-            }
-            else s << "Audio:   no device open\n";
-            s << "Dropouts this session: " << engine.glitchCount() << "\n";
-            return s;
-        }
+        String systemText() const { return systemReport (engine); }
 
         Engine& engine;
         std::function<void()> onChirp;
@@ -5200,6 +5377,318 @@ void MainComponent::openLatencyMeter()
 {
     auto sp = Component::SafePointer<MainComponent> (this);
     toolWin = std::make_unique<ToolWindow> ("Measure real latency", new LatencyMeter (engine), *this, [sp] { if (sp != nullptr) sp->toolWin.reset(); });
+}
+
+//==============================================================================
+// Accessibility: for hearing in one ear. Moves everything you hear (A1 / A2) to one ear, or mono to both ears,
+// plus a fine balance (EarMix in SoundFx.h). B1 / B2 - what Discord and games hear - are never changed.
+// Live, and saved with the session.
+namespace
+{
+    class AccessibilityComp : public Component
+    {
+    public:
+        explicit AccessibilityComp (Engine& e) : engine (e)
+        {
+            const char* names[] = { "BOTH EARS  (normal)", "BOTH EARS, MONO", "LEFT EAR ONLY", "RIGHT EAR ONLY" };
+            const char* tips[] = { "Stereo as usual (the balance below still works)",
+                                   "Left and right mixed together, so each ear hears everything",
+                                   "Everything you hear, mixed to mono, in your left ear. The right ear is silent.",
+                                   "Everything you hear, mixed to mono, in your right ear. The left ear is silent." };
+            for (int i = 0; i < 4; ++i)
+            {
+                auto& b = modes[i];
+                b.setButtonText (names[i]);
+                b.setTooltip (tips[i]);
+                b.setClickingTogglesState (true);
+                b.setRadioGroupId (4611);
+                b.setColour (TextButton::buttonOnColourId, Theme::accent);
+                b.onClick = [this, i] { if (modes[i].getToggleState()) { engine.ears.mode = i; engine.markDirty(); refresh(); } };
+                addAndMakeVisible (b);
+            }
+            bal.setSliderStyle (Slider::LinearHorizontal);
+            bal.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+            bal.setRange (-100.0, 100.0, 1.0);
+            bal.setDoubleClickReturnValue (true, 0.0);
+            bal.setValue (engine.ears.balance.load() * 100.0, dontSendNotification);
+            bal.setTooltip ("Fine balance between your ears (double-click: centre). Leaning to one side also folds the stereo in, "
+                            "so nothing panned to the quieter side gets lost.");
+            bal.onValueChange = [this] { engine.ears.balance = (float) (bal.getValue() / 100.0); engine.markDirty(); repaint(); };
+            addAndMakeVisible (bal);
+            resetBtn.setTooltip ("Back to normal: both ears, stereo, centred");
+            resetBtn.onClick = [this]
+            {
+                engine.ears.mode = EarMix::Stereo; engine.ears.balance = 0.0f;
+                bal.setValue (0.0, dontSendNotification);
+                engine.markDirty();
+                refresh();
+            };
+            addAndMakeVisible (resetBtn);
+            refresh();
+            setSize (520, 350);
+        }
+
+        void paint (Graphics& g) override
+        {
+            g.fillAll (Theme::bg);
+            Style::surface (g, getLocalBounds().toFloat().reduced (4.0f), 6.0f, Theme::panel, false);
+            g.setColour (Theme::text); g.setFont (Style::display (15.0f));
+            g.drawText ("ACCESSIBILITY", titleArea, Justification::centredLeft);
+            g.setColour (Theme::text.withAlpha (0.85f)); g.setFont (Style::font (12.5f));
+            g.drawFittedText ("For hearing in one ear: moves everything you hear (A1 / A2) to one ear. What Discord hears isn't changed.",
+                              introArea, Justification::topLeft, 2);
+            for (auto* w : { &modeWell, &balWell })
+                Style::well (g, w->toFloat(), 5.0f);
+            Style::engraved (g, "HEAR EVERYTHING IN", modeWell.withHeight (16).translated (10, -17), Justification::centredLeft, 10.5f, Theme::dim.brighter (0.2f));
+            Style::engraved (g, "BALANCE  (fine)", balWell.withHeight (16).translated (10, -17), Justification::centredLeft, 10.5f, Theme::dim.brighter (0.2f));
+
+            // the balance readout, VFD style like the Sound settings knobs
+            const double v = bal.getValue();
+            const auto val = valueArea.toFloat();
+            g.setColour (Theme::vfd); g.fillRoundedRectangle (val, 2.5f);
+            g.setColour (Colours::black.withAlpha (0.6f)); g.drawRoundedRectangle (val, 2.5f, 1.0f);
+            g.setColour (bal.isEnabled() ? Theme::accent : Theme::dim);
+            g.setFont (Style::font (11.0f, true));
+            g.drawText (! bal.isEnabled() ? String ("-") : std::abs (v) < 0.5 ? String ("Centre") : String (roundToInt (std::abs (v))) + (v < 0 ? "% L" : "% R"),
+                        valueArea, Justification::centred);
+            g.setColour (Theme::dim); g.setFont (Style::font (10.5f, true));
+            auto ends = balLabels;
+            g.drawText ("L", ends.removeFromLeft (12), Justification::centredLeft);
+            g.drawText ("R", ends.removeFromRight (12), Justification::centredRight);
+
+            const int m = jlimit (0, 3, engine.ears.mode.load());
+            const char* now[] = { "Now: stereo in both ears", "Now: mono in both ears", "Now: everything in your left ear", "Now: everything in your right ear" };
+            g.setColour (engine.ears.active() ? Theme::accent : Theme::dim); g.setFont (Style::font (12.0f, true));
+            g.drawText (now[m], nowArea, Justification::centredLeft);
+            g.setColour (Theme::dim); g.setFont (Style::font (11.0f));
+            g.drawFittedText ("Only what plays through VoxDeck's A1 / A2 moves. An app playing straight to your headphones (not through VoxDeck) "
+                              "isn't changed: for that, turn on Windows' own mono audio (Settings > Accessibility / Ease of Access > Audio). "
+                              "Changes are live and saved with your session.", noteArea, Justification::topLeft, 4);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (18, 14);
+            titleArea = r.removeFromTop (24);
+            resetBtn.setBounds (titleArea.removeFromRight (80).reduced (0, 1));
+            introArea = r.removeFromTop (36);
+            r.removeFromTop (22);
+            modeWell = r.removeFromTop (78);
+            {
+                auto in = modeWell.reduced (12, 10);
+                const int w = (in.getWidth() - 8) / 2;
+                auto row1 = in.removeFromTop (26); in.removeFromTop (6);
+                auto row2 = in.removeFromTop (26);
+                modes[0].setBounds (row1.removeFromLeft (w)); modes[1].setBounds (row1.removeFromRight (w));
+                modes[2].setBounds (row2.removeFromLeft (w)); modes[3].setBounds (row2.removeFromRight (w));
+            }
+            r.removeFromTop (24);
+            balWell = r.removeFromTop (46);
+            {
+                auto in = balWell.reduced (12, 8);
+                valueArea = in.removeFromRight (80).withSizeKeepingCentre (80, 18);
+                in.removeFromRight (10);
+                auto lbl = in.removeFromLeft (14); in.removeFromRight (14);
+                balLabels = Rectangle<int> (lbl.getX(), in.getY(), in.getRight() + 14 - lbl.getX(), in.getHeight());
+                bal.setBounds (in);
+            }
+            r.removeFromTop (8);
+            nowArea = r.removeFromTop (20);
+            noteArea = r;
+        }
+
+    private:
+        void refresh()
+        {
+            const int m = jlimit (0, 3, engine.ears.mode.load());
+            modes[m].setToggleState (true, dontSendNotification);
+            bal.setEnabled (m == EarMix::Stereo || m == EarMix::Mono);   // one ear only: the balance has nothing to do
+            repaint();
+        }
+
+        Engine& engine;
+        TextButton modes[4], resetBtn { "NORMAL" };
+        Slider bal;
+        Rectangle<int> titleArea, introArea, modeWell, balWell, valueArea, balLabels, nowArea, noteArea;
+    };
+}
+
+void MainComponent::openAccessibility()
+{
+    auto sp = Component::SafePointer<MainComponent> (this);
+    toolWin = std::make_unique<ToolWindow> ("Accessibility", new AccessibilityComp (engine), *this, [sp] { if (sp != nullptr) sp->toolWin.reset(); });
+}
+
+//==============================================================================
+// Bug report / diagnostics: everything support needs in one page (system, devices, routing + ROUTING CHECK, what
+// Windows plays where, and every saved setting), with COPY / SAVE TO DESKTOP. The Windows user name is hidden in
+// paths; plugin state blobs are shortened to their size.
+namespace
+{
+    static String hideUser (String t)
+    {
+        const auto home = File::getSpecialLocation (File::userHomeDirectory).getFullPathName();
+        if (home.length() > 3)
+        {
+            t = t.replace (home, "%USERPROFILE%", true);
+            t = t.replace (home.replaceCharacter ('\\', '/'), "%USERPROFILE%", true);
+        }
+        return t;
+    }
+
+    static void tidySessionXml (XmlElement& x)
+    {
+        for (int i = x.getNumAttributes(); --i >= 0;)
+        {
+            const auto v = x.getAttributeValue (i);
+            if (v.length() > 160) x.setAttribute (x.getAttributeName (i), "[" + String (v.length()) + " chars]");
+        }
+        for (auto* c : x.getChildIterator())
+        {
+            if (c->isTextElement())
+            {
+                if (c->getText().length() > 160) c->setText ("[" + String (c->getText().length()) + " chars]");
+            }
+            else tidySessionXml (*c);
+        }
+    }
+
+    static String diagnosticsText (Engine& engine)
+    {
+        String s;
+        s << "===== VOXDECK BUG REPORT =====\n"
+          << "Made " << Time::getCurrentTime().toString (true, true, false, true) << "\n\n";
+        s << "===== SYSTEM, AUDIO AND ROUTING =====\n" << systemReport (engine) << "\n";
+
+        s << "===== AUDIO DEVICES WINDOWS HAS =====\n";
+        s << "Playback (outputs):\n";
+        for (auto& n : engine.outputNames()) s << "  " << n << "\n";
+        s << "Recording (inputs):\n";
+        for (auto& n : engine.inputNames()) s << "  " << n << "\n";
+        s << "Per-app capture (Windows 10 2004+): " << (AppCap::isSupported() ? "yes" : "NO") << "\n\n";
+
+        s << "===== APPS PLAYING SOUND, AND WHERE =====\n";
+        {
+            const auto f = engine.routingFacts (! MainComponent::headless);
+            if (! f.appsKnown) s << "  (not read)\n";
+            else if (f.appDevices.empty()) s << "  (nothing playing right now)\n";
+            for (auto& [exe, devs] : f.appDevices)
+                s << "  " << exe.paddedRight (' ', 24) << " -> " << (devs.isEmpty() ? String ("(unknown)") : devs.joinIntoString (", ")) << "\n";
+        }
+        s << "\n===== APP STRIPS =====\n";
+        for (int a = 0; a < NumApps; ++a)
+            s << "  " << engine.strips[StripApp1 + a].label.paddedRight (' ', 8) << " " << engine.appSourceLine (a)
+              << "  |  " << engine.appStatus (a) << "\n";
+        s << "\n===== EVERY SETTING (the saved session) =====\n";
+        if (auto x = engine.buildSession())
+        {
+            tidySessionXml (*x);
+            s << x->toString (XmlElement::TextFormat().withoutHeader());
+        }
+        else s << "  (couldn't build it)\n";
+        s << "\nSession file: " << engine.sessionFile().getFullPathName() << "\n";
+        return hideUser (s);
+    }
+
+    class DiagnosticsComp : public Component
+    {
+    public:
+        explicit DiagnosticsComp (Engine& e) : engine (e)
+        {
+            text.setMultiLine (true, true);
+            text.setReadOnly (true);
+            text.setCaretVisible (false);
+            text.setScrollbarsShown (true);
+            text.setFont (Font (FontOptions ("Consolas", 12.5f, Font::plain)));
+            text.setColour (TextEditor::backgroundColourId, Theme::tone (Colour (0xff111316)));
+            text.setColour (TextEditor::outlineColourId, Colours::black);
+            text.setColour (TextEditor::focusedOutlineColourId, Colours::black);
+            text.setColour (TextEditor::textColourId, Theme::text.withAlpha (0.9f));
+            addAndMakeVisible (text);
+
+            copy.setTooltip ("Copy the whole report, then paste it to whoever is helping you (Discord, GitHub)");
+            copy.onClick = [this] { SystemClipboard::copyTextToClipboard (report); copy.setButtonText ("COPIED"); };
+            save.setTooltip ("Save the report as a .txt file on your desktop, to send as a file");
+            save.onClick = [this]
+            {
+                auto f = File::getSpecialLocation (File::userDesktopDirectory)
+                             .getNonexistentChildFile ("VoxDeck bug report " + Time::getCurrentTime().formatted ("%Y-%m-%d %H%M"), ".txt", false);
+                const bool ok = f.replaceWithText (report);
+                save.setButtonText (ok ? "SAVED" : "COULDN'T SAVE");
+                if (ok) f.revealToUser();
+            };
+            issue.setTooltip ("Open VoxDeck's GitHub issues page in your browser (copy the report first and paste it in)");
+            issue.onClick = [] { URL ("https://github.com/Cuppaxx/VoxDeck/issues/new").launchInDefaultBrowser(); };
+            refreshBtn.setTooltip ("Read everything again");
+            refreshBtn.onClick = [this] { refresh(); };
+            for (auto* b : { &copy, &save, &issue, &refreshBtn }) addAndMakeVisible (b);
+            setSize (820, 600);
+            refresh();
+        }
+
+        void refresh()
+        {
+            report = diagnosticsText (engine);
+            problems = (int) engine.routingProblems (engine.routingFacts (false)).size();
+            text.setText (report, false);
+            text.moveCaretToTop (false);
+            copy.setButtonText ("COPY ALL");
+            save.setButtonText ("SAVE TO DESKTOP");
+            repaint();
+        }
+
+        void paint (Graphics& g) override
+        {
+            g.fillAll (Theme::bg);
+            Style::surface (g, getLocalBounds().toFloat().reduced (4.0f), 6.0f, Theme::panel, false);
+            g.setColour (Theme::text); g.setFont (Style::display (15.0f));
+            g.drawText ("BUG REPORT / DIAGNOSTICS", titleArea, Justification::centredLeft);
+            g.setFont (Style::font (12.5f));
+            g.setColour (problems > 0 ? Theme::danger : Theme::good);
+            g.drawText (problems > 0 ? String (problems) + " routing problem" + (problems > 1 ? "s" : "") + " found (listed under ROUTING CHECK)"
+                                     : String ("Routing check: no problems found"), titleArea, Justification::centredRight);
+            g.setColour (Theme::text.withAlpha (0.8f));
+            g.drawFittedText ("Everything VoxDeck knows about your setup. COPY ALL or SAVE TO DESKTOP and send it to whoever helps you. "
+                              "Your Windows user name is hidden; device and app names are included.", introArea, Justification::topLeft, 2);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (16, 12);
+            titleArea = r.removeFromTop (22);
+            introArea = r.removeFromTop (34);
+            auto bar = r.removeFromBottom (30);
+            r.removeFromBottom (8);
+            text.setBounds (r);
+            copy.setBounds (bar.removeFromLeft (120)); bar.removeFromLeft (8);
+            save.setBounds (bar.removeFromLeft (150)); bar.removeFromLeft (8);
+            issue.setBounds (bar.removeFromLeft (170));
+            refreshBtn.setBounds (bar.removeFromRight (100));
+        }
+
+    private:
+        Engine& engine;
+        TextEditor text;
+        TextButton copy { "COPY ALL" }, save { "SAVE TO DESKTOP" }, issue { "REPORT ON GITHUB" }, refreshBtn { "REFRESH" };
+        String report;
+        int problems = 0;
+        Rectangle<int> titleArea, introArea;
+    };
+}
+
+String MainComponent::bugReportText (Engine& e) { return diagnosticsText (e); }
+
+Image MainComponent::renderBugReport (Engine& e)
+{
+    DiagnosticsComp comp (e);
+    comp.resized();
+    return comp.createComponentSnapshot (comp.getLocalBounds());
+}
+
+void MainComponent::openDiagnostics()
+{
+    auto sp = Component::SafePointer<MainComponent> (this);
+    toolWin = std::make_unique<ToolWindow> ("Bug report / diagnostics", new DiagnosticsComp (engine), *this, [sp] { if (sp != nullptr) sp->toolWin.reset(); });
 }
 
 void MainComponent::openSoundSettings()
