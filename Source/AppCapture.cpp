@@ -188,6 +188,21 @@ juce::String Target::describe() const
 }
 
 unsigned long selfPid() { return (unsigned long) GetCurrentProcessId(); }
+
+juce::StringArray runningExes (const juce::StringArray& prefixes)
+{
+    juce::StringArray found;
+    HANDLE snap = CreateToolhelp32Snapshot (TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return found;
+    PROCESSENTRY32W pe {}; pe.dwSize = sizeof (pe);
+    for (BOOL ok = Process32FirstW (snap, &pe); ok; ok = Process32NextW (snap, &pe))
+    {
+        const juce::String exe (pe.szExeFile);
+        for (auto& p : prefixes) if (exe.startsWithIgnoreCase (p)) { found.addIfNotAlreadyThere (exe, true); break; }
+    }
+    CloseHandle (snap);
+    return found;
+}
 juce::String processImagePath (unsigned long pid) { return processPath ((DWORD) pid); }
 
 bool isSupported()
@@ -251,7 +266,7 @@ std::vector<SessionInfo> listSessions()
                             auto& s = byPid[pid];
                             s.pid = pid;
                             s.devices.addIfNotAlreadyThere (devName);
-                            if (state == AudioSessionStateActive) s.active = true;
+                            if (state == AudioSessionStateActive) { s.active = true; s.activeDevices.addIfNotAlreadyThere (devName); }
                             if (s.displayName.isEmpty())
                             {
                                 LPWSTR dn = nullptr;

@@ -257,6 +257,7 @@ void Mixer::run()
             it->peak = juce::jmax (it->peak, pk);
             it->active = it->active || st == AudioSessionStateActive;
             it->devices.addIfNotAlreadyThere (s.device);
+            if (st == AudioSessionStateActive) it->activeDevices.addIfNotAlreadyThere (s.device);
             if (std::find (it->pids.begin(), it->pids.end(), (unsigned long) s.pid) == it->pids.end()) it->pids.push_back (s.pid);
         }
         {

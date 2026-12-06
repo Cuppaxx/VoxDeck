@@ -86,6 +86,32 @@ struct DeviceSettings
     bool safeMode = false; // BUFFER > Gaming / safe: bigger buffer + deeper bridges (more delay, no pops)
 };
 
+// ONE-SIDED MIC detector (Engine::micOneSided()). While the mic strip is in stereo (micChannels 2) the audio thread sums
+// each side's raw input energy over ~1 s windows (plain members, audio thread only) and publishes every finished window
+// through the atomics; Engine::judgeMicSides() (message thread, 1 Hz) judges them. A window may be read half-published
+// (L of one window, R of the next): harmless for a verdict that needs several windows in a row.
+struct MicSideMeter
+{
+    // audio thread
+    void feed (const float* l, const float* r, int n, double sr) noexcept
+    {
+        double el = 0.0, er = 0.0;
+        for (int i = 0; i < n; ++i) { el += (double) l[i] * (double) l[i]; er += (double) r[i] * (double) r[i]; }
+        accL += el; accR += er; accN += n;
+        if (accN >= (int) juce::jmax (8000.0, sr))
+        {
+            winL.store (accL); winR.store (accR); winN.store (accN); winSeq.fetch_add (1);
+            accL = accR = 0.0; accN = 0;
+        }
+    }
+    void idle() noexcept { accL = accR = 0.0; accN = 0; }   // not in stereo: nothing to judge, start afresh later
+    double accL = 0.0, accR = 0.0; int accN = 0;
+    std::atomic<double> winL { 0.0 }, winR { 0.0 };          // the last finished window: energy (sum of squares) per side
+    std::atomic<int> winN { 0 }, winSeq { 0 };               // its length in samples; +1 per finished window
+    // message thread (judgeMicSides)
+    int lastSeq = 0, streakSide = -1, streak = 0, lastPair = -1;
+};
+
 class Engine : public juce::AudioIODeviceCallback, private juce::Timer
 {
 public:
@@ -113,6 +139,25 @@ public:
     std::atomic<int> deviceRestarts { 0 }, deviceReconnects { 0 };   // the driver restarted us / the device came back
     juce::String restartInfo;                 // e.g. "96 kHz / 64": what the driver changed to
     std::atomic<int> inPosA { 0 }, inPosB { 1 };   // where micInA / micInB sit in the callback's (compacted) input array
+
+    // ---- ONE-SIDED MIC: a single mic on a 2-input interface (AudioBox Go: input 2 is the instrument jack) set to
+    // stereo comes out on the LEFT only - Discord hears you in one ear. Detected only while micChannels == 2.
+    // micOneSided(): -1 none / unknown (not stereo, not enough talking yet, or both sides carry signal),
+    //                 0 only the left (input A, micInA) has signal, 1 only the right (input B, micInB) has signal.
+    // Needs about 3 s of talking (silent seconds are skipped); judged once a second by timerCallback(). Any thread.
+    int micOneSided() const { return micSide.load(); }
+    // The fix, message thread: side 0 -> micChannels 0 (mono from input A), side 1 -> micChannels 1 (mono from input B).
+    // Takes effect on the next audio block (the callback reads micChannels live) and marks the session dirty.
+    // applyDevices() afterwards is optional when coming from stereo (the case micOneSided() reports): both inputs are
+    // already open, so the sound is right without it; it only closes the now unused second input (side 0) at the cost of
+    // a short device restart. Coming from mono input A (micChannels 0), side 1 DOES need applyDevices() (input B is closed).
+    void setMicMono (int side);
+    // One window's verdict, pure (tests): energies are sums of squares of `samples` raw samples per side.
+    // 0 / 1 = only that side has signal (loudest side >= -55 dBFS RMS, the other under -70 dBFS or 30 dB+ quieter),
+    // -1 = both sides carry signal (a real stereo source), -2 = too quiet to tell (nobody talking).
+    static int oneSidedFrom (double energyL, double energyR, int samples);
+    static constexpr int micSideWindows = 3;      // one-sided windows in a row (each ~1 s of talking) before micOneSided() says so
+    void judgeMicSides();                         // message thread: timerCallback() calls it; public for --selftest mic-mono
     static int compactPos (const juce::BigInteger& active, int channel);   // index among the enabled channels
     static int resolveChannel (int index, const juce::String& name, const juce::StringArray& names);   // by name, else the index (clamped)
     static bool latencyLooksOdd (int inSamples, int outSamples, double sampleRate);
@@ -135,7 +180,7 @@ public:
     // can feed made-up device lists.
     struct RoutingProblem
     {
-        enum Fix { FixNone = 0, FixPickA1, FixPickB1, FixInstallCable, FixStripB1Off, FixAppSource, FixMicB1On, FixSoundSettings };
+        enum Fix { FixNone = 0, FixPickA1, FixPickB1, FixInstallCable, FixStripB1Off, FixAppSource, FixMicB1On, FixSoundSettings, FixStripA1On, FixMicMono };
         juce::String key;              // "a1", "b1", "mic-b1", "discord-b1", "discord-out", "default-cable", "echo"
         bool serious = true;           // red: you / Discord hear nothing, or friends hear themselves
         juce::String text, detail;     // the one-liner; what's wrong and what to do, in plain words
@@ -143,12 +188,15 @@ public:
         int strip = -1;                // StripId the fix changes (FixStripB1Off / FixAppSource)
         juce::String device, exe;      // FixPickA1 / FixPickB1: the device to pick; FixAppSource: the exe ("" = Everything else)
         juce::String fixLabel;         // the menu item; "" = nothing VoxDeck can change (the detail says what to do)
+        int micSide = -1;              // FixMicMono: the input that has the voice (0 = first, 1 = second)
     };
     struct RoutingFacts
     {
         juce::StringArray outs;        // playback devices
         juce::String defaultOut;       // Windows default playback device
-        std::vector<std::pair<juce::String, juce::StringArray>> appDevices;   // exe -> playback devices it plays on
+        std::vector<std::pair<juce::String, juce::StringArray>> appDevices;   // exe -> playback devices it is playing on right now (running streams)
+        std::vector<std::pair<juce::String, juce::StringArray>> appIdleDevices;   // exe -> devices it only has idle sessions on (old; reports only)
+        juce::StringArray voicemeeter;   // Voicemeeter programs running alongside VoxDeck (voicemeeter8.exe...)
         bool appsKnown = false;        // appDevices was read (the "Discord plays into CABLE" check needs it)
         bool perAppCapture = true;     // AppCap::isSupported()
     };
@@ -158,6 +206,19 @@ public:
     // applyDevices() (and refresh the UI) afterwards.
     bool applyRoutingFix (const RoutingProblem& p, bool& needsApply);
     static juce::String routingReport (const std::vector<RoutingProblem>&);   // plain text, for bug reports
+
+    // FIX MY SETUP (EngineFix.cpp; Menu > Fix my setup automatically..., --fix-setup, the "VoxDeck Fixer" exe): with
+    // per-app capture the APP strips become DESKTOP = everything else / DISCORD = Discord.exe / SPOTIFY = Spotify.exe
+    // wherever they loopback a Voicemeeter / virtual device, the Windows default output, A1's device or a missing one;
+    // then every one-click routing fix; a stereo mic becomes mono. Plugins and sounds aren't touched. Pure on `f`
+    // (tests feed made-up facts). `changed`: what it did; `youDo`: what only you can do (Voicemeeter, Windows, Discord).
+    struct FixReport
+    {
+        juce::StringArray changed, youDo;
+        bool needsApply = false;       // call applyDevices() (and refresh the UI) afterwards
+        bool soundSettings = false;    // one of youDo is Windows Sound settings (the UI offers a button)
+    };
+    FixReport autoFixSetup (const RoutingFacts& f);
 
     // APP strip sources (EngineApps.cpp): device loopback or per-process capture
     AppCap::Source appSource[NumApps];
@@ -359,6 +420,8 @@ private:
     double lufsBlocks[30] {}; int lufsBlockIdx = 0;
     void measureLoudness (const juce::AudioBuffer<float>& b, int n);
     bool b2GainSaved = false;
+    MicSideMeter micSides;                  // ONE-SIDED MIC: raw per-side energy (audio thread) + the streak (judgeMicSides)
+    std::atomic<int> micSide { -1 };        // micOneSided()
     std::atomic<double> rate { 48000.0 };
     std::atomic<int> block { 0 };
     juce::String mainStatus;

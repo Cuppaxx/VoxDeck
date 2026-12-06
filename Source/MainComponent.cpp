@@ -938,6 +938,10 @@ StripComp::StripComp (Engine& e, int i, std::function<void (int)> onSelectFx, De
         voice.setColour (TextButton::buttonOnColourId, Theme::accent2);
         voice.onClick = [this] { showVoiceMenu(); };
         addAndMakeVisible (voice);
+        // MONO / ST / L+R: which inputs the mic uses, one click away (a single mic in stereo = Discord hears one ear)
+        chan.setColour (TextButton::buttonOnColourId, Theme::danger);   // lit only while one side is silent in stereo
+        chan.onClick = [this] { showChannelMenu(); };
+        addAndMakeVisible (chan);
         quickLight = std::make_unique<QuickFxLight> (engine);   // QUICK FX on: a small amber QFX light next to the name
         addChildComponent (*quickLight);
         quickLight->tick();
@@ -1036,7 +1040,9 @@ void StripComp::showSourceMenu()
         {
             if (r >= 30 && r <= 32) { engine.monitorMode = r - 30; engine.monitorChosen = r != 30; engine.markDirty(); return; }
             if (r >= 10 && r < 14) d.micChannels = r - 10;
-            else if (r >= 3000) { d.micInB = r - 3000; d.micInBName = {}; if (d.micChannels == 0) d.micChannels = 2; }
+            // picking a second channel while mono: use it, still mono (stereo only when you pick Stereo - a single mic
+            // in stereo comes out on one side only)
+            else if (r >= 3000) { d.micInB = r - 3000; d.micInBName = {}; if (d.micChannels == 0) d.micChannels = 1; }
             else if (r >= 2000) { d.micInA = r - 2000; d.micInAName = {}; }
             else if (r >= 100 && r < 2000) d.micIn = names[r - 100];
         }
@@ -1055,6 +1061,73 @@ void StripComp::showSourceMenu()
         engine.applyDevices();
         if (devicesChanged) devicesChanged();
     });
+}
+
+// MIC strip: the MONO / ST / L+R key next to MUTE. The same four modes as the device line's "Mic channel" submenu,
+// applied the same way (applyDevices: the second input opens / closes).
+void StripComp::showChannelMenu()
+{
+    auto& d = engine.devices;
+    const auto chNames = engine.inputChannelNames();
+    auto label = [&chNames] (int i) { return i >= 0 && i < chNames.size() && chNames[i].isNotEmpty() ? chNames[i] : "Input " + String (i + 1); };
+    const int side = engine.micOneSided();
+    PopupMenu m;
+    m.addSectionHeader ("Mic channel - most mics are mono");
+    if (side >= 0)
+    {
+        PopupMenu::Item fix ("Fix: only " + String (side == 0 ? "the left" : "the right") + " side has your voice - use Mono (" + label (side == 0 ? d.micInA : d.micInB) + ")");
+        fix.itemID = 20 + side;
+        fix.colour = Theme::danger.brighter (0.3f);
+        m.addItem (fix);
+        m.addSeparator();
+    }
+    m.addItem (10, "Mono (" + label (d.micInA) + ")", true, d.micChannels == 0);
+    m.addItem (11, "Mono (" + label (d.micInB) + ")", true, d.micChannels == 1);
+    m.addItem (13, "Mono: sum of both inputs (" + label (d.micInA) + " + " + label (d.micInB) + ")", true, d.micChannels == 3);
+    m.addItem (12, "Stereo (" + label (d.micInA) + " left, " + label (d.micInB) + " right)", true, d.micChannels == 2);
+    m.addSeparator();
+    m.addItem (90, "Most mics are mono: pick Mono so Discord hears you in both ears.", false, false);
+    m.addItem (91, "Stereo is only for stereo sources (a stereo mic, a mixer, two mics).", false, false);
+    m.addItem (92, "Other inputs: click the mic's name above > Mic channel.", false, false);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&chan), [this] (int r)
+    {
+        auto& dd = engine.devices;
+        if (r == 20 || r == 21) engine.setMicMono (r - 20);
+        else if (r >= 10 && r < 14) { if (dd.micChannels == r - 10) return; dd.micChannels = r - 10; }
+        else return;
+        engine.markDirty();
+        engine.applyDevices();
+        if (devicesChanged) devicesChanged();
+        refresh();
+    });
+}
+
+void StripComp::refreshChannelKey()
+{
+    if (idx != StripMic) return;
+    const auto& d = engine.devices;
+    const int side = d.micChannels == 2 ? engine.micOneSided() : -1;
+    const int shown = d.micChannels * 10 + side;
+    if (shown == chanShown) return;
+    chanShown = shown;
+    const auto chNames = engine.inputChannelNames();
+    auto label = [&chNames] (int i) { return i >= 0 && i < chNames.size() && chNames[i].isNotEmpty() ? chNames[i] : "Input " + String (i + 1); };
+    String text, tip;
+    switch (d.micChannels)
+    {
+        case 1:  text = "MONO"; tip = "Mic: mono from " + label (d.micInB) + " - you're heard in both ears."; break;
+        case 2:  text = side == 0 ? "L ONLY" : side == 1 ? "R ONLY" : "ST";
+                 tip = side >= 0 ? "Only the " + String (side == 0 ? "left" : "right") + " side has your voice: Discord hears you in one ear. Click and pick the Fix (Mono)."
+                                 : "Mic: stereo - " + label (d.micInA) + " left, " + label (d.micInB) + " right. Most mics are mono: pick Mono so Discord hears you in both ears.";
+                 break;
+        case 3:  text = "L+R"; tip = "Mic: mono, the sum of " + label (d.micInA) + " and " + label (d.micInB) + " - you're heard in both ears."; break;
+        default: text = "MONO"; tip = "Mic: mono from " + label (d.micInA) + " - you're heard in both ears."; break;
+    }
+    chan.setButtonText (text);
+    chan.setToggleState (side >= 0, dontSendNotification);   // red while one side is silent
+    chan.setTooltip (tip + "\nClick to change: Mono (Input 1 or 2), sum of both, or stereo.");
+    chan.setTitle ("Mic channel");
+    chan.setDescription (tip);
 }
 
 void StripComp::showVoiceMenu()
@@ -1152,6 +1225,8 @@ void StripComp::refresh()
         voice.setToggleState (von, dontSendNotification);
         voice.setButtonText (von ? VoiceFx::presetNames()[vf->currentPreset()].toUpperCase() : String ("VOICE"));
         if (quickLight != nullptr) quickLight->tick();
+        chanShown = -99;   // the device may have new channel names: redo the key's text and tooltip
+        refreshChannelKey();
     }
     if (idx == StripSounds) fx.setButtonText ("FX  " + String (engine.soundsChain.size()));
     repaint();
@@ -1164,6 +1239,7 @@ void StripComp::tick()
     if (mute.getToggleState() != engine.strips[idx].mute.load())
         mute.setToggleState (engine.strips[idx].mute.load(), dontSendNotification);
     if (quickLight != nullptr) quickLight->tick();
+    if (idx == StripMic) refreshChannelKey();   // cheap unless the mode or the one-sided verdict changed
 }
 
 static Rectangle<float> panelRect (Component& c) { return c.getLocalBounds().toFloat().reduced (3.5f, 3.0f).withTrimmedBottom (3.0f); }
@@ -1201,7 +1277,16 @@ void StripComp::resized()
         fx.setBounds (fr);
         r.removeFromBottom (1);
     }
-    mute.setBounds (r.removeFromBottom (bh + 2)); r.removeFromBottom (1);
+    {
+        auto mr = r.removeFromBottom (bh + 2);
+        if (chan.isVisible())   // MIC: MUTE | MONO (42 px in Classic's narrow strips, up to 52 px in the default skin)
+        {
+            chan.setBounds (mr.removeFromRight (jlimit (42, 52, mr.getWidth() * 9 / 20)));
+            mr.removeFromRight (2);
+        }
+        mute.setBounds (mr);
+        r.removeFromBottom (1);
+    }
     if (hear.isVisible()) { hear.setBounds (r.removeFromBottom (compact ? 16 : 18)); r.removeFromBottom (2); }
     auto row2 = r.removeFromBottom (bh);
     auto row1 = r.removeFromBottom (bh); r.removeFromBottom (3);
@@ -4452,6 +4537,7 @@ void MainComponent::showMenu()
     m.addItem (45, "Check for updates on startup", Updater::repo().isNotEmpty(), engine.updateCheck);
     m.addSeparator();
     m.addItem (44, updateFound.isNotEmpty() ? "Update to VoxDeck " + updateFound + "..." : String ("Check for updates..."), Updater::repo().isNotEmpty());
+    m.addItem (48, "Fix my setup automatically...  (Discord, Voicemeeter, routing)");
     m.addItem (47, "Bug report / diagnostics...  (all settings, copy for support)");
     m.addItem (8, "About VoxDeck...");
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&toolbar.menuBtn), [this] (int r)
@@ -4465,6 +4551,7 @@ void MainComponent::showMenu()
         else if (r == 8) showAbout();
         else if (r == 46) openAccessibility();
         else if (r == 47) openDiagnostics();
+        else if (r == 48) runAutoFix();
         else if (r == 44) showUpdates();
         else if (r == 45) { engine.updateCheck = ! engine.updateCheck; saveUiState(); engine.markDirty(); }
         else if (r == 21 || r == 22) setSkin (r - 21);
@@ -4566,6 +4653,11 @@ namespace
               << String (d->getCurrentBufferSizeSamples() * 1000.0 / jmax (1.0, d->getCurrentSampleRate()), 1) << " ms)\n";
             const auto L = engine.latency();
             s << "         you hear yourself (A1) after " << String (L.micToA1, 1) << " ms, Discord (B1) after " << String (L.micToB1, 1) << " ms\n";
+            s << "         delay parts: buffer " << String (L.block, 1) << " ms per block, driver " << String (L.driver, 1) << " ms, mic FX " << String (L.fxChain, 1) << " ms";
+            if (L.bridgeB1 > 0.05) s << ", B1 bridge " << String (L.bridgeB1, 1) << " ms";
+            if (L.worstPluginMs > 0.05) s << "\n         biggest plugin delay: " << L.worstPlugin << " (" << String (L.worstPluginMs, 1) << " ms)";
+            if (L.estimated) s << "  (estimated)";
+            s << "\n";
         }
         else s << "Audio:   no device open\n";
         s << "Dropouts this session: " << engine.glitchCount() << "\n";
@@ -5571,9 +5663,16 @@ namespace
         {
             const auto f = engine.routingFacts (! MainComponent::headless);
             if (! f.appsKnown) s << "  (not read)\n";
-            else if (f.appDevices.empty()) s << "  (nothing playing right now)\n";
-            for (auto& [exe, devs] : f.appDevices)
-                s << "  " << exe.paddedRight (' ', 24) << " -> " << (devs.isEmpty() ? String ("(unknown)") : devs.joinIntoString (", ")) << "\n";
+            else if (f.appDevices.empty()) s << "  (no app has sound open)\n";
+            for (size_t i = 0; i < f.appDevices.size(); ++i)
+            {
+                const auto& [exe, devs] = f.appDevices[i];
+                const auto idle = i < f.appIdleDevices.size() ? f.appIdleDevices[i].second : StringArray();
+                s << "  " << exe.paddedRight (' ', 24) << " -> " << (devs.isEmpty() ? String ("(nothing playing now)") : "PLAYING: " + devs.joinIntoString (", "));
+                if (! idle.isEmpty()) s << "   | idle: " << idle.joinIntoString (", ");
+                s << "\n";
+            }
+            s << "Voicemeeter running: " << (f.voicemeeter.isEmpty() ? String ("no") : f.voicemeeter.joinIntoString (", ")) << "\n";
         }
         s << "\n===== APP STRIPS =====\n";
         for (int a = 0; a < NumApps; ++a)
@@ -5689,6 +5788,118 @@ void MainComponent::openDiagnostics()
 {
     auto sp = Component::SafePointer<MainComponent> (this);
     toolWin = std::make_unique<ToolWindow> ("Bug report / diagnostics", new DiagnosticsComp (engine), *this, [sp] { if (sp != nullptr) sp->toolWin.reset(); });
+}
+
+//==============================================================================
+// Fix my setup automatically (Engine::autoFixSetup, EngineFix.cpp): what VoxDeck changed, what's left for you
+namespace
+{
+    class FixResultComp : public Component
+    {
+    public:
+        FixResultComp (const Engine::FixReport& r, const File& backup, std::function<void()> close) : onClose (std::move (close))
+        {
+            String t;
+            t << "VOXDECK CHANGED:\n";
+            if (r.changed.isEmpty()) t << "  Nothing - VoxDeck's own routing was already right.\n";
+            for (auto& c : r.changed) t << "  - " << c << "\n";
+            t << "\nYOU STILL NEED TO:\n";
+            if (r.youDo.isEmpty()) t << "  Nothing.\n";
+            for (int i = 0; i < r.youDo.size(); ++i) t << "  " << (i + 1) << ". " << r.youDo[i] << "\n\n";
+            if (backup != File())
+                t << "\nYour settings from before are kept in " << backup.getFileName() << " (Menu > Import settings... brings them back).\n";
+            report = t;
+            count = r.changed.size();
+            text.setMultiLine (true, true);
+            text.setReadOnly (true);
+            text.setCaretVisible (false);
+            text.setScrollbarsShown (true);
+            text.setFont (Font (FontOptions (13.0f)));
+            text.setColour (TextEditor::backgroundColourId, Theme::tone (Colour (0xff111316)));
+            text.setColour (TextEditor::outlineColourId, Colours::black);
+            text.setColour (TextEditor::focusedOutlineColourId, Colours::black);
+            text.setColour (TextEditor::textColourId, Theme::text.withAlpha (0.92f));
+            text.setText (report, false);
+            text.moveCaretToTop (false);
+            addAndMakeVisible (text);
+            sound.setTooltip ("Windows > Settings > System > Sound: pick your headphones under Output");
+            sound.onClick = [] { Process::openDocument ("ms-settings:sound", {}); };
+            sound.setVisible (r.soundSettings);
+            addChildComponent (sound);
+            copy.setTooltip ("Copy this list (to keep it, or to send it to whoever helps you)");
+            copy.onClick = [this] { SystemClipboard::copyTextToClipboard (report); copy.setButtonText ("COPIED"); };
+            ok.onClick = [this] { if (onClose) MessageManager::callAsync (onClose); };   // not from inside the click: it deletes us
+            addAndMakeVisible (copy);
+            addAndMakeVisible (ok);
+            setSize (700, 520);
+        }
+
+        void paint (Graphics& g) override
+        {
+            g.fillAll (Theme::bg);
+            Style::surface (g, getLocalBounds().toFloat().reduced (4.0f), 6.0f, Theme::panel, false);
+            g.setColour (Theme::text); g.setFont (Style::display (15.0f));
+            g.drawText ("FIX MY SETUP", titleArea, Justification::centredLeft);
+            g.setFont (Style::font (12.5f));
+            g.setColour (count > 0 ? Theme::good : Theme::text.withAlpha (0.8f));
+            g.drawText (count > 0 ? String (count) + (count == 1 ? " change" : " changes") : String ("no changes needed"), titleArea, Justification::centredRight);
+            g.setColour (Theme::text.withAlpha (0.8f));
+            g.drawFittedText ("VoxDeck fixed what it can by itself. The rest is in Windows, Discord or Voicemeeter - VoxDeck can't change those for you.",
+                              introArea, Justification::topLeft, 2);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (16, 12);
+            titleArea = r.removeFromTop (22);
+            introArea = r.removeFromTop (34);
+            auto bar = r.removeFromBottom (30);
+            r.removeFromBottom (8);
+            text.setBounds (r);
+            if (sound.isVisible()) { sound.setBounds (bar.removeFromLeft (260)); bar.removeFromLeft (8); }
+            copy.setBounds (bar.removeFromLeft (100));
+            ok.setBounds (bar.removeFromRight (100));
+        }
+
+    private:
+        std::function<void()> onClose;
+        TextEditor text;
+        TextButton sound { "OPEN WINDOWS SOUND SETTINGS" }, copy { "COPY" }, ok { "OK" };
+        String report;
+        int count = 0;
+        Rectangle<int> titleArea, introArea;
+    };
+}
+
+void MainComponent::runAutoFix (bool ask)
+{
+    auto sp = Component::SafePointer<MainComponent> (this);
+    auto fix = [sp]
+    {
+        if (sp == nullptr) return;
+        auto& mc = *sp;
+        // the current setup, written now and kept next to the session (Storage keeps the newest 10 session.before-*.xml)
+        mc.engine.saveAll();
+        const auto sess = mc.engine.sessionFile();
+        File backup;
+        if (sess.existsAsFile())
+        {
+            backup = sess.getSiblingFile ("session.before-fix-" + Time::getCurrentTime().formatted ("%Y-%m-%d-%H%M%S") + ".xml");
+            if (! sess.copyFileTo (backup)) backup = File();
+        }
+        const auto report = mc.engine.autoFixSetup (mc.engine.routingFacts (true));
+        if (report.needsApply) mc.engine.applyDevices();
+        mc.refreshAll();
+        if (! report.changed.isEmpty()) mc.engine.save();
+        mc.toolWin = std::make_unique<ToolWindow> ("Fix my setup", new FixResultComp (report, backup, [sp] { if (sp != nullptr) sp->toolWin.reset(); }), mc,
+                                                   [sp] { if (sp != nullptr) sp->toolWin.reset(); });
+    };
+    if (! ask) { fix(); return; }
+    AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "Fix my setup automatically?",
+        "This sets DESKTOP / DISCORD / SPOTIFY to per-app capture, fixes routing problems and makes your mic mono. "
+        "Your plugins and sounds aren't touched. A backup of your settings is kept.",
+        "FIX IT", "CANCEL", this,
+        ModalCallbackFunction::create ([fix] (int ok) { if (ok != 0) fix(); }));
 }
 
 void MainComponent::openSoundSettings()

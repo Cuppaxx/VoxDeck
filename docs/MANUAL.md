@@ -420,6 +420,7 @@ VoxDeck isn't tied to one interface (AudioBox, Apollo, Focusrite, RME, MOTU...):
 
 - **Mic on any input:** click the MIC strip's source > Mic channel. Pick any input channel, or a pair, by the driver's own names: an Apollo shows Mic/Line 1-8, virtual inputs, S/PDIF, ADAT.
   - Mono inputs are doubled to both sides; stereo mics are allowed.
+  - **Only heard in one ear?** The key next to the MIC strip's MUTE shows MONO, ST (stereo) or L+R (both inputs summed); click it to switch. Most mics are mono: a single mic in stereo (an AudioBox Go's input 2 is the instrument jack) comes out on the left only, so the key turns red (L ONLY / R ONLY) after a few seconds of talking, and its menu's Fix switches to Mono.
   - The choice is kept by name, so it survives the driver renumbering its channels. When a name doesn't exist on another interface, the nearest channel is used.
 - **ASIO A1 on any output pair:** click A1 in HARDWARE OUT. You can pick the monitor outs, the HP1 / HP2 virtual outs, outputs 3-4...
 - **Drivers that decide for themselves:** many drivers fix the buffer or the sample rate in their own panel (UA Console, Focusrite Control...). VoxDeck then:

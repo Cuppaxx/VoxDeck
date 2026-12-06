@@ -16,7 +16,7 @@ function(voxdeck_add_bridge target)
         COMPANY_NAME "VoxDeck"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-256.png"
         ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-32.png"
-        VERSION 1.2.3)
+        VERSION 1.2.4)
     juce_generate_juce_header(${target})
     target_sources(${target} PRIVATE Source/BridgeHelper.cpp)
     target_include_directories(${target} PRIVATE Source libs/vst2compat libs/FST)
@@ -48,7 +48,7 @@ juce_add_gui_app(VoxDeck
     COMPANY_NAME "VoxDeck"
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-256.png"
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon-32.png"
-    VERSION 1.2.3)
+    VERSION 1.2.4)
 
 juce_generate_juce_header(VoxDeck)
 
@@ -76,6 +76,7 @@ target_sources(VoxDeck PRIVATE
     Source/AppPicker.cpp
     Source/AppMixer.cpp
     Source/EngineApps.cpp
+    Source/EngineFix.cpp
     Source/FxChain.cpp
     Source/EffectorLite.cpp
     Source/Soundboard.cpp
@@ -220,3 +221,32 @@ add_dependencies(VoxDeck VoxDeckBridge64)
 add_custom_command(TARGET VoxDeckBridge64 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:VoxDeck>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:VoxDeckBridge64>" "$<TARGET_FILE_DIR:VoxDeck>/VoxDeckBridge64.exe")
+
+# ---- "VoxDeck Fixer" (tools/fixer/fixer.cpp): a tiny plain-Win32 exe (no JUCE, static CRT) to send to a friend. One
+# double-click closes Voicemeeter (asks first), closes VoxDeck (VoxDeck.exe --quit) and restarts it with --fix-setup,
+# which runs Menu > Fix my setup automatically without asking again. Output: build\fixer\VoxDeck Fixer.exe;
+# -DVOXDECK_EXTRA_FIXER="<Name> Fixer" also builds a renamed copy. Guarded: the source zip the installer ships has no tools\ folder.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/fixer/fixer.cpp")
+    set(VOXDECK_FIXER_RC "${CMAKE_CURRENT_BINARY_DIR}/fixer/fixer_icon.rc")
+    file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/installer/VoxDeck.ico" VOXDECK_FIXER_ICO)
+    file(CONFIGURE OUTPUT "${VOXDECK_FIXER_RC}" CONTENT "1 ICON \"${VOXDECK_FIXER_ICO}\"\n")   # rewritten only when it changes
+    function(voxdeck_add_fixer target display_name output_name)
+        add_executable(${target} WIN32 tools/fixer/fixer.cpp tools/fixer/fixer.manifest "${VOXDECK_FIXER_RC}")
+        target_compile_definitions(${target} PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+            "FIXER_NAME=\"${display_name}\""
+            "FIXER_MIN_VERSION=\"1.2.4\"")   # the first VoxDeck with --quit / --fix-setup
+        target_link_libraries(${target} PRIVATE user32 shell32 advapi32 version)
+        set_target_properties(${target} PROPERTIES
+            OUTPUT_NAME "${output_name}"
+            MSVC_RUNTIME_LIBRARY "MultiThreaded"   # /MT: one exe, nothing to install
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/fixer")
+        if(MSVC)
+            target_compile_options(${target} PRIVATE /W4 /O1)
+        endif()
+    endfunction()
+    voxdeck_add_fixer(VoxDeckFixer "VoxDeck Fixer" "VoxDeck Fixer")
+    if(VOXDECK_EXTRA_FIXER)
+        string(MAKE_C_IDENTIFIER "${VOXDECK_EXTRA_FIXER}" VOXDECK_EXTRA_FIXER_TARGET)
+        voxdeck_add_fixer(${VOXDECK_EXTRA_FIXER_TARGET} "${VOXDECK_EXTRA_FIXER}" "${VOXDECK_EXTRA_FIXER}")
+    endif()
+endif()

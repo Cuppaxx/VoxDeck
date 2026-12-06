@@ -37,12 +37,14 @@ namespace AppCap
     {
         unsigned long pid = 0, parentPid = 0;
         juce::String exe, path, displayName;
-        juce::StringArray devices;   // playback devices it has sessions on
+        juce::StringArray devices;   // playback devices it has sessions on (idle ones too: Windows keeps them until the app quits)
+        juce::StringArray activeDevices;   // ...of those, where a stream is running right now
         bool active = false;         // a stream is running right now
     };
 
     bool isSupported();                              // process loopback works on this Windows (2004+)
     std::vector<SessionInfo> listSessions();         // all active render endpoints, one entry per process
+    juce::StringArray runningExes (const juce::StringArray& prefixes);   // running programs whose exe starts with one of these (case ignored)
     juce::Image iconFor (const juce::String& exePath, int size = 32);
     unsigned long selfPid();
     juce::String processImagePath (unsigned long pid);   // "" if it can't be opened

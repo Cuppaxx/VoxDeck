@@ -939,6 +939,7 @@ namespace
             auto& d = ctx.engine.devices;
             choices = channelChoices (ctx.engine, true, true);
             if (! AudioIfaceHooks::setMicChannels) { selFirst = d.micChannels == 1 ? 1 : 0; selStereo = d.micChannels >= 2; }
+            else { selFirst = d.micChannels == 1 ? d.micInB : d.micInA; selStereo = d.micChannels == 2; }   // what the mic really uses now (it was always "Mono: input 1", even while running stereo)
             channel.clear (dontSendNotification);
             int sel = 0;
             for (int i = 0; i < (int) choices.size(); ++i)

@@ -666,6 +666,152 @@ static int runBugReportTest (const File& logFile)
     return fails == 0 ? 0 : 1;
 }
 
+// --selftest auto-fix <log>: Menu > Fix my setup automatically (Engine::autoFixSetup, EngineFix.cpp) on a setup like a
+// real bug report: ASIO, Voicemeeter running too, the APP strips loopbacking Voicemeeter devices, Windows' default output
+// = VoiceMeeter Aux Input (every app lands on DISCORD), DISCORD on B1, SPOTIFY routed nowhere, Discord playing into
+// CABLE Input, a stereo mic. Test engines (no audio device, applyDevices() never called), made-up RoutingFacts.
+static int runAutoFixTest (const File& logFile)
+{
+    using P = Engine::RoutingProblem;
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    auto exeOf = [] (const AppSource& s) { return s.targets.size() == 1 ? s.targets.front().exe : String ("(" + String ((int) s.targets.size()) + " targets)"); };
+    auto keys = [] (const std::vector<P>& v) { StringArray k; for (auto& p : v) k.add (p.key); return k.isEmpty() ? String ("none") : k.joinIntoString (", "); };
+    auto fixable = [] (const std::vector<P>& v)
+    {
+        StringArray k;
+        for (auto& p : v)
+            if (p.fixLabel.isNotEmpty() && p.fix != P::FixNone && p.fix != P::FixInstallCable && p.fix != P::FixSoundSettings) k.add (p.key);
+        return k;
+    };
+    auto mentions = [] (const StringArray& lines, const String& what) { for (auto& l : lines) if (l.containsIgnoreCase (what)) return true; return false; };
+    auto dump = [&] (const Engine::FixReport& r)
+    {
+        for (auto& c : r.changed) out ("        changed: " + c);
+        for (auto& y : r.youDo) out ("        you do:  " + y);
+    };
+
+    const String audiobox = "Speakers (AudioBox USB 96)", cable = "CABLE Input (VB-Audio Virtual Cable)";
+    const String vaio3 = "VoiceMeeter VAIO3 Input (VB-Audio VoiceMeeter VAIO3)", aux = "VoiceMeeter Aux Input (VB-Audio VoiceMeeter AUX VAIO)",
+                 vaio = "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)";
+    Engine::RoutingFacts f;
+    f.outs = { audiobox, cable, vaio3, aux, vaio };
+    f.defaultOut = aux;
+    f.appDevices.push_back ({ "Discord.exe", StringArray (cable) });   // Discord's Output Device is the cable
+    f.appDevices.push_back ({ "chrome.exe", StringArray (aux) });      // on Default = VoiceMeeter Aux Input
+    f.appDevices.push_back ({ "Spotify.exe", StringArray (vaio) });
+    f.appsKnown = true;
+    f.perAppCapture = true;
+    f.voicemeeter = { "voicemeeter8.exe" };
+    auto friendSetup = [&] (Engine& e)
+    {
+        e.devices.type = "ASIO"; e.devices.asioDriver = "AudioBox ASIO Driver";
+        e.devices.b1Out = cable;
+        e.devices.micChannels = 2;                                               // stereo: a single mic in one ear
+        for (int b = 0; b < NumBuses; ++b) e.strips[StripMic].route[b] = b == BusB1;   // MIC on B1 only
+        e.devices.apps[0].device = vaio3; e.devices.apps[1].device = aux; e.devices.apps[2].device = vaio;   // the Voicemeeter defaults
+        for (int a = 0; a < NumApps; ++a) { e.devices.apps[a].on = true; e.devices.apps[a].sourceType = AppCap::SourceDevice; }
+        e.strips[StripApp1 + 1].route[BusB1] = true;                             // DISCORD on B1: friends hear themselves
+        for (int b = 0; b < NumBuses; ++b) e.strips[StripApp1 + 2].route[b] = false;   // SPOTIFY routed nowhere
+    };
+
+    out ("1. The bug report's setup (per-app capture)");
+    {
+        Engine e;
+        friendSetup (e);
+        out ("    before: " + keys (e.routingProblems (f)));
+        const auto r = e.autoFixSetup (f);
+        dump (r);
+        const auto& d = e.devices.apps;
+        check (d[0].on && d[0].sourceType == AppCap::SourceEverything && d[0].label == "DESKTOP", "DESKTOP: everything else");
+        check (d[1].on && d[1].sourceType == AppCap::SourceApps && exeOf (d[1]) == "Discord.exe" && d[1].label == "DISCORD", "DISCORD: Discord.exe (" + exeOf (d[1]) + ")");
+        check (d[2].on && d[2].sourceType == AppCap::SourceApps && exeOf (d[2]) == "Spotify.exe" && d[2].label == "SPOTIFY", "SPOTIFY: Spotify.exe (" + exeOf (d[2]) + ")");
+        bool labels = true, a1 = false, onDevice = false;
+        for (int a = 0; a < NumApps; ++a)
+        {
+            labels = labels && e.strips[StripApp1 + a].label == d[a].label;
+            a1 = a1 || e.strips[StripApp1 + a].route[BusA1].load();
+            onDevice = onDevice || d[a].device.isNotEmpty();
+        }
+        check (labels, "the strips show the same labels");
+        check (! a1, "A1 is off on all three (the apps play to the headphones themselves)");
+        check (! onDevice, "no strip loopbacks a Voicemeeter device any more");
+        check (! e.strips[StripApp1 + 1].route[BusB1].load(), "DISCORD is not on B1");
+        check (e.strips[StripMic].route[BusB1].load(), "MIC is still on B1");
+        check (e.devices.micChannels == 0, "the mic is mono (micChannels " + String (e.devices.micChannels) + ")");
+        check (e.devices.b1Out == cable && e.isAsio(), "B1 (CABLE Input) and the ASIO driver are kept");
+        check (r.needsApply, "asks for applyDevices()");
+        const auto left = e.routingProblems (f);
+        check (fixable (left).isEmpty(), "no auto-fixable routing problem is left (left: " + keys (left) + ")");
+        check (mentions (r.youDo, "Voice & Video") && mentions (r.youDo, "CABLE Output"), "you do: Discord's Voice & Video settings (Input = CABLE Output)");
+        check (mentions (r.youDo, "Close Voicemeeter"), "you do: close Voicemeeter");
+        check (mentions (r.youDo, "Windows Sound > Output") && r.soundSettings, "you do: Windows' output to the headphones (the window offers the button)");
+        check (mentions (r.youDo, "Right now"), "you do: Discord plays into CABLE Input right now");
+        const auto again = e.autoFixSetup (f);
+        check (again.changed.isEmpty() && ! again.needsApply, "a second run changes nothing (" + String (again.changed.size()) + " changes)");
+        check (mentions (again.youDo, "Voice & Video"), "...and still lists Discord's settings");
+    }
+
+    out ("2. Older Windows (no per-app capture): the strips stay on their devices");
+    {
+        Engine e;
+        friendSetup (e);
+        auto g = f; g.perAppCapture = false;
+        const auto r = e.autoFixSetup (g);
+        dump (r);
+        bool kept = true;
+        for (int a = 0; a < NumApps; ++a) kept = kept && e.devices.apps[a].sourceType == AppCap::SourceDevice && e.devices.apps[a].device.isNotEmpty();
+        check (kept, "every strip keeps its device");
+        check (! e.strips[StripApp1 + 1].route[BusB1].load(), "DISCORD still comes off B1 (a routing fix)");
+        check (mentions (r.youDo, "Update Windows"), "you do: update Windows for per-app capture");
+        check (fixable (e.routingProblems (g)).isEmpty(), "no auto-fixable routing problem is left (left: " + keys (e.routingProblems (g)) + ")");
+    }
+
+    out ("3. A setup that's already right: nothing changes");
+    {
+        Engine e;
+        const String phones = "Headphones (USB Audio)";
+        Engine::RoutingFacts h;
+        h.outs = { phones, cable };
+        h.defaultOut = phones;
+        h.appsKnown = true;
+        e.devices.a1Out = phones; e.devices.b1Out = cable;
+        e.strips[StripMic].route[BusB1] = true;
+        const auto plan = Guide::planAppStrips ({}, {});
+        Guide::applyAppPlan (e, plan);
+        const auto r = e.autoFixSetup (h);
+        dump (r);
+        check (r.changed.isEmpty() && ! r.needsApply, "no changes (" + String (r.changed.size()) + ")");
+        check (! r.soundSettings && ! mentions (r.youDo, "Voicemeeter"), "no Windows / Voicemeeter steps");
+        check (mentions (r.youDo, "Voice & Video"), "Discord's settings are still listed");
+    }
+
+    out ("4. A strip on a device that isn't there / on A1's device, another strip already on Discord.exe");
+    {
+        Engine e;
+        const String phones = "Headphones (USB Audio)";
+        Engine::RoutingFacts h;
+        h.outs = { phones, cable };
+        h.defaultOut = phones;
+        e.devices.a1Out = phones; e.devices.b1Out = cable;
+        auto& d = e.devices.apps;
+        AppCap::Target t; t.exe = "Discord.exe";
+        d[0].device = phones;                                                    // A1's device: everything you hear
+        d[1].targets = { t }; e.setAppSourceType (1, AppCap::SourceApps); d[1].label = "VOICE";   // Discord on its own strip already
+        d[2].device = "Speakers (Gone)";                                         // unplugged
+        const auto r = e.autoFixSetup (h);
+        dump (r);
+        check (d[0].sourceType == AppCap::SourceEverything, "the A1-device strip: everything else");
+        check (d[1].sourceType == AppCap::SourceApps && exeOf (d[1]) == "Discord.exe" && d[1].label == "VOICE", "the strip you set up is kept");
+        check (d[2].sourceType == AppCap::SourceApps && exeOf (d[2]) == "Spotify.exe", "the unplugged strip: Spotify.exe (Discord isn't doubled)");
+    }
+
+    out (fails == 0 ? "AUTO FIX: ALL OK" : "AUTO FIX: FAIL (" + String (fails) + ")");
+    return fails == 0 ? 0 : 1;
+}
+
 static int runAppDefaultsTest (const File& logFile)
 {
     StringArray log;
@@ -891,6 +1037,62 @@ static int runRoutingCheckTest (const File& logFile)
         const auto report = Engine::routingReport (pr);
         check (report.contains ("problems") && report.contains ("A1") && report.contains ("B1"), "the bug-report text lists them");
         check (Engine::routingReport ({}).contains ("no problems"), "...and says so when there are none");
+    }
+
+    out ("7. Idle sessions, Voicemeeter, the default output into a named strip, a strip that goes nowhere (1.2.4)");
+    {
+        const String vmAux = "VoiceMeeter Aux Input (VB-Audio VoiceMeeter AUX VAIO)", vmIn = "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)";
+        Engine e;
+        sane (e);
+        auto f = facts;
+        f.appDevices = { { "Discord.exe", StringArray { phones } } };      // playing to the headphones now...
+        f.appIdleDevices = { { "Discord.exe", StringArray { cable } } };   // ...an old idle session on CABLE doesn't count
+        check (find (e.routingProblems (f), "discord-out") == nullptr, "an idle Discord session on CABLE isn't reported");
+        f.appDevices = { { "Discord.exe", StringArray() } };
+        check (find (e.routingProblems (f), "discord-out") == nullptr, "...nor when Discord plays nothing at all");
+
+        auto vm = facts; vm.voicemeeter = { "voicemeeter8.exe" };
+        const auto vmList = e.routingProblems (vm);
+        const auto* v = find (vmList, "voicemeeter");
+        check (v != nullptr && ! v->serious && v->fixLabel.isEmpty() && v->detail.contains ("voicemeeter8.exe"), "Voicemeeter running: amber, explained, no fix");
+        check (find (e.routingProblems (facts), "voicemeeter") == nullptr, "...and nothing when it isn't");
+
+        // the friend's report: Windows default = VoiceMeeter Aux Input, which DISCORD captures
+        auto d = facts; d.outs.add (vmAux); d.outs.add (vmIn); d.defaultOut = vmAux;
+        auto& s = e.devices.apps[1];
+        s.on = true; s.label = "DISCORD"; s.sourceType = AppCap::SourceDevice; s.device = vmAux;
+        e.strips[StripApp2].route[BusA1] = true;
+        const auto pr = e.routingProblems (d);
+        const auto* p = find (pr, "default-into-strip", StripApp2);
+        check (p != nullptr && p->fix == P::FixAppSource && p->exe == "Discord.exe", "default output into DISCORD: found, fix = Discord.exe (" + keys (pr) + ")");
+        bool needsApply = false;
+        check (p != nullptr && e.applyRoutingFix (*p, needsApply) && needsApply && s.sourceType == AppCap::SourceApps, "fix: DISCORD captures Discord.exe");
+        check (find (e.routingProblems (d), "default-into-strip") == nullptr, "...and it's gone");
+        auto old = d; old.perAppCapture = false;
+        Engine o; sane (o);
+        o.devices.apps[1] = AppSource(); o.devices.apps[1].on = true; o.devices.apps[1].label = "DISCORD"; o.devices.apps[1].sourceType = AppCap::SourceDevice; o.devices.apps[1].device = vmAux;
+        const auto oldList = o.routingProblems (old);
+        const auto* q = find (oldList, "default-into-strip");
+        check (q != nullptr && q->fix == P::FixSoundSettings, "older Windows: points to Windows Sound settings");
+        auto desk = d;   // DESKTOP on the default output is how it's meant to be
+        Engine k; sane (k);
+        k.devices.apps[0].on = true; k.devices.apps[0].label = "DESKTOP"; k.devices.apps[0].sourceType = AppCap::SourceDevice; k.devices.apps[0].device = vmAux;
+        check (find (k.routingProblems (desk), "default-into-strip") == nullptr, "DESKTOP on the default output: fine");
+
+        // SPOTIFY captures a device Spotify plays into, but goes nowhere
+        Engine g; sane (g);
+        auto& sp = g.devices.apps[2];
+        sp.on = true; sp.label = "SPOTIFY"; sp.sourceType = AppCap::SourceDevice; sp.device = vmIn;
+        for (int b = 0; b < NumBuses; ++b) g.strips[StripApp3].route[b] = false;
+        auto pl = d; pl.appDevices = { { "Spotify.exe", StringArray { vmIn } } };
+        const auto plList = g.routingProblems (pl);
+        const auto* z = find (plList, "strip-silent", StripApp3);
+        check (z != nullptr && ! z->serious && z->fix == P::FixStripA1On && z->text.contains ("Spotify.exe"), "SPOTIFY goes nowhere while Spotify plays: found");
+        check (z != nullptr && g.applyRoutingFix (*z, needsApply) && g.strips[StripApp3].route[BusA1].load(), "fix: A1 on");
+        check (find (g.routingProblems (pl), "strip-silent") == nullptr, "...and it's gone");
+        auto quiet = d; quiet.appDevices = {};
+        for (int b = 0; b < NumBuses; ++b) g.strips[StripApp3].route[b] = false;
+        check (find (g.routingProblems (quiet), "strip-silent") == nullptr, "nothing playing into it: not reported");
     }
     out (fails == 0 ? "ROUTING CHECK: ALL OK" : "ROUTING CHECK: FAIL (" + String (fails) + ")");
     return fails == 0 ? 0 : 1;
@@ -1472,6 +1674,129 @@ static int runWizardAppsTest (const File& logFile)
     return fails == 0 ? 0 : 1;
 }
 
+// --selftest mic-mono <log>: ONE-SIDED MIC. A single mic on a 2-input interface (AudioBox Go: input 2 is the instrument
+// jack) set to stereo comes out on the left only. The per-window verdict on its own, then a test engine (no audio device)
+// fed left-only talking: micOneSided() says "left" after 3 talking seconds, a silent second keeps it, a real stereo
+// source clears it; setMicMono() puts the voice in both ears, live; the mode survives a session save / load.
+// prepare: runSelfTest hands in the engine's prepareAll (private).
+static int runMicMonoTest (const File& logFile, const std::function<void (Engine&)>& prepare)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+
+    out ("One window's verdict (Engine::oneSidedFrom)");
+    {
+        const int N = 48000;
+        auto en = [N] (double rmsDb) { const double g = std::pow (10.0, rmsDb / 20.0); return g * g * (double) N; };   // energy of N samples at that rms
+        check (Engine::oneSidedFrom (en (-30.0), 0.0, N) == 0, "left talking, right empty: left only");
+        check (Engine::oneSidedFrom (0.0, en (-30.0), N) == 1, "right talking, left empty: right only");
+        check (Engine::oneSidedFrom (en (-30.0), en (-75.0), N) == 0, "right at -75 dBFS (a bare instrument jack's hiss): still left only");
+        check (Engine::oneSidedFrom (en (-25.0), en (-58.0), N) == 0, "33 dB apart: left only");
+        check (Engine::oneSidedFrom (en (-30.0), en (-33.0), N) == -1, "both sides talking (a stereo mic): not one-sided");
+        check (Engine::oneSidedFrom (en (-40.0), en (-60.0), N) == -1, "20 dB apart and the quiet side still alive: not one-sided");
+        check (Engine::oneSidedFrom (en (-62.0), 0.0, N) == -2, "too quiet to tell (-62 dBFS)");
+        check (Engine::oneSidedFrom (0.0, 0.0, N) == -2 && Engine::oneSidedFrom (en (-30.0), 0.0, 0) == -2, "silence / no samples: too quiet to tell");
+    }
+
+    out ("Through the mixer (test engine, no audio device)");
+    const auto prevOverride = Engine::sessionOverride;
+    Engine::sessionOverride = logFile.getSiblingFile ("mic-mono-session.xml");
+    {
+        Engine e;
+        prepare (e);
+        for (int st = 0; st < NumStrips; ++st) for (int b = 0; b < NumBuses; ++b) e.strips[st].route[b] = false;
+        e.strips[StripMic].route[BusB1] = true;
+        e.strips[StripMic].mute = false; e.strips[StripMic].gainDb = 0.0f; e.micFxBypass = true; e.monitorMode = 0; e.micHearDb = 0.0f;
+        for (auto& b : e.buses) { b.gainDb = 0.0f; b.mute = false; }
+        e.asioActive = false;   // B1 (what Discord hears) is the main output
+        std::vector<float> inL (480), inR (480), o0 (480), o1 (480);
+        const float* ins[2] = { inL.data(), inR.data() };
+        float* outs[2] = { o0.data(), o1.data() };
+        int64 t = 0;
+        float bl = 0.0f, br = 0.0f;   // B1's rms, left / right, over the second half of the last second
+        // one second of "talking" (a 0.1 sine, about -23 dBFS rms) on the chosen inputs, then the 1 Hz judgement
+        auto second = [&] (float lAmp, float rAmp)
+        {
+            double sumL = 0.0, sumR = 0.0; int cnt = 0;
+            for (int k = 0; k < 100; ++k)
+            {
+                for (size_t i = 0; i < 480; ++i) { const float v = (float) std::sin ((double) (t++) * 0.05); inL[i] = lAmp * v; inR[i] = rAmp * v; }
+                static_cast<AudioIODeviceCallback&> (e).audioDeviceIOCallbackWithContext (ins, 2, outs, 2, 480, {});
+                if (k >= 50) for (size_t i = 0; i < 480; ++i) { sumL += o0[i] * o0[i]; sumR += o1[i] * o1[i]; ++cnt; }
+            }
+            bl = (float) std::sqrt (sumL / jmax (1, cnt)); br = (float) std::sqrt (sumR / jmax (1, cnt));
+            e.judgeMicSides();   // what timerCallback() does once a second
+        };
+        const float quiet = 1.0e-6f;
+        auto lvl = [&] { return "B1 L " + String (bl, 4) + " / R " + String (br, 4); };
+        check (e.micOneSided() == -1, "a new engine: no verdict");
+
+        e.devices.micChannels = 2; e.devices.micInA = 0; e.devices.micInB = 1;   // stereo: input 1 left, input 2 right
+        e.judgeMicSides();   // the timer's first look in stereo: starts counting
+        second (0.1f, 0.0f);
+        check (bl > 0.01f && br < quiet, "stereo with the mic on input 1 only: Discord hears the left ear only - the bug (" + lvl() + ")");
+        check (e.micOneSided() == -1, "after 1 talking second: no verdict yet");
+        second (0.1f, 0.0f);
+        check (e.micOneSided() == -1, "after 2: still none");
+        second (0.1f, 0.0f);
+        check (e.micOneSided() == 0, "after 3 talking seconds: only the left (input A) has signal");
+        second (0.0f, 0.0f);
+        check (e.micOneSided() == 0, "a silent second (not talking) keeps the verdict");
+        second (0.1f, 0.1f);
+        check (e.micOneSided() == -1, "both sides carry signal (a real stereo source): cleared");
+        for (int s = 0; s < 3; ++s) second (0.0f, 0.1f);
+        check (e.micOneSided() == 1, "the mic on input 2 only, 3 seconds: only the right (input B)");
+
+        e.setMicMono (1);
+        check (e.devices.micChannels == 1 && e.micOneSided() == -1, "setMicMono (1): mono from input B, the warning gone");
+        second (0.0f, 0.1f);
+        check (bl > 0.01f && std::abs (bl - br) <= 1.0e-4f * bl, "...live, no device restart: the voice in both ears (" + lvl() + ")");
+        e.setMicMono (0);
+        check (e.devices.micChannels == 0, "setMicMono (0): mono from input A");
+        second (0.1f, 0.0f);
+        check (bl > 0.01f && std::abs (bl - br) <= 1.0e-4f * bl, "...both ears (" + lvl() + ")");
+        second (0.0f, 0.1f);
+        check (bl < quiet && br < quiet, "...and input B is no longer heard (" + lvl() + ")");
+        for (int s = 0; s < 3; ++s) second (0.1f, 0.0f);
+        check (e.micOneSided() == -1, "in mono nothing is one-sided: no verdict however long you talk");
+        e.devices.micChannels = 2;
+        e.judgeMicSides();
+        for (int s = 0; s < 2; ++s) second (0.0f, 0.1f);
+        e.devices.micInA = 2; e.devices.micInB = 3;   // other inputs picked: start counting again
+        e.judgeMicSides();
+        second (0.0f, 0.1f);
+        check (e.micOneSided() == -1, "another input pair: the count starts again");
+    }
+    {
+        Engine e;
+        e.devices.micChannels = 1;
+        auto s = e.buildSession();
+        auto* dev = s != nullptr ? s->getChildByName ("Devices") : nullptr;
+        check (dev != nullptr && dev->getIntAttribute ("micChannels", -1) == 1, "saved in the session (<Devices micChannels=\"1\">)");
+        Engine f;
+        bool all = true;
+        for (int mode : { 0, 1, 2, 3 })
+        {
+            e.devices.micChannels = mode;
+            auto s2 = e.buildSession();
+            XmlElement root ("VoxDeck");
+            if (auto* d2 = s2 != nullptr ? s2->getChildByName ("Devices") : nullptr) root.addChildElement (new XmlElement (*d2));
+            f.devices.micChannels = mode == 0 ? 2 : 0;
+            f.loadFrom (root);
+            if (f.devices.micChannels != mode) { all = false; out ("    mode " + String (mode) + " came back as " + String (f.devices.micChannels)); }
+        }
+        check (all, "every mode (mono 1, mono 2, stereo, summed) saved and loaded");
+        f.devices.micChannels = 2;
+        if (auto xml = XmlDocument::parse (String ("<VoxDeck><Devices mic=\"Microphone (AudioBox Go)\"/></VoxDeck>"))) f.loadFrom (*xml);
+        check (f.devices.micChannels == 0, "an older session without it: mono (input 1)");
+    }
+    Engine::sessionOverride = prevOverride;
+    out (fails == 0 ? "MIC MONO: ALL OK" : "MIC MONO: FAIL (" + String (fails) + ")");
+    return fails == 0 ? 0 : 1;
+}
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "rack-drop") return runRackDropTest (logFile);
@@ -1498,6 +1823,8 @@ int runSelfTest (const String& flpPath, const File& logFile)
     if (flpPath == "flp-parse") return runFlpParseTest (logFile);   // FL project reading only (FL 21/25/26 streams), no plugins loaded
     if (flpPath == "wizard-apps") return runWizardAppsTest (logFile);   // setup wizard: APP strips for a PC without Voicemeeter
     if (flpPath == "bug-report") return runBugReportTest (logFile);   // Menu > Bug report / diagnostics
+    if (flpPath == "auto-fix") return runAutoFixTest (logFile);        // Menu > Fix my setup automatically (Engine::autoFixSetup)
+    if (flpPath == "mic-mono") return runMicMonoTest (logFile, [] (Engine& e) { e.prepareAll (48000.0, 480); });   // ONE-SIDED MIC: detection, setMicMono, the saved mode
     StringArray log;
     auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
 

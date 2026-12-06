@@ -791,6 +791,8 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
             case 3:  if (i0) { b.copyFrom (0, 0, i0, n, 0.5f); b.addFrom (0, 0, i1, n, 0.5f); b.copyFrom (1, 0, b, 0, 0, n); } else b.clear (0, n); break;
             default: if (i0) { b.copyFrom (0, 0, i0, n); b.copyFrom (1, 0, i0, n); } else b.clear (0, n); break;
         }
+        // ONE-SIDED MIC (micOneSided()): the raw sides, only while in stereo; judged on the message thread
+        if (devices.micChannels == 2 && i0 != nullptr) micSides.feed (i0, i1, n, sr); else micSides.idle();
         const float rawPeak = juce::jmax (b.getMagnitude (0, 0, n), b.getMagnitude (1, 0, n));   // before anything touches it (MIC SAFETY)
         micPrep.process (b, n);
         const int mon = monitorMode.load();
@@ -1586,6 +1588,42 @@ void Engine::timerCallback()
     // only when something changed, and only once it's been quiet for 3 s (no periodic saves, no hitches)
     if (FxSlot::anyStateChanged.exchange (false)) markDirty();
     if (dirty.load() && juce::Time::getMillisecondCounter() - dirtyAtMs.load() > 3000) save();
+    judgeMicSides();
+}
+
+// ---- ONE-SIDED MIC (see Engine.h: micOneSided / setMicMono)
+int Engine::oneSidedFrom (double energyL, double energyR, int samples)
+{
+    if (samples <= 0) return -2;
+    const auto dbOf = [samples] (double e) { return juce::Decibels::gainToDecibels ((float) std::sqrt (juce::jmax (0.0, e) / (double) samples), -150.0f); };
+    const float l = dbOf (energyL), r = dbOf (energyR);
+    const float loud = juce::jmax (l, r), quiet = juce::jmin (l, r);
+    if (loud < -55.0f) return -2;                                   // nobody talking (speech averages well above this)
+    if (quiet < -70.0f || loud - quiet >= 30.0f) return l >= r ? 0 : 1;   // the other side is empty (a bare instrument jack)
+    return -1;                                                      // both sides carry signal: a real stereo source
+}
+
+void Engine::judgeMicSides()
+{
+    auto& m = micSides;
+    const int seq = m.winSeq.load();
+    const int pair = devices.micInA * 4096 + devices.micInB;
+    auto restart = [&] { m.streak = 0; m.streakSide = -1; micSide = -1; };
+    if (devices.micChannels != 2 || pair != m.lastPair) { restart(); m.lastSeq = seq; m.lastPair = pair; return; }
+    if (seq == m.lastSeq) return;                                   // no new window (no device, or < 1 s since the last)
+    m.lastSeq = seq;
+    const int v = oneSidedFrom (m.winL.load(), m.winR.load(), m.winN.load());
+    if (v == -2) return;                                            // a silent second: keep whatever we had
+    if (v < 0) { restart(); return; }
+    if (v != m.streakSide) { m.streakSide = v; m.streak = 0; }
+    if (++m.streak >= micSideWindows) micSide = v;
+}
+
+void Engine::setMicMono (int side)
+{
+    devices.micChannels = side == 1 ? 1 : 0;   // the callback reads it live: mono from that input on the next block
+    micSides.streak = 0; micSides.streakSide = -1; micSide = -1;
+    markDirty();
 }
 
 Engine::Latency Engine::latency()

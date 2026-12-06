@@ -188,16 +188,26 @@ Engine::RoutingFacts Engine::routingFacts (bool scanApps)
         f.defaultOut = f.outs[t->getDefaultDeviceIndex (false)];
     }
     f.perAppCapture = AppCap::isSupported();
+    // Windows keeps an app's sessions on every device it ever played to until it quits: only running streams say
+    // where it plays now (the idle ones go in the bug report, marked as such)
+    auto addApp = [&f] (const juce::String& exe, const juce::StringArray& all, const juce::StringArray& active)
+    {
+        juce::StringArray idle;
+        for (auto& dv : all) if (! active.contains (dv)) idle.add (dv);
+        f.appDevices.push_back ({ exe, active });
+        f.appIdleDevices.push_back ({ exe, idle });
+    };
     if (appMixer.isRunning() && appMixer.revision() > 0)   // the APPS mixer already knows: no scan of our own
     {
-        for (auto& r : appMixer.rows()) if (r.running) f.appDevices.push_back ({ r.exe, r.devices });
+        for (auto& r : appMixer.rows()) if (r.running) addApp (r.exe, r.devices, r.activeDevices);
         f.appsKnown = true;
     }
     else if (scanApps)
     {
-        for (auto& s : AppCap::listSessions()) f.appDevices.push_back ({ s.exe, s.devices });
+        for (auto& s : AppCap::listSessions()) addApp (s.exe, s.devices, s.activeDevices);
         f.appsKnown = true;
     }
+    f.voicemeeter = AppCap::runningExes ({ "voicemeeter" });
     return f;
 }
 
@@ -376,6 +386,100 @@ std::vector<Engine::RoutingProblem> Engine::routingProblems (const RoutingFacts&
             out.push_back (p);
         }
 
+    // the app an APP strip is named after ("" for DESKTOP and other names): the per-app fix gives it that app
+    auto appFor = [&] (int a)
+    {
+        const auto& s = d.apps[a];
+        juce::String exe = s.label.containsIgnoreCase ("DISCORD") ? "Discord.exe" : s.label.containsIgnoreCase ("SPOTIFY") ? "Spotify.exe" : "";
+        for (int b = 0; b < NumApps && exe.isNotEmpty(); ++b)   // another strip has that app already
+            if (b != a && d.apps[b].on && d.apps[b].sourceType == AppCap::SourceApps)
+                for (auto& t : d.apps[b].targets) if (t.exe.equalsIgnoreCase (exe)) exe = {};
+        return exe;
+    };
+
+    // 8. Windows' default output is the device a named APP strip captures: every app comes out of that strip
+    if (f.defaultOut.isNotEmpty() && (asio || f.defaultOut != d.a1Out) && ! routingIsCable (f.defaultOut) && f.defaultOut != d.b1Out && f.defaultOut != d.b2Out)
+        for (int a = 0; a < NumApps; ++a)
+        {
+            const auto& s = d.apps[a];
+            const bool deviceMode = s.sourceType == AppCap::SourceDevice || ! f.perAppCapture;
+            const bool named = s.label.containsIgnoreCase ("DISCORD") || s.label.containsIgnoreCase ("SPOTIFY");
+            if (! s.on || ! deviceMode || ! named || appDevice (a) != f.defaultOut) continue;
+            const bool toB1 = strips[StripApp1 + a].route[BusB1].load();
+            P p;
+            p.key = "default-into-strip"; p.strip = StripApp1 + a; p.serious = toB1;
+            p.text = "Everything on your PC plays into " + s.label;
+            p.detail = "Windows' default output is \"" + f.defaultOut + "\", the device " + s.label + " captures - so every app on Default (games, browser, "
+                       "desktop sounds) comes out of the " + s.label + " strip, not just " + s.label.toLowerCase() + "."
+                     + juce::String (toB1 ? " It's on B1 too, so your friends hear your whole PC." : "");
+            if (f.perAppCapture)
+            {
+                const auto exe = appFor (a);
+                p.fix = P::FixAppSource; p.exe = exe;
+                p.fixLabel = "Switch " + s.label + " to " + (exe.isEmpty() ? juce::String ("Everything else") : exe) + " (per-app capture, no device needed)";
+            }
+            else
+            {
+                p.fix = P::FixSoundSettings;
+                p.detail << " In Windows > Sound > Output, choose your headphones (or the device DESKTOP captures).";
+                p.fixLabel = "Open Windows Sound settings...";
+            }
+            out.push_back (p);
+        }
+
+    // 9. an APP strip that captures something but goes nowhere: you never hear it
+    if (f.appsKnown)
+        for (int a = 0; a < NumApps; ++a)
+        {
+            const auto& s = d.apps[a];
+            const bool deviceMode = s.sourceType == AppCap::SourceDevice || ! f.perAppCapture;
+            if (! s.on || ! deviceMode || strips[StripApp1 + a].mute.load()) continue;
+            bool routed = false;
+            for (int b = 0; b < NumBuses; ++b) routed = routed || strips[StripApp1 + a].route[b].load();
+            if (routed) continue;
+            const auto dev = appDevice (a);
+            juce::String who;   // an app playing into that device right now
+            for (auto& [exe, devs] : f.appDevices) if (devs.contains (dev) && ! exe.startsWithIgnoreCase ("VoxDeck")) { who = exe; break; }
+            if (who.isEmpty()) continue;
+            P p;
+            p.key = "strip-silent"; p.strip = StripApp1 + a; p.serious = false;
+            p.text = s.label + " goes nowhere: you don't hear " + who;
+            p.detail = who + " plays into \"" + dev + "\", which " + s.label + " captures - but " + s.label + " isn't sent to A1 or anywhere else, "
+                       "so you never hear it. Turn A1 on for " + s.label + " (what you hear).";
+            p.fix = P::FixStripA1On;
+            p.fixLabel = "Turn A1 on for " + s.label;
+            out.push_back (p);
+        }
+
+    // 11. a stereo mic with the voice on one side only: Discord hears you in one ear
+    if (devices.micChannels == 2)
+    {
+        const int side = micOneSided();
+        if (side == 0 || side == 1)
+        {
+            P p;
+            p.key = "mic-one-side"; p.fix = P::FixMicMono; p.micSide = side; p.serious = true;
+            p.text = juce::String ("Your mic is only in the ") + (side == 0 ? "left" : "right") + " ear: make it mono";
+            p.detail = juce::String ("MIC is set to stereo (two inputs), but only the ") + (side == 0 ? "first" : "second")
+                     + " input has your voice - so Discord and everyone else hear you in one ear. Most mics are mono: use Mono for that input.";
+            p.fixLabel = juce::String ("Make the mic mono (") + (side == 0 ? "first" : "second") + " input, both ears)";
+            out.push_back (p);
+        }
+    }
+
+    // 10. Voicemeeter runs too: both pick up the same virtual devices and both play to your headphones
+    if (! f.voicemeeter.isEmpty())
+    {
+        P p;
+        p.key = "voicemeeter"; p.serious = false;
+        p.text = "Voicemeeter is running too: you may hear things twice";
+        p.detail = "Voicemeeter (" + f.voicemeeter.joinIntoString (", ") + ") is open alongside VoxDeck. Both pick up the same virtual devices and both "
+                   "play to your headphones, so sounds can double or echo, and Voicemeeter can hold your audio interface. VoxDeck replaces "
+                   "Voicemeeter: close it (system tray > Voicemeeter > Exit) and turn off its \"start with Windows\". If you use it on purpose, "
+                   "make sure only one of them plays each app to your headphones.";
+        out.push_back (p);   // no fixLabel: VoxDeck doesn't close other programs
+    }
+
     std::stable_partition (out.begin(), out.end(), [] (const P& p) { return p.serious; });   // red ones first
     return out;
 }
@@ -400,6 +504,14 @@ bool Engine::applyRoutingFix (const RoutingProblem& p, bool& needsApply)
         case P::FixMicB1On:
             if (p.strip < 0 || p.strip >= NumStrips) return false;
             strips[p.strip].route[BusB1] = p.fix == P::FixMicB1On;
+            break;
+        case P::FixMicMono:
+            if (p.micSide != 0 && p.micSide != 1) return false;
+            setMicMono (p.micSide);   // live: both inputs are open in stereo
+            return true;              // setMicMono marks the session dirty
+        case P::FixStripA1On:
+            if (p.strip < 0 || p.strip >= NumStrips) return false;
+            strips[p.strip].route[BusA1] = true;
             break;
         case P::FixAppSource:
         {

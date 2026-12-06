@@ -470,6 +470,8 @@ public:
 
     void initialise (const juce::String& cmd) override
     {
+        // VoxDeck.exe --quit with no VoxDeck running (a running one got it through anotherInstanceStarted): nothing to do
+        if (cmd.contains ("--quit")) { quit(); return; }
         if (cmd.contains ("--scan-plugin"))
         {
             // child process of the plugin scanner: describe one file, write the result, exit (a crash only ends this process)
@@ -1095,6 +1097,7 @@ public:
         }
         const bool minimized = cmd.contains ("--minimized");
         Guide::openWizardOnStart = cmd.contains ("--setup-wizard");   // the installer runs this; MainComponent's constructor opens it
+        if (cmd.contains ("--fix-setup")) runFixWhenReady();          // the fixer exe: fix the setup once the window is up
         if (! minimized && introEnabled())
         {
             splash = std::make_unique<Splash>();
@@ -1203,8 +1206,24 @@ public:
     void systemRequestedQuit() override { quit(); }
     void anotherInstanceStarted (const juce::String& cmd) override
     {
+        // VoxDeck.exe --quit (the "VoxDeck Fixer" exe, tools/fixer): save everything and quit, like the tray's Quit
+        if (cmd.contains ("--quit")) { systemRequestedQuit(); return; }
         showWindow();
         if (cmd.contains ("--setup-wizard")) if (auto* mc = main()) Guide::openWizard (*mc);   // installer finished while VoxDeck was already running
+        if (cmd.contains ("--fix-setup")) runFixWhenReady();
+    }
+
+    // --fix-setup: Menu > Fix my setup automatically, without asking (the fixer exe already did), once the main window
+    // is up (session loaded, devices open) and the splash has gone
+    void runFixWhenReady (int tries = 0)
+    {
+        if ((main() == nullptr || splash != nullptr || ! window->isVisible()) && tries < 120)
+        {
+            juce::Timer::callAfterDelay (250, [this, tries] { runFixWhenReady (tries + 1); });
+            return;
+        }
+        showWindow();
+        juce::Timer::callAfterDelay (600, [this] { if (auto* mc = main()) mc->runAutoFix (false); });
     }
 
     bool showWhenReady = false;

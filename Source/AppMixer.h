@@ -18,7 +18,8 @@ namespace AppCap
     {
         Target target;            // exe + full path: Discord and Picklecord are different rows
         juce::String exe, path;
-        juce::StringArray devices;   // playback devices its sessions are on
+        juce::StringArray devices;   // playback devices its sessions are on (idle ones too)
+        juce::StringArray activeDevices;   // ...where a stream is running right now
         std::vector<unsigned long> pids;
         float volume = 1.0f;      // Windows session volume, 0..1
         bool muted = false;

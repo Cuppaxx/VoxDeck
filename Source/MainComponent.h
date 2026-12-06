@@ -96,6 +96,8 @@ public:
 private:
     void showSourceMenu();
     void showVoiceMenu();
+    void showChannelMenu();       // MIC only: the MONO / ST / L+R key
+    void refreshChannelKey();
     Engine& engine; int idx;
     DevicesChanged devicesChanged;
     juce::Label title;
@@ -103,6 +105,8 @@ private:
     MeterComp meter;
     juce::Slider fader;
     juce::TextButton mute { "MUTE" }, fx { "FX" }, voice { "VOICE" };
+    juce::TextButton chan { "MONO" };   // MIC only, next to MUTE: mono / stereo / summed; lights red when only one side has signal
+    int chanShown = -99;                // micChannels * 10 + micOneSided() last drawn (tick() only refreshes on a change)
     // MIC only: YOU IN HEADPHONES level (the A1 copy of your voice): a small bar that fills from 0 dB, drawn here
     struct HearBar : juce::Slider { void paint (juce::Graphics&) override; } hear;
     std::unique_ptr<QuickFxLight> quickLight;   // MIC only: lit while any QUICK FX is on
@@ -475,6 +479,9 @@ public:
     void openLatencyMeter();
     void openAccessibility();             // main menu > Accessibility... (hear A1 / A2 in one ear)
     void openDiagnostics();               // main menu > Bug report / diagnostics... (everything, for support)
+    // main menu > Fix my setup automatically... (Engine::autoFixSetup): asks first unless `ask` is false (--fix-setup,
+    // the fixer exe asked already), backs up the session (session.before-fix-<date>.xml), fixes, shows what changed
+    void runAutoFix (bool ask = true);
     std::unique_ptr<juce::DocumentWindow> toolWin;
     juce::Image renderSoundSettings();   // snapshots
     juce::Image renderAbout (double birdTime, int tab);
