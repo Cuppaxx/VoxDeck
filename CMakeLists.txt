@@ -250,3 +250,34 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/fixer/fixer.cpp")
         voxdeck_add_fixer(${VOXDECK_EXTRA_FIXER_TARGET} "${VOXDECK_EXTRA_FIXER}" "${VOXDECK_EXTRA_FIXER}")
     endif()
 endif()
+
+# "VoxDeck Audio Doctor": double-click to see the Windows audio defaults VoxDeck can't see (default playback + the
+# separate communication default, default microphone, what every program plays on, and whether VB-CABLE / Voicemeeter /
+# VoxDeck are present), write a plain-English report to the Desktop + clipboard, and - only if asked, one step at a
+# time - set the Windows default output/mic back to a REAL device (never a virtual cable) via IPolicyConfig.
+# --dryrun = change nothing (prints "WOULD set ..."); --report-only = just write the report. Output:
+# build\doctor\VoxDeck Audio Doctor.exe; -DVOXDECK_EXTRA_DOCTOR="<Name>" also builds a renamed copy. Guarded the same
+# way as the fixer: the source zip the installer ships has no tools\ folder.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/doctor/doctor.cpp")
+    set(VOXDECK_DOCTOR_RC "${CMAKE_CURRENT_BINARY_DIR}/doctor/doctor_icon.rc")
+    file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/installer/VoxDeck.ico" VOXDECK_DOCTOR_ICO)
+    file(CONFIGURE OUTPUT "${VOXDECK_DOCTOR_RC}" CONTENT "1 ICON \"${VOXDECK_DOCTOR_ICO}\"\n")   # rewritten only when it changes
+    function(voxdeck_add_doctor target display_name output_name)
+        add_executable(${target} WIN32 tools/doctor/doctor.cpp tools/doctor/doctor.manifest "${VOXDECK_DOCTOR_RC}")
+        target_compile_definitions(${target} PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+            "DOCTOR_NAME=\"${display_name}\"")
+        target_link_libraries(${target} PRIVATE ole32 oleaut32 user32 shell32 advapi32 version)
+        set_target_properties(${target} PROPERTIES
+            OUTPUT_NAME "${output_name}"
+            MSVC_RUNTIME_LIBRARY "MultiThreaded"   # /MT: one exe, nothing to install
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/doctor")
+        if(MSVC)
+            target_compile_options(${target} PRIVATE /W4 /O1)
+        endif()
+    endfunction()
+    voxdeck_add_doctor(VoxDeckAudioDoctor "VoxDeck Audio Doctor" "VoxDeck Audio Doctor")
+    if(VOXDECK_EXTRA_DOCTOR)
+        string(MAKE_C_IDENTIFIER "${VOXDECK_EXTRA_DOCTOR}" VOXDECK_EXTRA_DOCTOR_TARGET)
+        voxdeck_add_doctor(${VOXDECK_EXTRA_DOCTOR_TARGET} "${VOXDECK_EXTRA_DOCTOR}" "${VOXDECK_EXTRA_DOCTOR}")
+    endif()
+endif()
