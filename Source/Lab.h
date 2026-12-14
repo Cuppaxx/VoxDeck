@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "VxCarriers.h"
+#include "MidiMelody.h"
 #include <atomic>
 #include <memory>
 
@@ -113,6 +114,8 @@ public:
 
     // Render the region with current settings and write a WAV. Returns the file or {} on failure.
     juce::File renderToWav (const juce::File& folder, juce::String& err, const juce::String& fileBase = {}, int format = 1);   // Playlist::RecFormat
+    // Bounce the whole melody offline (the clip played through the tune, each note repitched) to a WAV.
+    juce::File renderMelodyToWav (const Melody&, const juce::File& folder, juce::String& err, juce::String fileBase = {}, int format = 1);
 
 private:
     struct Ring

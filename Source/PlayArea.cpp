@@ -279,6 +279,70 @@ private:
 };
 
 //==============================================================================
+// Drives lab.noteOn / noteOff on a dedicated high-resolution timer thread (off the message thread; the Lab's
+// note calls only set atomics, so that's safe). Each tick fires any note whose start has passed and releases any
+// whose end has passed. The melody has its own length; LOOP MEL restarts it from the top.
+class PlayAreaComp::MelodyPlayer : public HighResolutionTimer
+{
+public:
+    explicit MelodyPlayer (Lab& l) : lab (l) {}
+    ~MelodyPlayer() override { stop(); }
+
+    void start (const Melody& m, bool loop)
+    {
+        stop();                       // stopTimer() blocks for any pending callback, so no race on melody
+        melody = m;
+        looping = loop;
+        if (melody.notes.empty()) return;
+        state.assign (melody.notes.size(), 0);
+        startMs = Time::getMillisecondCounterHiRes();
+        running = true;
+        startTimer (5);
+    }
+
+    void stop()
+    {
+        stopTimer();
+        releaseAll();
+        running = false;
+    }
+
+    void setLoop (bool l) { looping = l; }
+    bool isRunning() const { return running.load(); }
+
+    void hiResTimerCallback() override
+    {
+        const double t = (Time::getMillisecondCounterHiRes() - startMs) / 1000.0;
+        const int n = (int) melody.notes.size();
+        for (int i = 0; i < n; ++i)
+        {
+            const auto& mn = melody.notes[(size_t) i];
+            const bool on = t >= mn.startSec && t < mn.startSec + mn.lenSec;
+            if (on && ! state[(size_t) i])      { lab.noteOn  (mn.note - 60); state[(size_t) i] = 1; }
+            else if (! on && state[(size_t) i]) { lab.noteOff (mn.note - 60); state[(size_t) i] = 0; }
+        }
+        if (t >= melody.lengthSec + 0.03)
+        {
+            if (looping.load()) { startMs = Time::getMillisecondCounterHiRes(); for (auto& s : state) s = 0; }
+            else { stopTimer(); running = false; }   // all notes already released above
+        }
+    }
+
+private:
+    void releaseAll()
+    {
+        for (int i = 0; i < (int) state.size(); ++i)
+            if (state[(size_t) i]) { lab.noteOff (melody.notes[(size_t) i].note - 60); state[(size_t) i] = 0; }
+    }
+
+    Lab& lab;
+    Melody melody;
+    std::vector<char> state;         // per-note: currently sounding? (timer thread only)
+    double startMs = 0.0;
+    std::atomic<bool> looping { false }, running { false };
+};
+
+//==============================================================================
 PlayAreaComp::PlayAreaComp (Engine& e) : engine (e), lab (e.lab)
 {
     title.setText ("PLAY AREA", dontSendNotification);
@@ -388,6 +452,30 @@ PlayAreaComp::PlayAreaComp (Engine& e) : engine (e), lab (e.lab)
     knobs.add (new Knob ("STUTTER", 0, 1, 0, [&p] (float v) { p.stutter = v; }, pct));
     for (auto* k : knobs) addAndMakeVisible (k);
 
+    // MIDI melody: drop or pick a .mid, then play the loaded clip through that tune
+    melodyPlayer = std::make_unique<MelodyPlayer> (lab);
+    melodyBtn.setTooltip ("Pick a MIDI file (.mid) - the loaded clip then plays through that melody, each note repitched. You can also just drop a .mid onto the Play Area.");
+    melodyBtn.onClick = [this]
+    {
+        chooser = std::make_unique<FileChooser> ("Pick a MIDI melody", File::getSpecialLocation (File::userHomeDirectory).getChildFile ("Downloads"), "*.mid;*.midi");
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                              [this] (const FileChooser& c) { if (c.getResult().existsAsFile()) loadMelody (c.getResult()); });
+    };
+    melPlayBtn.setTooltip ("Load a clip, drop a MIDI, then play the clip through that melody");
+    melPlayBtn.onClick = [this] { toggleMelody(); };
+    melLoopBtn.setClickingTogglesState (true);
+    melLoopBtn.setColour (TextButton::buttonOnColourId, Theme::accent2);
+    melLoopBtn.setTooltip ("Loop the melody: restart it from the top when it reaches the end");
+    melLoopBtn.onClick = [this] { if (melodyPlayer) melodyPlayer->setLoop (melLoopBtn.getToggleState()); };
+    melSaveBtn.setColour (TextButton::buttonColourId, Theme::accent.darker (0.45f));
+    melSaveBtn.setTooltip ("Bounce the whole melody (the clip played through the tune, with all FX) to a WAV and add it to the soundboard");
+    melSaveBtn.onClick = [this] { saveMelodyAsPad(); };
+    melNameLabel.setFont (paFont (12.0f));
+    melNameLabel.setColour (Label::textColourId, Theme::dim);
+    melNameLabel.setMinimumHorizontalScale (0.6f);
+    melNameLabel.setText ("drop a .mid to play this clip as a melody", dontSendNotification);
+    for (auto* c : { (Component*) &melodyBtn, (Component*) &melPlayBtn, (Component*) &melLoopBtn, (Component*) &melSaveBtn, (Component*) &melNameLabel }) addAndMakeVisible (c);
+
     wave = std::make_unique<WaveView> (lab);
     addAndMakeVisible (*wave);
     addAndMakeVisible (statusLabel);   // overlays the waveform's top-left corner
@@ -409,6 +497,7 @@ PlayAreaComp::PlayAreaComp (Engine& e) : engine (e), lab (e.lab)
 PlayAreaComp::~PlayAreaComp()
 {
     stopTimer();
+    if (melodyPlayer) melodyPlayer->stop();
     engine.hotkeys.suspended = false;
 }
 
@@ -423,6 +512,7 @@ void PlayAreaComp::sampleChanged()
     auto s = lab.getSample();
     nameLabel.setText (s ? s->name + "   (" + String (s->buf.getNumSamples() / s->sourceRate, 1) + " s)" : String ("nothing loaded"), dontSendNotification);
     wave->rebuild();
+    updateMelodyUi();   // the melody play button enables once both a clip and a melody are loaded
 }
 
 void PlayAreaComp::loadFile (const File& f)
@@ -435,7 +525,75 @@ void PlayAreaComp::loadFile (const File& f)
 
 void PlayAreaComp::filesDropped (const StringArray& files, int, int)
 {
-    if (! files.isEmpty()) loadFile (File (files[0]));
+    if (files.isEmpty()) return;
+    const File f (files[0]);
+    const String ext = f.getFileExtension().toLowerCase();
+    if (ext == ".mid" || ext == ".midi") { loadMelody (f); return; }   // a melody, not a new clip
+    loadFile (f);
+}
+
+void PlayAreaComp::loadMelody (const File& f)
+{
+    Melody m;
+    if (! m.load (f)) { setStatus ("Couldn't read MIDI notes from " + f.getFileName(), true); return; }
+    if (melodyPlayer) melodyPlayer->stop();
+    melody = m;
+    melNameLabel.setText (melody.name + "  (" + String ((int) melody.notes.size()) + " notes, " + String (melody.lengthSec, 1) + " s)", dontSendNotification);
+    if (lab.getSample() == nullptr)
+    {
+        setStatus ("Melody loaded: " + melody.name + " - load a clip, then press the melody play button");
+        updateMelodyUi();
+    }
+    else
+    {
+        updateMelodyUi();
+        toggleMelody();   // a clip is ready: start playing it through the tune at once
+    }
+}
+
+void PlayAreaComp::toggleMelody()
+{
+    if (melodyPlayer == nullptr) return;
+    if (melodyPlayer->isRunning()) { melodyPlayer->stop(); setStatus ("Melody stopped"); }
+    else
+    {
+        if (lab.getSample() == nullptr) { setStatus ("Load a clip first, then play the melody", true); return; }
+        if (melody.notes.empty())       { setStatus ("Drop a MIDI file first (.mid / .midi)", true); return; }
+        melodyPlayer->start (melody, melLoopBtn.getToggleState());
+        setStatus ("Playing \"" + melody.name + "\" (" + String ((int) melody.notes.size()) + " notes) through this clip");
+    }
+    updateMelodyUi();
+}
+
+void PlayAreaComp::saveMelodyAsPad()
+{
+    if (lab.getSample() == nullptr) { setStatus ("Load a clip first", true); return; }
+    if (melody.notes.empty())       { setStatus ("Drop a MIDI file first (.mid / .midi)", true); return; }
+    String err;
+    const String base = (melody.name.isNotEmpty() ? melody.name : String ("melody")) + " (melody) " + Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
+    auto f = lab.renderMelodyToWav (melody, Playlist::recordingsFolder(), err, base, engine.recorder.format.load());
+    if (f == File()) { setStatus (err, true); return; }
+    Pad pad;
+    pad.name = f.getFileNameWithoutExtension();
+    pad.file = f;
+    pad.group = "Lab";
+    pad.colour = Colour (0xff805ad5);
+    engine.soundboard.addPad (pad);
+    if (onPadAdded) onPadAdded();
+    setStatus ("Bounced melody \"" + pad.name + "\" to the soundboard (group Lab) and Recordings");
+    if (onRecordingSaved) onRecordingSaved (f);
+}
+
+void PlayAreaComp::updateMelodyUi()
+{
+    const bool haveMelody = ! melody.notes.empty();
+    const bool haveClip   = lab.getSample() != nullptr;
+    const bool running    = melodyPlayer != nullptr && melodyPlayer->isRunning();
+    melPlayBtn.setEnabled (haveMelody && haveClip);
+    melSaveBtn.setEnabled (haveMelody && haveClip);
+    melPlayBtn.setButtonText (running ? String::fromUTF8 ("\xe2\x96\xa0") : String::fromUTF8 ("\xe2\x96\xb6"));
+    melPlayBtn.setColour (TextButton::buttonColourId, running ? Theme::danger : Theme::good.darker (0.55f));
+    lastMelodyRunning = running;
 }
 
 void PlayAreaComp::refreshFromParams()
@@ -642,6 +800,7 @@ void PlayAreaComp::visibilityChanged()
     {
         for (auto& k : kTyping)
             if (keyHeld[k.semi - kLowSemi]) { keyHeld[k.semi - kLowSemi] = false; lab.noteOff (k.semi); }
+        if (melodyPlayer) melodyPlayer->stop();   // stop the melody + release its notes when the panel hides
         engine.hotkeys.suspended = false;
     }
 }
@@ -658,6 +817,7 @@ void PlayAreaComp::timerCallback()
     }
     if (getTimerInterval() != 10) startTimer (10);
     pollTypingKeyboard();
+    if (melodyPlayer != nullptr && melodyPlayer->isRunning() != lastMelodyRunning) updateMelodyUi();   // reflect auto-stop at the end
     if (++tick % 3 != 0) return;
 
     std::vector<float> heads;
@@ -711,6 +871,22 @@ void PlayAreaComp::resized()
     }
 
     r.removeFromTop (6);
+
+    // MIDI-melody row: MELODY | play/stop | loop | melody-name | MELODY -> PAD
+    {
+        auto mel = r.removeFromTop (26);
+        melodyBtn.setBounds (mel.removeFromLeft (tight ? 72 : 90));
+        mel.removeFromLeft (4);
+        melPlayBtn.setBounds (mel.removeFromLeft (40));
+        mel.removeFromLeft (4);
+        melLoopBtn.setBounds (mel.removeFromLeft (tight ? 56 : 74));
+        mel.removeFromLeft (8);
+        melSaveBtn.setButtonText (tight ? String::fromUTF8 ("MEL \xe2\x86\x92 PAD") : String::fromUTF8 ("MELODY \xe2\x86\x92 PAD"));
+        melSaveBtn.setBounds (mel.removeFromRight (tight ? 100 : 136));
+        mel.removeFromRight (8);
+        melNameLabel.setBounds (mel);
+        r.removeFromTop (6);
+    }
 
     // knobs + piano. A short drawer (the usual case with the mixer and playlist showing) puts them side by side,
     // so the waveform keeps real room; a tall one stacks them full width.

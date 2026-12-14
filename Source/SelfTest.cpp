@@ -1797,6 +1797,99 @@ static int runMicMonoTest (const File& logFile, const std::function<void (Engine
     return fails == 0 ? 0 : 1;
 }
 
+// VoxDeck.exe --selftest midi-melody <log>
+// The MIDI-melody feature. Writes a tiny type-1 .mid (120 BPM, 480 tpqn, 3 notes) next to the log, reads it back
+// with Melody::load and checks the note count, pitches and tick->second timing; then bounces it offline through a
+// loaded clip with Lab::renderMelodyToWav and checks the WAV is non-silent and about the right length. No audio device.
+static int runMidiMelodyTest (const File& logFile)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    auto approx = [] (double a, double b, double tol) { return std::abs (a - b) < tol; };
+
+    const int tpqn = 480;
+    const double secPerBeat = 0.5;   // 120 BPM
+    auto midiFile = logFile.getSiblingFile ("melody-test.mid");
+    {
+        MidiMessageSequence track;
+        track.addEvent (MidiMessage::tempoMetaEvent (500000));   // 120 BPM = 500000 us / quarter
+        auto addNote = [&] (int note, double startBeat, double lenBeats, float vel)
+        {
+            track.addEvent (MidiMessage::noteOn  (1, note, vel).withTimeStamp (startBeat * tpqn));
+            track.addEvent (MidiMessage::noteOff (1, note).withTimeStamp ((startBeat + lenBeats) * tpqn));
+        };
+        addNote (60, 0.0, 1.0, 0.8f);   // C4 at beat 0, 1 beat
+        addNote (64, 1.0, 1.0, 0.8f);   // E4 at beat 1, 1 beat
+        addNote (67, 2.0, 2.0, 0.8f);   // G4 at beat 2, 2 beats
+        track.updateMatchedPairs();
+        MidiFile mf;
+        mf.setTicksPerQuarterNote (tpqn);
+        mf.addTrack (track);
+        midiFile.deleteFile();
+        FileOutputStream os (midiFile);
+        if (! os.openedOk()) { out ("could not write the test MIDI file"); return 1; }
+        mf.writeTo (os);
+    }
+
+    out ("Parser (120 BPM: 1 beat = 0.5 s)");
+    Melody mel;
+    check (mel.load (midiFile), "Melody::load reads the file");
+    check (mel.notes.size() == 3, "3 notes parsed (" + String ((int) mel.notes.size()) + ")");
+    if (mel.notes.size() == 3)
+    {
+        check (mel.notes[0].note == 60 && mel.notes[1].note == 64 && mel.notes[2].note == 67, "pitches 60, 64, 67 in time order");
+        check (approx (mel.notes[0].startSec, 0.0, 0.005), "note 1 starts at 0.0 s (" + String (mel.notes[0].startSec, 3) + ")");
+        check (approx (mel.notes[1].startSec, secPerBeat, 0.005), "note 2 starts at 0.5 s (" + String (mel.notes[1].startSec, 3) + ")");
+        check (approx (mel.notes[2].startSec, 2.0 * secPerBeat, 0.005), "note 3 starts at 1.0 s (" + String (mel.notes[2].startSec, 3) + ")");
+        check (approx (mel.notes[0].lenSec, secPerBeat, 0.005), "note 1 is 0.5 s long (" + String (mel.notes[0].lenSec, 3) + ")");
+        check (approx (mel.notes[2].lenSec, 2.0 * secPerBeat, 0.005), "note 3 is 1.0 s long (" + String (mel.notes[2].lenSec, 3) + ")");
+    }
+    check (approx (mel.lengthSec, 4.0 * secPerBeat, 0.01), "melody length is 2.0 s (" + String (mel.lengthSec, 3) + ")");
+
+    out ("Offline bounce (Lab::renderMelodyToWav)");
+    {
+        Lab lab;
+        lab.prepare (48000.0, 512);
+        auto clip = std::make_shared<LabSample>();
+        clip->sourceRate = 48000.0;
+        clip->buf.setSize (2, 24000);   // 0.5 s of a 220 Hz tone
+        for (int i = 0; i < 24000; ++i)
+        {
+            const float v = 0.4f * (float) std::sin (MathConstants<double>::twoPi * 220.0 * i / 48000.0);
+            clip->buf.setSample (0, i, v); clip->buf.setSample (1, i, v);
+        }
+        clip->name = "tone";
+        lab.setSample (clip);
+
+        auto dir = logFile.getParentDirectory().getChildFile ("melody-bounce");
+        dir.createDirectory();
+        String err;
+        auto wav = lab.renderMelodyToWav (mel, dir, err, "melody-bounce-test", Playlist::RecWav16);
+        check (wav != File() && wav.existsAsFile(), "a WAV was written (" + (wav == File() ? err : wav.getFileName()) + ")");
+        if (wav.existsAsFile())
+        {
+            AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<AudioFormatReader> r (fm.createReaderFor (wav));
+            check (r != nullptr, "the WAV reads back");
+            if (r != nullptr)
+            {
+                const double secs = r->lengthInSamples / r->sampleRate;
+                check (secs > 1.0 && secs < 4.5, "about the right length (melody 2 s): " + String (secs, 2) + " s");
+                const int toRead = (int) jmin (r->lengthInSamples, (juce::int64) 480000);
+                AudioBuffer<float> b ((int) r->numChannels, toRead);
+                r->read (&b, 0, toRead, 0, true, true);
+                check (b.getMagnitude (0, toRead) > 0.01f, "the bounce is not silent (peak " + String (b.getMagnitude (0, toRead), 3) + ")");
+            }
+        }
+        dir.deleteRecursively();
+    }
+    midiFile.deleteFile();
+    out (fails == 0 ? "MIDI MELODY: ALL OK" : "MIDI MELODY: FAIL (" + String (fails) + ")");
+    return fails == 0 ? 0 : 1;
+}
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "rack-drop") return runRackDropTest (logFile);
@@ -1823,6 +1916,7 @@ int runSelfTest (const String& flpPath, const File& logFile)
     if (flpPath == "flp-parse") return runFlpParseTest (logFile);   // FL project reading only (FL 21/25/26 streams), no plugins loaded
     if (flpPath == "wizard-apps") return runWizardAppsTest (logFile);   // setup wizard: APP strips for a PC without Voicemeeter
     if (flpPath == "bug-report") return runBugReportTest (logFile);   // Menu > Bug report / diagnostics
+    if (flpPath == "midi-melody") return runMidiMelodyTest (logFile);   // Play Area: drop a .mid, play the clip through the tune, bounce to a pad
     if (flpPath == "auto-fix") return runAutoFixTest (logFile);        // Menu > Fix my setup automatically (Engine::autoFixSetup)
     if (flpPath == "mic-mono") return runMicMonoTest (logFile, [] (Engine& e) { e.prepareAll (48000.0, 480); });   // ONE-SIDED MIC: detection, setMicMono, the saved mode
     StringArray log;

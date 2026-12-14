@@ -163,6 +163,7 @@ The **PLAY AREA** tab (next to SOUNDBOARD) works like dropping a sample into an 
   - TAPE STOP slows everything down to a halt, like a record being stopped.
   - **TYPING KEYBOARD** plays the sound pitched across your keyboard, the same layout as FL: `Z S X D C V G B H N J M` is the low octave, `Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P` the high one, and `Q` is the original pitch. You can also click the piano. Pad hotkeys pause while this is on and VoxDeck is the focused window.
   - Notes stop when you let go, like FL. Turn on FULL LENGTH to make every note play to the end.
+- **Play it as a melody:** drop a MIDI file (.mid / .midi) onto the panel, or click **MELODY** to pick one, and the loaded clip plays through that tune, each note repitched. The ▶/■ button plays or stops it, **LOOP MEL** repeats it, and **MELODY → PAD** bounces the whole melody (clip + all FX) to a WAV on the soundboard.
 - **Mess it up:**
   - Knobs: Pitch, Speed (tape-style), Volume, Drive, Crush, Filter (left = low-pass, right = high-pass), Echo, Reverb, Wobble, Robot, Stutter. Double-click a knob to reset it.
   - Presets: CHIPMUNK, DEMON, EARRAPE, UNDERWATER, ROBOT, STUTTER, SLOW-MO, RESET FX.

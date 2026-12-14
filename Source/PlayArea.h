@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "Engine.h"
+#include "MidiMelody.h"
 
 // FL-style "Play Area": load a sound (or grab what the mic / desktop just heard),
 // mangle it live (pitch, reverse, stutter, crush...), play it on your keyboard like a piano,
@@ -43,6 +44,7 @@ public:
 private:
     class WaveView;
     class Piano;
+    class MelodyPlayer;
     struct Knob;
 
     void timerCallback() override;
@@ -53,6 +55,12 @@ private:
     void toggleRecord (Lab::Source);
     void grab (Lab::Source);
     void saveAsPad();
+
+    // MIDI-melody: play the loaded clip through a dropped tune, each note repitched
+    void loadMelody (const juce::File&);
+    void toggleMelody();
+    void saveMelodyAsPad();
+    void updateMelodyUi();
 
     Engine& engine;
     Lab& lab;
@@ -76,6 +84,14 @@ private:
     std::unique_ptr<WaveView> wave;
     std::unique_ptr<Piano> piano;
     std::unique_ptr<juce::FileChooser> chooser;
+
+    // MIDI-melody row
+    juce::TextButton melodyBtn { "MELODY" }, melPlayBtn { juce::CharPointer_UTF8 ("\xe2\x96\xb6") },
+                     melLoopBtn { "LOOP MEL" }, melSaveBtn { "MELODY \xe2\x86\x92 PAD" };
+    juce::Label melNameLabel;
+    std::unique_ptr<MelodyPlayer> melodyPlayer;
+    Melody melody;
+    bool lastMelodyRunning = false;
 
     bool keyHeld[40] {};
     int tick = 0;

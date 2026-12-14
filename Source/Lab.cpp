@@ -451,3 +451,80 @@ juce::File Lab::renderToWav (const juce::File& folder, juce::String& err, const 
     w->writeFromAudioSampleBuffer (tmp.buf, 0, tmp.buf.getNumSamples());
     return file;
 }
+
+juce::File Lab::renderMelodyToWav (const Melody& mel, const juce::File& folder, juce::String& err, juce::String fileBase, int format)
+{
+    auto s = getSample();
+    if (s == nullptr) { err = "Nothing loaded"; return {}; }
+    if (mel.notes.empty()) { err = "No melody notes"; return {}; }
+
+    // Same param snapshot the live "save as pad" render uses.
+    LabParams p;
+    p.pitch = params.pitch.load(); p.speed = params.speed.load(); p.volumeDb = params.volumeDb.load();
+    p.drive = params.drive.load(); p.crush = params.crush.load(); p.filter = params.filter.load();
+    p.echo = params.echo.load(); p.reverb = params.reverb.load(); p.wobble = params.wobble.load();
+    p.robot = params.robot.load(); p.stutter = params.stutter.load();
+    p.regionStart = params.regionStart.load(); p.regionEnd = params.regionEnd.load();
+    p.reverse = params.reverse.load(); p.loop = false; p.fullLength = true;
+
+    const double sr = rate.load();
+    const int bs = 512;
+    LabProcessor off;
+    off.prepare (sr, bs);
+
+    // Note-ons at startSec, note-offs at startSec+lenSec, each sorted by time.
+    struct Ev { double t; int semis; };
+    std::vector<Ev> ons, offs;
+    ons.reserve (mel.notes.size()); offs.reserve (mel.notes.size());
+    for (auto& mn : mel.notes)
+    {
+        ons.push_back  ({ mn.startSec,              mn.note - 60 });
+        offs.push_back ({ mn.startSec + mn.lenSec,  mn.note - 60 });
+    }
+    std::sort (ons.begin(),  ons.end(),  [] (const Ev& a, const Ev& b) { return a.t < b.t; });
+    std::sort (offs.begin(), offs.end(), [] (const Ev& a, const Ev& b) { return a.t < b.t; });
+    size_t oi = 0, fi = 0;
+
+    const double tail = 2.0;                        // let reverb / echo tails ring out
+    const double totalSec = mel.lengthSec + tail;
+    const int maxBlocks = (int) (sr * 300.0 / bs);  // hard cap: 5 minutes
+
+    std::vector<juce::AudioBuffer<float>> chunks;
+    juce::AudioBuffer<float> block (2, bs);
+    int total = 0, quietBlocks = 0;
+    for (int b = 0; b < maxBlocks; ++b)
+    {
+        const double blockEndSec = (double) (total + bs) / sr;
+        // fire everything up to the end of this block, offs before ons so a retrigger of the same note works
+        while (fi < offs.size() && offs[fi].t < blockEndSec) { off.noteOff (offs[fi].semis); ++fi; }
+        while (oi < ons.size()  && ons[oi].t  < blockEndSec) { off.noteOn  (ons[oi].semis, false); ++oi; }
+
+        block.clear();
+        off.render (s.get(), p, block, bs);
+        chunks.push_back (block);
+        total += bs;
+
+        if (oi >= ons.size() && fi >= offs.size() && blockEndSec >= totalSec)
+        {
+            if (! off.anyActive() && block.getMagnitude (0, bs) < 1.0e-4f) { if (++quietBlocks > (int) (sr * 0.3 / bs)) break; }
+            else quietBlocks = 0;
+        }
+    }
+
+    juce::AudioBuffer<float> all (2, total);
+    int pos = 0;
+    for (auto& c : chunks) { for (int ch = 0; ch < 2; ++ch) all.copyFrom (ch, pos, c, ch, 0, bs); pos += bs; }
+
+    LabSample tmp; tmp.buf = all; tmp.sourceRate = sr;
+    trimSilence (tmp);
+
+    folder.createDirectory();
+    auto name = juce::File::createLegalFileName (mel.name.isEmpty() ? juce::String ("melody") : mel.name);
+    auto file = folder.getNonexistentChildFile (fileBase.isNotEmpty() ? juce::File::createLegalFileName (fileBase) : name + " (melody)", Playlist::extensionFor (format), false);
+    std::unique_ptr<juce::OutputStream> os (file.createOutputStream());
+    if (os == nullptr) { err = "Can't write " + file.getFullPathName(); return {}; }
+    auto w = Playlist::createWriter (os, sr, Playlist::channelsWorthWriting (tmp.buf), format);
+    if (w == nullptr) { os.reset(); file.deleteFile(); err = "Couldn't create the file writer"; return {}; }
+    w->writeFromAudioSampleBuffer (tmp.buf, 0, tmp.buf.getNumSamples());
+    return file;
+}
