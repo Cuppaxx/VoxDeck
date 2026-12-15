@@ -202,7 +202,7 @@ namespace
     };
 }
 
-UpdateComp::UpdateComp (std::function<void()> bq) : beforeQuit (std::move (bq))
+UpdateComp::UpdateComp (std::function<void()> bq, bool autoInst) : beforeQuit (std::move (bq)), autoInstall (autoInst)
 {
     title.setFont (Style::font (17.0f, true));
     title.setColour (Label::textColourId, Theme::text);
@@ -280,6 +280,7 @@ void UpdateComp::showResult (const Updater::Release& r)
         notes.setText (r.notes.isNotEmpty() ? r.notes : String ("(no notes)"), false);
         notes.setVisible (true);
         updateBtn.setVisible (! Updater::isDeveloperCopy());
+        if (autoInstall && ! Updater::isDeveloperCopy()) { resized(); repaint(); startDownload(); return; }   // one-click path: go straight to downloading
     }
     resized();
     repaint();

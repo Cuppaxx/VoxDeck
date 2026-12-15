@@ -5965,12 +5965,12 @@ void MainComponent::setSkin (int s)
     toolbar.setHint (Theme::classic() ? "Classic look" : "Studio look");
 }
 
-void MainComponent::showUpdates()
+void MainComponent::showUpdates (bool autoInstall)
 {
     if (headless) return;
     DialogWindow::LaunchOptions o;
     auto sp = Component::SafePointer<MainComponent> (this);
-    o.content.setOwned (new UpdateComp ([sp] { if (sp != nullptr) sp->engine.save(); }));
+    o.content.setOwned (new UpdateComp ([sp] { if (sp != nullptr) sp->engine.save(); }, autoInstall));
     o.dialogTitle = "VoxDeck updates";
     o.dialogBackgroundColour = Theme::bg;
     o.useNativeTitleBar = false;
@@ -5993,7 +5993,12 @@ void MainComponent::startUpdateCheck()
         {
             if (sp == nullptr || ! r.ok || ! (r.version > Updater::current())) return;
             sp->updateFound = r.version.toString();
-            sp->toast ("VoxDeck " + sp->updateFound + " is out: Menu > Update to VoxDeck " + sp->updateFound, 0, 8.0);
+            // One click installs it: download, install, restart - no menu, no GitHub. (A dev copy builds instead, so just point to the menu.)
+            if (Updater::isDeveloperCopy())
+                sp->toast ("VoxDeck " + sp->updateFound + " is out: Menu > Update to VoxDeck " + sp->updateFound, 0, 8.0);
+            else
+                sp->toastAction ("VoxDeck " + sp->updateFound + " is ready - one click installs it", "INSTALL",
+                                 [sp] { if (sp != nullptr) sp->showUpdates (true); }, 1, 30.0);
         });
     });
 }
@@ -6397,9 +6402,11 @@ void MainComponent::resized()
 
 //==============================================================================
 // Toasts: one consistent pill at the bottom centre for anything that just happened (saved, imported, panic...).
-void ToastComp::show (const String& t, int k, double seconds, const String& tipId, int cat)
+void ToastComp::show (const String& t, int k, double seconds, const String& tipId, int cat,
+                      const String& actionLabel, std::function<void()> action)
 {
     text = t; kind = k; hold = seconds; id = tipId; category = cat;
+    actionText = actionLabel; onAction = std::move (action);
     shownAt = Time::getMillisecondCounterHiRes();
     setAlpha (1.0f);
     setVisible (true);
@@ -6408,7 +6415,8 @@ void ToastComp::show (const String& t, int k, double seconds, const String& tipI
     {
         auto f = Style::font (12.5f, true);
         const int links = 2 * 58 + 12;   // HIDE  TIPS
-        const int w = jmin (p->getWidth() - 40, (int) GlyphArrangement::getStringWidth (f, text) + 64 + links);
+        const int act = actionText.isNotEmpty() ? jmax (76, (int) GlyphArrangement::getStringWidth (Style::font (11.0f, true), actionText) + 26) + 8 : 0;
+        const int w = jmin (p->getWidth() - 40, (int) GlyphArrangement::getStringWidth (f, text) + 64 + links + act);
         setBounds (Rectangle<int> (w, 34).withCentre ({ p->getWidth() / 2, p->getHeight() - 42 }));
     }
     if (Animator::get().enabled) Animator::get().fadeIn (*this, 140);
@@ -6440,6 +6448,12 @@ void ToastComp::paint (Graphics& g)
     tipsRect = lr.removeFromRight (58);
     lr.removeFromRight (4);
     hideRect = id.isNotEmpty() ? lr.removeFromRight (58) : Rectangle<int>();
+    actionRect = Rectangle<int>();
+    if (actionText.isNotEmpty())
+    {
+        lr.removeFromRight (6);
+        actionRect = lr.removeFromRight (jmax (70, (int) GlyphArrangement::getStringWidth (Style::font (11.0f, true), actionText) + 24));
+    }
     const auto mouse = getMouseXYRelative();
     auto link = [&] (Rectangle<int> b, const String& t)
     {
@@ -6453,15 +6467,32 @@ void ToastComp::paint (Graphics& g)
     };
     link (hideRect, "HIDE THIS");
     link (tipsRect, "TIPS...");
+    if (! actionRect.isEmpty())   // the bright action button (e.g. INSTALL)
+    {
+        const bool hot = actionRect.contains (mouse) && isMouseOver (true);
+        const auto ac = kind == 1 ? Theme::good : Theme::accent;
+        g.setColour (ac.withAlpha (hot ? 1.0f : 0.85f));
+        g.fillRoundedRectangle (actionRect.toFloat(), 4.0f);
+        g.setColour (Theme::ink);
+        g.setFont (Style::font (11.0f, true));
+        g.drawText (actionText, actionRect, Justification::centred);
+    }
+    const int rightEdge = ! actionRect.isEmpty() ? actionRect.getX()
+                        : ! hideRect.isEmpty()   ? hideRect.getX()
+                        :                          tipsRect.getX();
     g.setColour (Theme::text);
     g.setFont (Style::font (12.5f, true));
-    g.drawText (text, r.withTrimmedLeft (32.0f).withRight ((float) (hideRect.isEmpty() ? tipsRect.getX() : hideRect.getX()) - 8.0f), Justification::centredLeft, true);
+    g.drawText (text, r.withTrimmedLeft (32.0f).withRight ((float) rightEdge - 8.0f), Justification::centredLeft, true);
 }
 
-void ToastComp::mouseDown (const MouseEvent& e)
+void ToastComp::mouseDown (const MouseEvent& e) { clickAt (e.getPosition()); }
+
+bool ToastComp::clickAt (Point<int> p)
 {
-    if (hideRect.contains (e.getPosition())) { Tips::get().dismiss (id); setVisible (false); }
-    else if (tipsRect.contains (e.getPosition())) { setVisible (false); if (onOpenTips) onOpenTips (category); }
+    if (! actionRect.isEmpty() && actionRect.contains (p)) { setVisible (false); if (onAction) onAction(); return true; }
+    if (hideRect.contains (p)) { Tips::get().dismiss (id); setVisible (false); return true; }
+    if (tipsRect.contains (p)) { setVisible (false); if (onOpenTips) onOpenTips (category); return true; }
+    return false;
 }
 
 //==============================================================================
@@ -6784,6 +6815,12 @@ void MainComponent::toast (const String& text, int kind, double seconds, bool es
     if (! essential && ! Tips::get().allowed (Tips::Toasts)) return;
     if (headless) { headlessLog.add ("toast: " + text); }
     toastComp.show (text, kind, seconds, {}, Tips::Toasts);
+}
+
+void MainComponent::toastAction (const String& text, const String& actionLabel, std::function<void()> action, int kind, double seconds)
+{
+    if (headless) { headlessLog.add ("toast: " + text + " [" + actionLabel + "]"); return; }
+    toastComp.show (text, kind, seconds, {}, Tips::Toasts, actionLabel, std::move (action));   // always shown: it's an action, not a tip
 }
 
 bool MainComponent::tip (const String& id, Tips::Category cat, const String& text, int kind, double seconds)

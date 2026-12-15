@@ -1890,6 +1890,46 @@ static int runMidiMelodyTest (const File& logFile)
     return fails == 0 ? 0 : 1;
 }
 
+// The one-click update toast: a bright INSTALL button that runs the install action.
+static int runToastActionTest (const File& logFile)
+{
+    StringArray log;
+    int fails = 0;
+    auto out = [&] (const String& s) { log.add (s); logFile.replaceWithText (log.joinIntoString ("\r\n")); };
+    auto check = [&] (bool ok, const String& what) { if (! ok) ++fails; out (String (ok ? "  ok    " : "  FAIL  ") + what); };
+    auto render = [] (ToastComp& tc) { Image img (Image::ARGB, jmax (1, tc.getWidth()), jmax (1, tc.getHeight()), true); Graphics g (img); tc.paint (g); };   // populates the button rects
+
+    out ("Update toast: one-click INSTALL");
+    Component parent;
+    parent.setSize (700, 200);
+    ToastComp tc;
+    parent.addAndMakeVisible (tc);
+
+    tc.show ("Just some info", 0, 5.0);
+    render (tc);
+    check (tc.actionBounds().isEmpty(), "a plain toast has no action button");
+
+    bool fired = false;
+    tc.show ("VoxDeck 9.9.9 is ready - one click installs it", 1, 30.0, {}, Tips::Toasts, "INSTALL", [&] { fired = true; });
+    check (tc.isVisible(), "the update toast is showing");
+    render (tc);
+    auto ab = tc.actionBounds();
+    check (! ab.isEmpty(), "it has an INSTALL button");
+    check (tc.hitTest (ab.getCentreX(), ab.getCentreY()), "the button is clickable (hitTest)");
+    check (tc.clickAt (ab.getCentre()), "clicking the button is consumed");
+    check (fired, "...and runs the install action");
+    check (! tc.isVisible(), "...and the toast dismisses");
+
+    fired = false;
+    tc.show ("again", 1, 30.0, {}, Tips::Toasts, "INSTALL", [&] { fired = true; });
+    render (tc);
+    check (! tc.clickAt (Point<int> (48, tc.getHeight() / 2)), "clicking the message text isn't the button");
+    check (! fired, "...so it doesn't install by accident");
+
+    out (fails == 0 ? "TOAST ACTION: ALL OK" : "TOAST ACTION: FAIL (" + String (fails) + ")");
+    return fails == 0 ? 0 : 1;
+}
+
 int runSelfTest (const String& flpPath, const File& logFile)
 {
     if (flpPath == "rack-drop") return runRackDropTest (logFile);
@@ -1917,6 +1957,7 @@ int runSelfTest (const String& flpPath, const File& logFile)
     if (flpPath == "wizard-apps") return runWizardAppsTest (logFile);   // setup wizard: APP strips for a PC without Voicemeeter
     if (flpPath == "bug-report") return runBugReportTest (logFile);   // Menu > Bug report / diagnostics
     if (flpPath == "midi-melody") return runMidiMelodyTest (logFile);   // Play Area: drop a .mid, play the clip through the tune, bounce to a pad
+    if (flpPath == "toast-action") return runToastActionTest (logFile); // the one-click INSTALL update toast
     if (flpPath == "auto-fix") return runAutoFixTest (logFile);        // Menu > Fix my setup automatically (Engine::autoFixSetup)
     if (flpPath == "mic-mono") return runMicMonoTest (logFile, [] (Engine& e) { e.prepareAll (48000.0, 480); });   // ONE-SIDED MIC: detection, setMicMono, the saved mode
     StringArray log;

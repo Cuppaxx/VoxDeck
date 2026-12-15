@@ -392,20 +392,25 @@ class ToastComp : public juce::Component
 {
 public:
     ToastComp() { setInterceptsMouseClicks (true, false); }
-    // kind: 0 info, 1 ok, 2 warning, 3 alarm. id: the tip's own "Don't show again"; category: its TIPS link
-    void show (const juce::String& text, int kind, double seconds, const juce::String& id = {}, int category = Tips::Toasts);
+    // kind: 0 info, 1 ok, 2 warning, 3 alarm. id: the tip's own "Don't show again"; category: its TIPS link.
+    // actionLabel/action: an optional bright button on the left of the links - one click runs `action` (e.g. INSTALL).
+    void show (const juce::String& text, int kind, double seconds, const juce::String& id = {}, int category = Tips::Toasts,
+               const juce::String& actionLabel = {}, std::function<void()> action = {});
     void tick();
     void paint (juce::Graphics&) override;
-    bool hitTest (int x, int y) override { return hideRect.contains (x, y) || tipsRect.contains (x, y); }   // the rest clicks through
+    bool hitTest (int x, int y) override { return hideRect.contains (x, y) || tipsRect.contains (x, y) || actionRect.contains (x, y); }   // the rest clicks through
     void mouseDown (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    bool clickAt (juce::Point<int> p);                               // dispatch a click to hide / tips / action; true if one fired
+    juce::Rectangle<int> actionBounds() const { return actionRect; }  // for self-test (valid after a paint)
     std::function<void (int category)> onOpenTips;
 private:
-    juce::String text, id;
+    juce::String text, id, actionText;
+    std::function<void()> onAction;
     int kind = 0, category = Tips::Toasts;
     double shownAt = 0.0, hold = 2.6;
-    juce::Rectangle<int> hideRect, tipsRect;
+    juce::Rectangle<int> hideRect, tipsRect, actionRect;
 };
 
 // Keyboard shortcuts overlay (? / F1).
@@ -441,12 +446,14 @@ public:
     int frameCount = 0;   // UI frames drawn (tests)
     static inline std::function<void (const juce::String&)> loadStep;   // the intro splash shows these while we load
     void showAbout();
-    void showUpdates();          // Menu > Check for updates (GitHub Releases)
+    void showUpdates (bool autoInstall = false);   // Menu > Check for updates (GitHub Releases); autoInstall = start the download at once
     void startUpdateCheck();     // the quiet check after startup
     juce::String updateFound;    // newer version GitHub has, "" = none seen
     void setSkin (int skin);   // 0 Studio, 1 Classic: live, everything repaints
     // Feedback for something that just happened. Goes through Tips (Toasts); essential = errors from what you just did, always shown.
     void toast (const juce::String& text, int kind = 0, double seconds = 2.6, bool essential = false);
+    // A toast with one bright action button (e.g. an update's INSTALL). Always shown (essential); one click runs `action`.
+    void toastAction (const juce::String& text, const juce::String& actionLabel, std::function<void()> action, int kind = 0, double seconds = 30.0);
     // A tip / hint / warning: shown only if Tips allows its category and id; it gets "Don't show again" + a TIPS link.
     // Every part of the app (wizard, tour, mic coach, plugin notices...) shows its tips through this.
     bool tip (const juce::String& id, Tips::Category, const juce::String& text, int kind = 0, double seconds = 5.0);

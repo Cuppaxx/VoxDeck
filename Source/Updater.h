@@ -54,7 +54,7 @@ namespace Updater
 class UpdateComp : public juce::Component, private juce::Timer
 {
 public:
-    UpdateComp (std::function<void()> beforeQuit);
+    UpdateComp (std::function<void()> beforeQuit, bool autoInstall = false);   // autoInstall: begin downloading as soon as an update is confirmed
     ~UpdateComp() override;
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -63,6 +63,7 @@ private:
     void timerCallback() override;
     void startDownload();
     std::function<void()> beforeQuit;
+    bool autoInstall = false;
     juce::Label title, info;
     juce::TextEditor notes;
     juce::TextButton updateBtn { "UPDATE NOW" }, pageBtn { "RELEASE PAGE" }, closeBtn { "LATER" };
